@@ -11,9 +11,50 @@ const signingWorkflow =
 export interface MarketplaceRelease {
   publisher: string;
   issuesUrl?: string;
+  listing?: {
+    support: "official" | "partner" | "community";
+    categories: string[];
+    featured: string[];
+    documentationUrl: string;
+    sourceUrl: string;
+    iconUrl?: string;
+  };
   description: string;
   manifest: Readonly<PluginManifest>;
   digest: string;
+}
+
+function publicLink(value: unknown): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+}
+
+function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
+  if (!value || typeof value !== "object") return;
+  const listing = value as Record<string, unknown>;
+  const { support, categories, featured } = listing;
+  const sourceUrl = publicLink(listing.sourceUrl);
+  const documentationUrl = publicLink(listing.documentationUrl);
+  if (
+    (support !== "official" && support !== "community" && support !== "partner") ||
+    !sourceUrl ||
+    !documentationUrl ||
+    !Array.isArray(categories) ||
+    !categories.every((c) => typeof c === "string")
+  )
+    return;
+  const iconUrl = publicLink(listing.iconUrl);
+  return {
+    support,
+    categories,
+    sourceUrl,
+    documentationUrl,
+    featured: Array.isArray(featured)
+      ? featured.filter((f) => f === "noteworthy" || f === "popular")
+      : [],
+    ...(iconUrl ? { iconUrl } : {}),
+  };
 }
 
 async function download(url: string, maximumBytes: number) {
@@ -89,14 +130,12 @@ async function fetchCatalog(): Promise<MarketplaceRelease[]> {
     }
     if (seen.has(manifest.id)) throw new Error("Duplicate marketplace plugin.");
     seen.add(manifest.id);
+    const issuesUrl = publicLink(entry.issuesUrl);
+    const listing = listingMetadata(entry.listing);
     releases.push({
       publisher: entry.publisher,
-      issuesUrl:
-        typeof entry.issuesUrl === "string" &&
-        URL.canParse(entry.issuesUrl) &&
-        new URL(entry.issuesUrl).protocol === "https:"
-          ? entry.issuesUrl
-          : undefined,
+      ...(issuesUrl ? { issuesUrl } : {}),
+      ...(listing ? { listing } : {}),
       description: entry.description,
       manifest,
       digest: entry.digest,
