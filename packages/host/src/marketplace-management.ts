@@ -96,6 +96,7 @@ export async function marketplaceView(withClient: ClientScope, owner: Owner) {
         name: manifest.name,
         description: release?.description,
         publisher: release?.publisher,
+        issuesUrl: release?.issuesUrl,
         version: installation?.manifest.version,
         availableVersion: release?.manifest.version,
         releaseKey:
@@ -163,12 +164,6 @@ async function installReviewed(
     const configuration = Object.fromEntries(
       Object.entries(previous?.configuration ?? {}).filter(([key]) => allowedSettings.has(key)),
     );
-    if (previous && expandsPluginAccess(previous.manifest, release.manifest)) {
-      await client.query(
-        "UPDATE connector_connections SET active=false,sync_token=NULL,sync_started_at=NULL WHERE plugin_installation_id=$1",
-        [previous.id],
-      );
-    }
     if (previous) {
       await client.query(
         "DELETE FROM plugin_installation_secrets WHERE installation_id=$1 AND NOT(name=ANY($2::text[]))",

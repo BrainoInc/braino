@@ -1723,6 +1723,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS connector_native_collection ON connector_conne
 CREATE UNIQUE INDEX IF NOT EXISTS connector_plugin_grant ON connector_connections(plugin_installation_id, collection_id)
   WHERE plugin_installation_id IS NOT NULL;
 
+
+-- Collection consent follows the installation even when a different host API updates it.
+CREATE OR REPLACE FUNCTION revoke_expanded_plugin_grants() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT ((OLD.manifest->'permissions'->'network') @> (NEW.manifest->'permissions'->'network'))
+     OR NOT ((OLD.manifest->'capabilities') @> (NEW.manifest->'capabilities'))
+     OR EXISTS (
+       SELECT jsonb_object_keys(NEW.manifest->'secretSchema'->'properties')
+       EXCEPT SELECT jsonb_object_keys(OLD.manifest->'secretSchema'->'properties')
+     ) THEN
+    UPDATE connector_connections SET active=false, sync_token=NULL, sync_started_at=NULL
+      WHERE plugin_installation_id=NEW.id AND active;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS revoke_expanded_grants ON plugin_installations;
+CREATE TRIGGER revoke_expanded_grants AFTER UPDATE OF manifest ON plugin_installations
+  FOR EACH ROW WHEN (OLD.manifest IS DISTINCT FROM NEW.manifest)
+  EXECUTE FUNCTION revoke_expanded_plugin_grants();
+
 -- A connector document is an ordinary Reference node, so it appears in the
 -- same collections, search, API, history, and audit stream as authored
 -- knowledge. This small identity ledger maps the provider's stable id to that

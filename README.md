@@ -13,6 +13,8 @@ This tree contains the supported single-workspace, self-hosted product:
 - `@braino/index` — retrieval, ranking, embeddings, and Qdrant integration
 - `@braino/web` — first-run setup, owner sign-in, workspace home, collection reader, and record authoring
 
+Workspace owners install reviewed plugins through **Plugins → Plugin marketplace**. Developers publish manifests and versioned components in the separate [Braino marketplace](https://github.com/BrainoInc/marketplace).
+
 A release is cut when a version bump merges to main. Each one publishes the
 reusable packages above except `@braino/web`, plus `@braino/connector-plugins` as immutable tarball
 assets beside the application image. Hosted Braino consumes those assets instead of carrying a second copy of

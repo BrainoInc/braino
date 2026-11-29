@@ -21,6 +21,7 @@ interface Listing {
   name: string;
   description?: string;
   publisher?: string;
+  issuesUrl?: string;
   version?: string;
   availableVersion?: string;
   releaseKey: string | null;
@@ -52,6 +53,7 @@ export interface MarketplaceLabels {
   upgradeConsent: string;
   empty: string;
   publisher: string;
+  issues: string;
   version: string;
   success: string;
   failure: string;
@@ -71,8 +73,8 @@ export function PluginMarketplace({
 }) {
   return (
     <div className="space-y-5">
-      {status && <output>{l[status]}</output>}
-      {data.catalogUnavailable && <output>{l.unavailable}</output>}
+      {status && <output className="block">{l[status]}</output>}
+      {data.catalogUnavailable && <output className="block">{l.unavailable}</output>}
       {!data.plugins.length && !data.catalogUnavailable && <p>{l.empty}</p>}
       {data.plugins.map((p) => {
         const id = <input type="hidden" name="installationId" value={p.installationId} />;
@@ -82,6 +84,11 @@ export function PluginMarketplace({
             <CardHeader>
               <CardTitle>{p.name}</CardTitle>
               {p.description && <CardDescription>{p.description}</CardDescription>}
+              {p.issuesUrl && (
+                <a className="text-sm underline" href={p.issuesUrl}>
+                  {l.issues}
+                </a>
+              )}
             </CardHeader>
             <CardContent className="space-y-4">
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -91,8 +98,12 @@ export function PluginMarketplace({
                     <dd>{p.publisher}</dd>
                   </>
                 )}
-                <dt>{l.version}</dt>
-                <dd>{p.availableVersion ?? p.version}</dd>
+                {(!p.version || (p.availableVersion && p.availableVersion !== p.version)) && (
+                  <>
+                    <dt>{l.version}</dt>
+                    <dd>{p.availableVersion}</dd>
+                  </>
+                )}
                 {p.version && (
                   <>
                     <dt>{l.installed}</dt>

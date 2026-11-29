@@ -73,6 +73,7 @@ export default function MarketplacePage() {
           ),
           empty: t("No compatible plugins are available."),
           publisher: t("Publisher"),
+          issues: t("Issue tracker"),
           version: t("Version"),
           success: t("Changes saved."),
           failure: t("The request failed. Check the plugin settings and try again."),

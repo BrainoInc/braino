@@ -1,8 +1,0 @@
-[
-  {
-    "publisher": "Braino",
-    "description": "Import the Notion pages shared with your integration and keep their records up to date.",
-    "manifest": "plugins/notion/manifest.json",
-    "component": "plugins/notion/target/wasm32-wasip2/release/braino_notion.wasm"
-  }
-]

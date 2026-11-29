@@ -5,11 +5,12 @@ import { type PluginManifest, parsePluginManifest } from "@braino/plugin-runtime
 import type { Bundle } from "sigstore";
 import { verify } from "sigstore";
 
-const releaseRoot = "https://github.com/BrainoInc/braino/releases/download/plugin-marketplace";
+const releaseRoot = "https://github.com/BrainoInc/marketplace/releases/download/catalog";
 const signingWorkflow =
-  "https://github.com/BrainoInc/braino/.github/workflows/plugin-marketplace.yml@refs/heads/main";
+  "https://github.com/BrainoInc/marketplace/.github/workflows/publish.yml@refs/heads/main";
 export interface MarketplaceRelease {
   publisher: string;
+  issuesUrl?: string;
   description: string;
   manifest: Readonly<PluginManifest>;
   digest: string;
@@ -90,6 +91,12 @@ async function fetchCatalog(): Promise<MarketplaceRelease[]> {
     seen.add(manifest.id);
     releases.push({
       publisher: entry.publisher,
+      issuesUrl:
+        typeof entry.issuesUrl === "string" &&
+        URL.canParse(entry.issuesUrl) &&
+        new URL(entry.issuesUrl).protocol === "https:"
+          ? entry.issuesUrl
+          : undefined,
       description: entry.description,
       manifest,
       digest: entry.digest,

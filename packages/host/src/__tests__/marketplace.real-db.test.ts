@@ -99,4 +99,15 @@ it("imports only into the selected collection and stops queued and in-flight syn
   expect(
     (await db.query("SELECT lifecycle FROM nodes WHERE locator='https://example.org/a'")).rows,
   ).toEqual([{ lifecycle: "active" }]);
+  const reapproved = await grantPluginCollection(client, options);
+  await installPlugin(client, {
+    ...subject,
+    component: Buffer.from("fixture"),
+    manifest: {
+      ...plugin.manifest,
+      version: "1.1.0",
+      permissions: { network: ["api.notion.com", "export.example.org"] },
+    },
+  });
+  await expect(syncPluginCollection(scope, reapproved, pull)).rejects.toThrow(/grant|active/i);
 });
