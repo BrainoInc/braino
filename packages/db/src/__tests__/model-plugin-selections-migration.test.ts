@@ -13,6 +13,7 @@ describe("model plugin selection migration", () => {
   it("preserves the enabled providers as active and keeps every model plugin installed", async () => {
     await db.exec(`
       DROP TABLE workspace_model_plugin_selections;
+      ALTER TABLE connector_connections DROP CONSTRAINT connector_plugin_workspace_fk;
       DROP INDEX plugin_installations_workspace_id_idx;
       INSERT INTO workspaces (id, handle, name)
       VALUES ('workspace_models', 'models', 'Models');

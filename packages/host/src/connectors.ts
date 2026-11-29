@@ -45,6 +45,7 @@ export interface ConnectorConnectionSummary {
 }
 
 interface ConnectionRow {
+  plugin_installation_id: string | null;
   id: string;
   workspace_id: string;
   provider: string;
@@ -284,7 +285,7 @@ export async function connectConnector(
     await requireOwner(client, input.workspaceId, input.userId);
     const occupied = await client.query<{ workspace_id: string }>(
       `SELECT workspace_id FROM connector_connections
-        WHERE provider = $1 AND source_id = $2 AND workspace_id <> $3`,
+        WHERE plugin_installation_id IS NULL AND provider = $1 AND source_id = $2 AND workspace_id <> $3`,
       [input.adapter.provider, source.id, input.workspaceId],
     );
     if (occupied.rows[0]) {
@@ -295,7 +296,7 @@ export async function connectConnector(
       );
     }
     const current = await client.query<ConnectionRow>(
-      "SELECT * FROM connector_connections WHERE workspace_id = $1 AND provider = $2",
+      "SELECT * FROM connector_connections WHERE plugin_installation_id IS NULL AND workspace_id = $1 AND provider = $2",
       [input.workspaceId, input.adapter.provider],
     );
     const existing = current.rows[0];
@@ -409,7 +410,7 @@ export async function listConnectorConnections(
 ): Promise<ConnectorConnectionSummary[]> {
   await requireOwner(client, workspaceId, userId);
   const found = await client.query<{ id: string }>(
-    "SELECT id FROM connector_connections WHERE workspace_id = $1 ORDER BY created_at, id",
+    "SELECT id FROM connector_connections WHERE plugin_installation_id IS NULL AND workspace_id = $1 ORDER BY created_at, id",
     [workspaceId],
   );
   return Promise.all(found.rows.map((row) => connectionSummary(client, row.id)));
@@ -420,7 +421,7 @@ export async function disconnectConnector(
   input: { connectionId: string; userId: string },
 ): Promise<void> {
   const found = await client.query<{ workspace_id: string }>(
-    "SELECT workspace_id FROM connector_connections WHERE id = $1",
+    "SELECT workspace_id FROM connector_connections WHERE id = $1 AND plugin_installation_id IS NULL",
     [input.connectionId],
   );
   const row = found.rows[0];
@@ -477,10 +478,10 @@ async function writeDocument(
     `SELECT n.id, n.id AS node_id, n.node_type, n.lifecycle, n.prose, n.kind, n.locator,
             n.extra, n.created_at, n.created_by, n.updated_at, n.updated_by
        FROM connector_documents d
-       JOIN nodes n ON n.id = d.node_id
+       JOIN nodes n ON n.id = d.node_id AND n.collection_id = $3
       WHERE d.connection_id = $1 AND d.external_id = $2
       FOR UPDATE`,
-    [input.connection.id, input.document.externalId],
+    [input.connection.id, input.document.externalId, input.connection.collection_id],
   );
   const before = mapped.rows[0];
   const desired = documentFields(input.connection, input.document);
@@ -556,10 +557,10 @@ async function retireMissing(
     `SELECT n.id, n.node_type, n.lifecycle, n.prose, n.kind, n.locator,
             n.extra, n.created_at, n.created_by, n.updated_at, n.updated_by
        FROM connector_documents d
-       JOIN nodes n ON n.id = d.node_id
+       JOIN nodes n ON n.id = d.node_id AND n.collection_id = $3
       WHERE d.connection_id = $1 AND d.seen_run_id <> $2 AND n.lifecycle <> 'retired'
       FOR UPDATE`,
-    [input.connection.id, input.runId],
+    [input.connection.id, input.runId, input.connection.collection_id],
   );
   let txId = input.txId;
   for (const before of missing.rows) {
@@ -617,16 +618,11 @@ export async function syncConnectorConnection(
   },
 ): Promise<{ created: number; updated: number; retired: number; unchanged: number }> {
   providerHandle(input.adapter.provider);
-  const syncToken = generateUlid();
-  const connection = await withClient(async (client) => {
-    await client.query("BEGIN");
-    try {
-      const found = await client.query<ConnectionRow>(
-        "SELECT * FROM connector_connections WHERE id = $1 FOR UPDATE",
-        [input.connectionId],
-      );
-      const row = found.rows[0];
-      if (!row || !row.active || !row.credential_sealed) {
+  return runConnectorSync(
+    withClient,
+    input.connectionId,
+    async (client, row) => {
+      if (row.plugin_installation_id || !row.credential_sealed) {
         throw new ConnectorError("Connector is not active.", "connection_inactive", 409);
       }
       if (row.provider !== input.adapter.provider) {
@@ -636,6 +632,35 @@ export async function syncConnectorConnection(
         );
       }
       if (input.userId) await requireOwner(client, row.workspace_id, input.userId);
+    },
+    (row) =>
+      input.adapter.documents({
+        credential: openSecret(row.credential_sealed as string, input.encryptionKey),
+        source: { id: row.source_id, name: row.source_name, config: row.config },
+        fetcher: boundedFetcher(input.fetcher ?? fetch),
+      }),
+  );
+}
+
+export async function runConnectorSync(
+  withClient: ClientScope,
+  connectionId: string,
+  authorize: (client: PoolClient, row: ConnectionRow) => Promise<void>,
+  documentsFor: (row: ConnectionRow) => AsyncIterable<ConnectorDocument>,
+) {
+  const syncToken = generateUlid();
+  const connection = await withClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      const found = await client.query<ConnectionRow>(
+        "SELECT * FROM connector_connections WHERE id = $1 FOR UPDATE",
+        [connectionId],
+      );
+      const row = found.rows[0];
+      if (!row || !row.active) {
+        throw new ConnectorError("Connector is not active.", "connection_inactive", 409);
+      }
+      await authorize(client, row);
       const claimed = await client.query<ConnectionRow>(
         `UPDATE connector_connections
             SET sync_token = $2, sync_started_at = now()
@@ -656,26 +681,14 @@ export async function syncConnectorConnection(
         );
       }
       await client.query("COMMIT");
-      return active as ConnectionRow & { credential_sealed: string };
+      return active;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     }
   });
   try {
-    const credential = openSecret(connection.credential_sealed, input.encryptionKey);
-    const fetcher = boundedFetcher(input.fetcher ?? fetch);
-    const documents = await collectDocuments(
-      input.adapter.documents({
-        credential,
-        source: {
-          id: connection.source_id,
-          name: connection.source_name,
-          config: connection.config,
-        },
-        fetcher,
-      }),
-    );
+    const documents = await collectDocuments(documentsFor(connection));
     return await withClient(async (client) => {
       const runId = generateUlid();
       const counts = { created: 0, updated: 0, retired: 0, unchanged: 0 };
@@ -687,9 +700,10 @@ export async function syncConnectorConnection(
           [connection.id],
         );
         const current = locked.rows[0];
-        if (!current || !current.active || !current.credential_sealed) {
+        if (!current || !current.active) {
           throw new ConnectorError("Connector is not active.", "connection_inactive", 409);
         }
+        await authorize(client, current);
         if (current.sync_token !== syncToken) {
           throw new ConnectorError(
             "This connector sync was superseded by a newer run.",
