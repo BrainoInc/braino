@@ -21,6 +21,7 @@ for (const entry of listings) {
   if (!entry.publisher?.trim() || !entry.description?.trim())
     throw new Error("A publisher and description are required.");
   let component;
+  let digest = entry.digest;
   if (entry.url) {
     const url = new URL(entry.url);
     if (
@@ -33,15 +34,16 @@ for (const entry of listings) {
     component = Buffer.from(await response.arrayBuffer());
   } else {
     component = await readFile(join(root, entry.component));
+    digest = `sha256:${createHash("sha256").update(component).digest("hex")}`;
   }
   if (component.length > 16 * 1024 * 1024) throw new Error("Component is too large.");
-  verifyMarketplaceComponent(component, entry.digest);
-  await writeFile(join(out, `${entry.digest.slice(7)}.wasm`), component);
+  verifyMarketplaceComponent(component, digest);
+  await writeFile(join(out, `${digest.slice(7)}.wasm`), component);
   releases.push({
     publisher: entry.publisher,
     description: entry.description,
     manifest,
-    digest: entry.digest,
+    digest,
   });
 }
 const payload = Buffer.from(JSON.stringify(releases));

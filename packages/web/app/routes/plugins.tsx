@@ -185,7 +185,7 @@ export default function PluginsPage() {
         }
         viewsLabel={t("Plugin views")}
         views={[
-          { label: t("Marketplace"), href: "/plugins/marketplace", current:false },
+          { label: t("Marketplace"), href: "/plugins/marketplace", current: false },
           { label: t("Browse"), href: "/plugins", current: data.view === "browse" },
           {
             label: t("Installed"),

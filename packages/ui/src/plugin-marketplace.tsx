@@ -27,7 +27,8 @@ interface Listing {
   network: readonly string[];
   capabilities: string[];
   installationId?: string;
-  digest?: string;
+  grantKey?: string;
+  installedNetwork?: readonly string[];
   settings: Field[];
   secrets: Field[];
   configuration: Readonly<Record<string, string>>;
@@ -170,8 +171,14 @@ export function PluginMarketplace({
                   {remaining.length > 0 && (
                     <form method="post" className="space-y-2">
                       {id}
-                      <input type="hidden" name="releaseDigest" value={p.digest} />
+                      <input type="hidden" name="grantKey" value={p.grantKey} />
                       <p className="text-sm">{l.consent}</p>
+                      {p.releaseKey && (
+                        <p className="text-sm">
+                          {l.installed} {p.version} · {l.destinations} ·{" "}
+                          {p.installedNetwork?.join(", ") || "—"}
+                        </p>
+                      )}
                       <label className="flex flex-wrap items-center gap-2">
                         <span>{l.collections}</span>
                         <select

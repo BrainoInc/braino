@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type PluginManifest, parsePluginManifest } from "@braino/plugin-runtime";
 import type { Bundle } from "sigstore";
 import { verify } from "sigstore";
@@ -52,10 +54,15 @@ async function fetchCatalog(): Promise<MarketplaceRelease[]> {
   const envelope = JSON.parse(
     (await download(`${releaseRoot}/catalog.json`, 4 * 1024 * 1024)).toString(),
   );
-  if (typeof envelope.payload !== "string" || !envelope.bundle?.messageSignature)
+  if (
+    typeof envelope.payload !== "string" ||
+    envelope.bundle?.dsseEnvelope ||
+    !envelope.bundle?.messageSignature
+  )
     throw new Error("Invalid signed marketplace catalog.");
   const payload = Buffer.from(envelope.payload, "base64");
   await verify(envelope.bundle as Bundle, payload, {
+    tufCachePath: join(tmpdir(), "braino-marketplace-tuf"),
     certificateIdentityURI: signingWorkflow,
     certificateIssuer: "https://token.actions.githubusercontent.com",
   });

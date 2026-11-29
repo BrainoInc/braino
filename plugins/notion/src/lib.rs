@@ -61,7 +61,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Deserialize)]
-struct Input { cursor: Option<String> }
+struct Input {
+    cursor: Option<String>,
+}
 
 fn request(path: &str, token: &str, body: Option<Value>) -> Result<Value, String> {
     let response = braino::plugin::host::request(&braino::plugin::host::HttpRequest {
@@ -80,28 +82,48 @@ fn request(path: &str, token: &str, body: Option<Value>) -> Result<Value, String
     serde_json::from_slice(&response.body).map_err(|_| "Invalid Notion response.".into())
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str,String> {
-    value[field].as_str().ok_or_else(|| format!("Missing Notion field: {field}"))
+fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
+    value[field]
+        .as_str()
+        .ok_or_else(|| format!("Missing Notion field: {field}"))
 }
 
-fn pull(input: Input) -> Result<String,String> {
+fn pull(input: Input) -> Result<String, String> {
     let token = braino::plugin::host::secret("token")?;
     let mut search = json!({"page_size": 3,"filter":{"property":"object","value":"page"}});
-    if let Some(cursor) = input.cursor { search["start_cursor"] = json!(cursor); }
+    if let Some(cursor) = input.cursor {
+        search["start_cursor"] = json!(cursor);
+    }
     let list = request("search", &token, Some(search))?;
     let mut documents = Vec::new();
-    for page in list["results"].as_array().ok_or("Invalid Notion search results.")? {
-        if page["in_trash"] == true || page["archived"] == true {continue;}
-        let id = text(page,"id")?;
+    for page in list["results"]
+        .as_array()
+        .ok_or("Invalid Notion search results.")?
+    {
+        if page["in_trash"] == true || page["archived"] == true {
+            continue;
+        }
+        let id = text(page, "id")?;
         if id.is_empty() || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
             return Err("Invalid Notion page ID.".into());
         }
-        let title = page["properties"].as_object().and_then(|props| props.values()
-            .find_map(|p| p["title"].as_array()))
-            .map(|spans| spans.iter().filter_map(|s|s["plain_text"].as_str()).collect::<String>())
-            .filter(|s| !s.trim().is_empty()).unwrap_or_else(||"Untitled page".into());
-        let body = request(&format!("pages/{id}/markdown?markdown_version=v2"), &token,None)?;
-        let markdown = text(&body,"markdown")?;
+        let title = page["properties"]
+            .as_object()
+            .and_then(|props| props.values().find_map(|p| p["title"].as_array()))
+            .map(|spans| {
+                spans
+                    .iter()
+                    .filter_map(|s| s["plain_text"].as_str())
+                    .collect::<String>()
+            })
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Untitled page".into());
+        let body = request(
+            &format!("pages/{id}/markdown?markdown_version=v2"),
+            &token,
+            None,
+        )?;
+        let markdown = text(&body, "markdown")?;
         documents.push(json!({
             "externalId":id, "title":title, "content":if markdown.trim().is_empty(){&title}else{markdown},
             "url":text(page,"url")?, "updatedAt":text(page,"last_edited_time")?,
@@ -109,16 +131,23 @@ fn pull(input: Input) -> Result<String,String> {
             "metadata":{"truncated":body["truncated"],"unknown_block_ids":body["unknown_block_ids"]},
         }));
     }
-    let next = if list["has_more"].as_bool().ok_or("Missing Notion pagination state.")? {
-        Some(text(&list,"next_cursor")?)
-    } else {None};
+    let next = if list["has_more"]
+        .as_bool()
+        .ok_or("Missing Notion pagination state.")?
+    {
+        Some(text(&list, "next_cursor")?)
+    } else {
+        None
+    };
     Ok(json!({"documents":documents, "nextCursor":next}).to_string())
 }
 
 struct Notion;
 impl Guest for Notion {
-    fn invoke(capability:String, input_json:String) -> Result<String,String> {
-        if capability != "source.pull" {return Err("Unsupported capability.".into());}
+    fn invoke(capability: String, input_json: String) -> Result<String, String> {
+        if capability != "source.pull" {
+            return Err("Unsupported capability.".into());
+        }
         pull(serde_json::from_str(&input_json).map_err(|_| "Invalid source.pull input.")?)
     }
 }

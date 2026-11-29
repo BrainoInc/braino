@@ -1,5 +1,5 @@
 import type { PoolClient } from "@braino/db";
-import type { ConnectorDocument } from "@braino/plugin-runtime";
+import type { ConnectorDocument, PluginManifest } from "@braino/plugin-runtime";
 import { generateUlid } from "@braino/shared";
 import type { ClientScope } from "./client-scope.js";
 import { runConnectorSync } from "./connectors.js";
@@ -21,7 +21,7 @@ const grantColumns = `s.id AS "connectionId", s.plugin_installation_id AS "insta
 
 export async function grantPluginCollection(
   client: PoolClient,
-  target: Target & { digest?: string },
+  target: Target & { digest: string; manifest: Readonly<PluginManifest> },
 ) {
   await requireWorkspacePluginOwner(client, target.workspaceId, target.userId);
   const result = await client.query<PluginCollectionGrant>(
@@ -31,7 +31,7 @@ export async function grantPluginCollection(
             jsonb_build_object('authorization', $3::text)
        FROM plugin_installations i JOIN collections c ON c.workspace_id=i.workspace_id
       WHERE i.id=$4 AND i.workspace_id=$5 AND i.enabled AND i.manifest->'capabilities' ? 'source.pull'
-        AND c.id=$6 AND c.deleted_at IS NULL AND ($7::text IS NULL OR i.artifact_digest=$7)
+        AND c.id=$6 AND c.deleted_at IS NULL AND i.artifact_digest=$7 AND i.manifest=$8::jsonb
         AND NOT EXISTS (
           SELECT 1 FROM jsonb_array_elements_text(COALESCE(i.manifest->'secretSchema'->'required','[]'::jsonb)) AS required(name)
           WHERE NOT EXISTS (SELECT 1 FROM plugin_installation_secrets sec WHERE sec.installation_id=i.id AND sec.name=required.name)
@@ -46,7 +46,8 @@ export async function grantPluginCollection(
       target.installationId,
       target.workspaceId,
       target.collectionId,
-      target.digest ?? null,
+      target.digest,
+      JSON.stringify(target.manifest),
     ],
   );
   const grant = result.rows[0];

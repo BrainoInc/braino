@@ -3,7 +3,6 @@
     "publisher": "Braino",
     "description": "Import the Notion pages shared with your integration and keep their records up to date.",
     "manifest": "plugins/notion/manifest.json",
-    "component": "marketplace/components/braino-notion-1.0.0.wasm",
-    "digest": "sha256:1a76f1e47b8d117123f17519a527aef54e6bf2b784471a437ac9c5d7b8a90e36"
+    "component": "plugins/notion/target/wasm32-wasip2/release/braino_notion.wasm"
   }
 ]

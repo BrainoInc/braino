@@ -38,7 +38,13 @@ it("imports only into the selected collection and stops queued and in-flight syn
     },
     component: Buffer.from("fixture"),
   });
-  const options = { ...subject, installationId: plugin.id, collectionId: "c1" };
+  const options = {
+    ...subject,
+    installationId: plugin.id,
+    collectionId: "c1",
+    digest: plugin.artifactDigest,
+    manifest: plugin.manifest,
+  };
   await db.query(
     "INSERT INTO workspaces(id,handle,name,constitution) VALUES ('workspace_other','other','Other','')",
   );
@@ -53,6 +59,12 @@ it("imports only into the selected collection and stops queued and in-flight syn
   ).rejects.toThrow(/owner/i);
   await expect(
     grantPluginCollection(client, { ...options, digest: "old-release" }),
+  ).rejects.toThrow(/unavailable/i);
+  await expect(
+    grantPluginCollection(client, {
+      ...options,
+      manifest: { ...plugin.manifest, version: "0.9.0" },
+    }),
   ).rejects.toThrow(/unavailable/i);
   const grant = await grantPluginCollection(client, options);
   const run = (pull: () => Promise<unknown>) => syncPluginCollection(scope, grant, pull);

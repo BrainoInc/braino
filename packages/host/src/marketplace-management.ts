@@ -34,6 +34,13 @@ export function marketplaceReleaseKey(release: MarketplaceRelease) {
   return createHash("sha256").update(JSON.stringify(release)).digest("hex");
 }
 
+function consentKey(installation: { artifactDigest: string; manifest: Readonly<PluginManifest> }) {
+  return createHash("sha256")
+    .update(installation.artifactDigest)
+    .update(JSON.stringify(installation.manifest))
+    .digest("hex");
+}
+
 export function expandsPluginAccess(old: Readonly<PluginManifest>, next: Readonly<PluginManifest>) {
   return (
     next.permissions.network.some((host) => !old.permissions.network.includes(host)) ||
@@ -103,7 +110,8 @@ export async function marketplaceView(withClient: ClientScope, owner: Owner) {
         expandedAccess: Boolean(
           installation && release && expandsPluginAccess(installation.manifest, release.manifest),
         ),
-        digest: installation?.artifactDigest,
+        grantKey: installation && consentKey(installation),
+        installedNetwork: installation?.manifest.permissions.network,
         installationId: installation?.id,
         configuration: installation?.configuration ?? {},
         settings: fields(manifest.configurationSchema),
@@ -147,6 +155,8 @@ async function installReviewed(
       [owner.workspaceId, release.manifest.id],
     );
     const previous = current.rows[0];
+    if (previous && !sourcePlugin(previous.manifest))
+      invalid("That identifier belongs to another installed plugin.", 409);
     const allowedSettings = new Set(
       fields(release.manifest.configurationSchema).map((s) => s.name),
     );
@@ -228,9 +238,13 @@ export async function marketplaceAction(
   if (!runtime.host || !runtime.encryptionKey) invalid("Plugin runtime is unavailable.", 503);
   const grant = await withClient(async (client) => {
     if (intent === "grant") {
-      if (form.get("releaseDigest") !== installation.artifactDigest)
+      if (form.get("grantKey") !== consentKey(installation))
         invalid("The plugin changed. Review the grant again.", 409);
-      return grantPluginCollection(client, { ...target, digest: installation.artifactDigest });
+      return grantPluginCollection(client, {
+        ...target,
+        digest: installation.artifactDigest,
+        manifest: installation.manifest,
+      });
     }
     if (intent !== "sync") invalid("Unknown marketplace action.");
     const grants = await listPluginCollectionGrants(client, owner.workspaceId);
