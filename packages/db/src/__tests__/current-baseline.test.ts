@@ -56,6 +56,7 @@ describe("current database baseline", () => {
       "026_activity_writes.sql",
       "027_braino_machine_contracts.sql",
       "028_times_deliveries.sql",
+      "029_integration_secret_aad.sql",
     ]);
     expect(schemaSql).not.toMatch(/\bapplied_migrations\b/);
     expect(schemaSql).not.toMatch(/\bschema_applied\b/);

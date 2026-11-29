@@ -1,6 +1,6 @@
 {
   "name": "@braino/shared",
-  "version": "0.1.64",
+  "version": "0.1.65",
   "type": "module",
   "description": "Shared types, ULID generation, time helpers used across all collection packages.",
   "license": "MPL-2.0",
@@ -22,6 +22,10 @@
     "./i18n/catalog": {
       "types": "./dist/i18n-catalog.d.ts",
       "import": "./dist/i18n-catalog.js"
+    },
+    "./integration-secret": {
+      "types": "./dist/integration-secret.d.ts",
+      "import": "./dist/integration-secret.js"
     }
   },
   "bin": {

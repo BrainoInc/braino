@@ -7,6 +7,7 @@
 // server build, so a released image always carries the exact SQL it expects.
 
 import pg from "pg";
+import { migrateIntegrationSecretAuthenticationContext } from "./integration-secret-aad-migration.js";
 import { BASELINE_SQL, MIGRATIONS } from "./schema-embedded.js";
 
 const { Pool } = pg;
@@ -169,7 +170,10 @@ function verifyAppliedMigrations(rows: AppliedMigration[]): void {
 }
 
 /** Apply every pending migration atomically before the application serves traffic. */
-export async function applyMigrations(c: QueryClient): Promise<string[]> {
+export async function applyMigrations(
+  c: QueryClient,
+  { encryptionKey = process.env.DOCO_ENCRYPTION_KEY }: { encryptionKey?: string } = {},
+): Promise<string[]> {
   const appliedNames: string[] = [];
   await c.query("BEGIN");
   try {
@@ -223,6 +227,9 @@ export async function applyMigrations(c: QueryClient): Promise<string[]> {
       if (migration.name === "027_braino_machine_contracts") {
         await c.query("ALTER TABLE changesets DISABLE TRIGGER changesets_append_only_row");
         await preserveOauthCredentialsDuringMachineContractMigration(c);
+      }
+      if (migration.name === "029_integration_secret_aad") {
+        await migrateIntegrationSecretAuthenticationContext(c, encryptionKey);
       }
       await c.query(migration.sql);
       if (migration.name === "027_braino_machine_contracts") {

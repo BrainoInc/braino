@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "@braino/db";
 import { type PluginManifest, parsePluginManifest } from "@braino/plugin-runtime";
 import { generateUlid } from "@braino/shared";
-import { sealSecret } from "./secret-box.js";
+import { sealIntegrationSecret as sealSecret } from "@braino/shared/integration-secret";
 
 const MAX_COMPONENT_BYTES = 16 * 1024 * 1024;
 const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
