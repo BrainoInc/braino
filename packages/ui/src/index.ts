@@ -7,3 +7,4 @@ export * from "./page.js";
 export * from "./workspace-usage.js";
 export * from "./plugin-logo.js";
 export * from "./plugin-manager.js";
+export * from "./plugin-marketplace.js";

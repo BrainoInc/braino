@@ -1,0 +1,103 @@
+import { createHash } from "node:crypto";
+import { type PluginManifest, parsePluginManifest } from "@braino/plugin-runtime";
+import type { Bundle } from "sigstore";
+import { verify } from "sigstore";
+
+const releaseRoot = "https://github.com/BrainoInc/braino/releases/download/plugin-marketplace";
+const signingWorkflow =
+  "https://github.com/BrainoInc/braino/.github/workflows/plugin-marketplace.yml@refs/heads/main";
+export interface MarketplaceRelease {
+  publisher: string;
+  description: string;
+  manifest: Readonly<PluginManifest>;
+  digest: string;
+}
+
+async function download(url: string, maximumBytes: number) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok || !response.body) throw new Error("Marketplace download unavailable.");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maximumBytes) {
+      await reader.cancel();
+      throw new Error("Marketplace download exceeds its size limit.");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+export function verifyMarketplaceComponent(bytes: Uint8Array, digest: string) {
+  if (
+    digest !== `sha256:${createHash("sha256").update(bytes).digest("hex")}` ||
+    !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([0, 97, 115, 109, 13, 0, 1, 0]))
+  ) {
+    throw new Error("Plugin component does not match the reviewed release.");
+  }
+}
+
+export async function downloadMarketplaceComponent(release: MarketplaceRelease) {
+  if (!/^sha256:[a-f0-9]{64}$/.test(release.digest)) throw new Error("Invalid component digest.");
+  const bytes = await download(`${releaseRoot}/${release.digest.slice(7)}.wasm`, 16 * 1024 * 1024);
+  verifyMarketplaceComponent(bytes, release.digest);
+  return bytes;
+}
+
+async function fetchCatalog(): Promise<MarketplaceRelease[]> {
+  const envelope = JSON.parse(
+    (await download(`${releaseRoot}/catalog.json`, 4 * 1024 * 1024)).toString(),
+  );
+  if (typeof envelope.payload !== "string" || !envelope.bundle?.messageSignature)
+    throw new Error("Invalid signed marketplace catalog.");
+  const payload = Buffer.from(envelope.payload, "base64");
+  await verify(envelope.bundle as Bundle, payload, {
+    certificateIdentityURI: signingWorkflow,
+    certificateIssuer: "https://token.actions.githubusercontent.com",
+  });
+  const entries = JSON.parse(payload.toString());
+  if (!Array.isArray(entries)) throw new Error("Invalid marketplace catalog.");
+  const seen = new Set<string>();
+  const releases: MarketplaceRelease[] = [];
+  for (const entry of entries) {
+    if (
+      !entry ||
+      typeof entry.publisher !== "string" ||
+      typeof entry.description !== "string" ||
+      !/^sha256:[a-f0-9]{64}$/.test(entry.digest)
+    ) {
+      throw new Error("Invalid marketplace listing.");
+    }
+    // Later protocol and capability versions may be offered by this same catalog.
+    let manifest: Readonly<PluginManifest>;
+    try {
+      manifest = parsePluginManifest(entry.manifest);
+    } catch {
+      continue;
+    }
+    if (seen.has(manifest.id)) throw new Error("Duplicate marketplace plugin.");
+    seen.add(manifest.id);
+    releases.push({
+      publisher: entry.publisher,
+      description: entry.description,
+      manifest,
+      digest: entry.digest,
+    });
+  }
+  return releases;
+}
+let cached: { until: number; result: Promise<MarketplaceRelease[]> } | undefined;
+export function marketplaceCatalog() {
+  if (!cached || cached.until <= Date.now()) {
+    const result = fetchCatalog().catch((error) => {
+      if (cached?.result === result) cached = undefined;
+      throw error;
+    });
+    cached = { until: Date.now() + 60000, result };
+  }
+  return cached.result;
+}

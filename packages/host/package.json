@@ -14,9 +14,15 @@
     "./model-plugins": {
       "types": "./dist/workspace-model-plugins.d.ts",
       "import": "./dist/workspace-model-plugins.js"
+    },
+    "./marketplace": {
+      "types": "./dist/marketplace-api.d.ts",
+      "import": "./dist/marketplace-api.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -27,6 +33,7 @@
     "@braino/db": "workspace:*",
     "@braino/index": "workspace:*",
     "@braino/plugin-runtime": "workspace:*",
-    "@braino/shared": "workspace:*"
+    "@braino/shared": "workspace:*",
+    "sigstore": "^4.1.1"
   }
 }

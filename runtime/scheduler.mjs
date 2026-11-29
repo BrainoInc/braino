@@ -11,6 +11,7 @@ import {
   resolveWorkspaceEmbeddingProvider,
   resolveWorkspaceTeamChatPlugin,
 } from "@braino/host";
+import { listPluginCollectionGrants, syncPluginCollection } from "@braino/host/marketplace";
 import { syncQueuedEmbeddings, syncRetrievalSourceBatch } from "@braino/index";
 import { QdrantVectorStore } from "@braino/index/qdrant-vector-store";
 
@@ -191,6 +192,33 @@ async function drainTeamChat() {
   }
 }
 
+let syncingPlugins = false;
+async function syncMarketplace() {
+  if (syncingPlugins) return;
+  syncingPlugins = true;
+  try {
+    const grants = await withClient((client) => listPluginCollectionGrants(client));
+    for (const grant of grants) {
+      try {
+        await syncPluginCollection(withClient, grant, {
+          host: pluginHostConnection(),
+          encryptionKey: required("DOCO_ENCRYPTION_KEY"),
+        });
+      } catch (error) {
+        console.error(
+          "[marketplace] collection sync failed",
+          grant.connectionId,
+          error instanceof Error ? error.name : "error",
+        );
+      }
+    }
+  } catch (error) {
+    console.error("[marketplace] could not list grants", error);
+  } finally {
+    syncingPlugins = false;
+  }
+}
+const marketplaceInterval = setInterval(syncMarketplace, 15 * 60_000);
 await publish();
 await indexRetrieval();
 await drainTeamChat();
@@ -203,6 +231,7 @@ const teamChatInterval = setInterval(drainTeamChat, teamChatPollMs);
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
+    clearInterval(marketplaceInterval);
     clearInterval(timesInterval);
     clearInterval(retrievalInterval);
     clearInterval(teamChatInterval);
