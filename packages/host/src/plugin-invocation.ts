@@ -21,8 +21,8 @@ import {
   parseTeamChatCapabilityOutput,
   pluginProvidesCapability,
 } from "@braino/plugin-runtime";
+import { openIntegrationSecret as openSecret } from "@braino/shared/integration-secret";
 import { PluginInstallationError } from "./plugin-installations.js";
-import { openSecret } from "./secret-box.js";
 
 const MAX_HOST_RESPONSE_BYTES = 9 * 1024 * 1024;
 type Fetcher = typeof fetch;

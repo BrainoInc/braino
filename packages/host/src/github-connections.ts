@@ -14,11 +14,14 @@ import {
   syncCodeGraphRepository,
 } from "@braino/index";
 import { generateUlid, makeEntityId } from "@braino/shared";
+import {
+  openIntegrationSecret as openSecret,
+  sealIntegrationSecret as sealSecret,
+} from "@braino/shared/integration-secret";
 import type { ClientScope } from "./client-scope.js";
 import { createCollectionInWorkspace } from "./host.js";
 import { createWorkspaceBrief } from "./mcp-core.js";
 import type { PluginGithubProvider } from "./plugin-github.js";
-import { openSecret, sealSecret } from "./secret-box.js";
 
 const API = "https://api.github.com";
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

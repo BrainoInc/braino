@@ -1,10 +1,10 @@
 import type { PoolClient } from "@braino/db";
 import type { PluginCapabilityName, PluginManifest } from "@braino/plugin-runtime";
+import { openIntegrationSecret as openSecret } from "@braino/shared/integration-secret";
 import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
 import { listPluginInstallations, listPluginSecretNames } from "../plugin-installations.js";
-import { openSecret } from "../secret-box.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 import { installWorkspaceModelPlugin } from "../workspace-model-plugins.js";
 

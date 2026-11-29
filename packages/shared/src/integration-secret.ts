@@ -11,7 +11,7 @@ function key(encryptionKey: string): Buffer {
   return createHash("sha256").update(normalized).digest();
 }
 
-export function sealSecret(secret: string, encryptionKey: string): string {
+export function sealIntegrationSecret(secret: string, encryptionKey: string): string {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(encryptionKey), nonce);
   cipher.setAAD(AAD);
@@ -24,7 +24,7 @@ export function sealSecret(secret: string, encryptionKey: string): string {
   ].join(".");
 }
 
-export function openSecret(sealed: string, encryptionKey: string): string {
+export function openIntegrationSecret(sealed: string, encryptionKey: string): string {
   const [version, nonce, tag, encrypted] = sealed.split(".");
   if (version !== VERSION || !nonce || !tag || !encrypted) {
     throw new Error("The encrypted integration credential is invalid.");
