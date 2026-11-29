@@ -106,7 +106,7 @@ describe("integration secret authentication-context migration", () => {
         applied_at timestamptz NOT NULL DEFAULT now()
       )
     `);
-    for (const migration of MIGRATIONS.filter(({ version }) => version < 29)) {
+    for (const migration of MIGRATIONS.filter(({ version }) => version !== 29)) {
       await db.query(
         "INSERT INTO schema_migrations (version, name, checksum) VALUES ($1, $2, $3)",
         [migration.version, migration.name, migration.checksum],
@@ -115,7 +115,9 @@ describe("integration secret authentication-context migration", () => {
   });
 
   it("re-seals every former-context credential exactly once", async () => {
-    expect(MIGRATIONS.at(-1)?.name).toBe("029_integration_secret_aad");
+    expect(MIGRATIONS.find(({ version }) => version === 29)?.name).toBe(
+      "029_integration_secret_aad",
+    );
     await expect(
       applyMigrations(migrationClient(db), { encryptionKey: ENCRYPTION_KEY }),
     ).resolves.toEqual(["029_integration_secret_aad"]);

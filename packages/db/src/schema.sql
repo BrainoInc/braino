@@ -1693,11 +1693,11 @@ CREATE INDEX IF NOT EXISTS plugin_event_deliveries_pending_idx
 CREATE TABLE IF NOT EXISTS connector_connections (
   id                    text PRIMARY KEY,
   workspace_id          text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  provider              text NOT NULL CHECK (provider IN ('slack','notion','google_drive')),
+  provider              text NOT NULL,
   source_id             text NOT NULL,
   source_name           text NOT NULL,
   credential_sealed     text,
-  collection_id         text NOT NULL UNIQUE REFERENCES collections(id) ON DELETE CASCADE,
+  collection_id         text NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
   created_by_user_id    text NOT NULL REFERENCES users(id),
   config                jsonb NOT NULL DEFAULT '{}'::jsonb,
   active                boolean NOT NULL DEFAULT true,
@@ -1706,11 +1706,43 @@ CREATE TABLE IF NOT EXISTS connector_connections (
   last_error            text,
   sync_token            text,
   sync_started_at       timestamptz,
-  UNIQUE (workspace_id, provider),
-  UNIQUE (provider, source_id)
+  plugin_installation_id text,
+  CONSTRAINT connector_plugin_workspace_fk FOREIGN KEY (workspace_id, plugin_installation_id)
+    REFERENCES plugin_installations(workspace_id, id) ON DELETE CASCADE,
+  CONSTRAINT connector_provider_kind CHECK (plugin_installation_id IS NOT NULL OR provider IN ('notion','slack','google_drive'))
 );
 ALTER TABLE connector_connections ADD COLUMN IF NOT EXISTS sync_token text;
 ALTER TABLE connector_connections ADD COLUMN IF NOT EXISTS sync_started_at timestamptz;
+
+CREATE UNIQUE INDEX IF NOT EXISTS connector_native_source ON connector_connections(provider, source_id)
+  WHERE plugin_installation_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS connector_native_workspace ON connector_connections(workspace_id, provider)
+  WHERE plugin_installation_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS connector_native_collection ON connector_connections(collection_id)
+  WHERE plugin_installation_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS connector_plugin_grant ON connector_connections(plugin_installation_id, collection_id)
+  WHERE plugin_installation_id IS NOT NULL;
+
+
+-- Collection consent follows the installation even when a different host API updates it.
+CREATE OR REPLACE FUNCTION revoke_expanded_plugin_grants() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT ((OLD.manifest->'permissions'->'network') @> (NEW.manifest->'permissions'->'network'))
+     OR NOT ((OLD.manifest->'capabilities') @> (NEW.manifest->'capabilities'))
+     OR EXISTS (
+       SELECT jsonb_object_keys(NEW.manifest->'secretSchema'->'properties')
+       EXCEPT SELECT jsonb_object_keys(OLD.manifest->'secretSchema'->'properties')
+     ) THEN
+    UPDATE connector_connections SET active=false, sync_token=NULL, sync_started_at=NULL
+      WHERE plugin_installation_id=NEW.id AND active;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS revoke_expanded_grants ON plugin_installations;
+CREATE TRIGGER revoke_expanded_grants AFTER UPDATE OF manifest ON plugin_installations
+  FOR EACH ROW WHEN (OLD.manifest IS DISTINCT FROM NEW.manifest)
+  EXECUTE FUNCTION revoke_expanded_plugin_grants();
 
 -- A connector document is an ordinary Reference node, so it appears in the
 -- same collections, search, API, history, and audit stream as authored
