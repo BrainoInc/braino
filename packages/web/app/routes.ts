@@ -6,6 +6,8 @@ export default [
   route("admin", "routes/admin.tsx"),
   route("plugins", "routes/plugins.tsx"),
   route("plugins/slack/callback", "routes/plugins.slack.callback.ts"),
+  route("api/v1/marketplace/statistics", "routes/api.v1.marketplace.statistics.ts"),
+  route("plugins/directory", "routes/plugins.directory.tsx"),
   route("plugins/marketplace", "routes/plugins.marketplace.tsx"),
   route("plugins/:pluginId", "routes/plugins.$pluginId.tsx"),
   route("times", "routes/times._index.tsx"),

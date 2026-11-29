@@ -35,9 +35,9 @@ export interface ModelSetup {
  * The state every model setup screen starts from. Sends a visitor without a
  * session or a workspace home. Only an owner sees which plugins are installed.
  */
-export async function loadModelSetup(request: Request): Promise<ModelSetup> {
+export async function loadModelSetup(request: Request, signInPath = "/"): Promise<ModelSetup> {
   const user = await getCurrentUser(request);
-  if (!user) throw redirect("/");
+  if (!user) throw redirect(signInPath);
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) throw redirect("/");
   const workspaceId = state.workspace.id;
