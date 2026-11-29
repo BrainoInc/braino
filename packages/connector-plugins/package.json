@@ -1,6 +1,6 @@
 {
   "name": "@braino/connector-plugins",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "type": "module",
   "description": "Bundled provider adapters for Braino's connector runtime.",
   "license": "MPL-2.0",

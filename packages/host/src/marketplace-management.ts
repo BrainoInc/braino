@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import type { PoolClient } from "@braino/db";
-import type { PluginManifest } from "@braino/plugin-runtime";
+import { type PoolClient, withClient as defaultClientScope } from "@braino/db";
+import { type PluginManifest, pluginConfigurationChoices } from "@braino/plugin-runtime";
 import type { ClientScope } from "./client-scope.js";
 import {
   type MarketplaceRelease,
   downloadMarketplaceComponent,
   marketplaceCatalog,
 } from "./marketplace-catalog.js";
+import { marketplaceStatistics } from "./marketplace-statistics.js";
 import {
   grantPluginCollection,
   listPluginCollectionGrants,
@@ -22,12 +23,22 @@ import {
   requireWorkspacePluginOwner,
 } from "./plugin-installations.js";
 import type { PluginHostConnection } from "./plugin-invocation.js";
+import {
+  activateWorkspaceModelPlugin,
+  listWorkspaceModelPlugins,
+  verifyWorkspaceModelPlugin,
+} from "./workspace-model-plugins.js";
 
 type Owner = { workspaceId: string; userId: string };
-function sourcePlugin(manifest: Readonly<PluginManifest>) {
-  return (
-    Object.keys(manifest.capabilities).length === 1 && manifest.capabilities["source.pull"] === 1
-  );
+function marketplaceCapability(manifest: Readonly<PluginManifest>) {
+  if (Object.keys(manifest.capabilities).length !== 1) return null;
+  if (manifest.capabilities["source.pull"] === 1) return "source.pull";
+  if (
+    manifest.capabilities["chat.complete"] === 1 &&
+    fields(manifest.configurationSchema).some((f) => f.name === "model")
+  )
+    return "chat.complete";
+  return null;
 }
 
 export function marketplaceReleaseKey(release: MarketplaceRelease) {
@@ -55,50 +66,97 @@ function fields(schema?: Readonly<Record<string, unknown>>) {
   return Object.entries(schema?.properties ?? {}).map(([name, value]) => ({
     name,
     label: typeof value?.title === "string" ? value.title : name,
+    defaultValue: typeof value?.default === "string" ? value.default : undefined,
     required: Array.isArray(schema?.required) && schema.required.includes(name),
   }));
+}
+
+async function compatibleReleases() {
+  try {
+    const releases = (await marketplaceCatalog()).filter((r) => marketplaceCapability(r.manifest));
+    return { releases, catalogUnavailable: false };
+  } catch {
+    return { releases: [], catalogUnavailable: true };
+  }
+}
+
+function listingDetails(manifest: Readonly<PluginManifest>, release?: MarketplaceRelease) {
+  return {
+    id: manifest.id,
+    name: manifest.name,
+    description: release?.description,
+    publisher: release?.publisher,
+    issuesUrl: release?.issuesUrl,
+    listing: release?.listing,
+    availableVersion: release?.manifest.version,
+    network: release?.manifest.permissions.network ?? manifest.permissions.network,
+    capabilities: Object.keys(manifest.capabilities),
+    settings: fields(manifest.configurationSchema),
+    secrets: fields(manifest.secretSchema),
+  };
+}
+
+/** Public discovery exposes release metadata and aggregate statistics only. */
+export async function publicMarketplaceDirectory(withClient: ClientScope = defaultClientScope) {
+  const { releases, catalogUnavailable } = await compatibleReleases();
+  const statistics = await marketplaceStatistics(
+    withClient,
+    releases.map((r) => r.manifest.id),
+  );
+  return {
+    catalogUnavailable,
+    collections: [],
+    plugins: releases.map((release) => ({
+      ...listingDetails(release.manifest, release),
+      statistics: statistics(release.manifest.id),
+      releaseKey: null,
+      expandedAccess: false,
+      grants: [],
+      configuration: {},
+    })),
+  };
 }
 
 export async function marketplaceView(withClient: ClientScope, owner: Owner) {
   const local = await withClient(async (client) => {
     const installed = (await listPluginInstallations(client, owner)).filter((i) =>
-      sourcePlugin(i.manifest),
+      marketplaceCapability(i.manifest),
     );
     const grants = await listPluginCollectionGrants(client, owner.workspaceId);
     const collections = await client.query<{ id: string; handle: string }>(
       "SELECT id, handle FROM collections WHERE workspace_id=$1 AND deleted_at IS NULL ORDER BY handle",
       [owner.workspaceId],
     );
-    return { installed, grants, collections: collections.rows };
+    const models = await listWorkspaceModelPlugins(client, owner.workspaceId);
+    return { installed, grants, collections: collections.rows, models };
   });
-  let releases: MarketplaceRelease[] = [];
-  let catalogUnavailable = false;
-  try {
-    releases = (await marketplaceCatalog()).filter((r) => sourcePlugin(r.manifest));
-  } catch {
-    catalogUnavailable = true;
-  }
+  const { releases, catalogUnavailable } = await compatibleReleases();
+  const ids = [
+    ...new Set([
+      ...releases.map((r) => r.manifest.id),
+      ...local.installed.map((i) => i.manifest.id),
+    ]),
+  ];
+  const statistics = await marketplaceStatistics(withClient, ids);
   return {
     collections: local.collections,
     catalogUnavailable,
-    plugins: [
-      ...new Set([
-        ...releases.map((r) => r.manifest.id),
-        ...local.installed.map((i) => i.manifest.id),
-      ]),
-    ].map((id) => {
-      const release = releases.find((r) => r.manifest.id === id);
+    plugins: ids.map((id) => {
       const installation = local.installed.find((i) => i.manifest.id === id);
+      const release = releases.find(
+        (r) =>
+          r.manifest.id === id &&
+          (!installation ||
+            marketplaceCapability(r.manifest) === marketplaceCapability(installation.manifest)),
+      );
       const manifest = installation?.manifest ?? release?.manifest;
       if (!manifest) throw new Error("Plugin listing unavailable.");
+      const model = local.models.find((m) => m.installationId === installation?.id);
       return {
-        id,
-        name: manifest.name,
-        description: release?.description,
-        publisher: release?.publisher,
-        issuesUrl: release?.issuesUrl,
+        ...listingDetails(manifest, release),
+        statistics: statistics(id),
+        workspaceRating: installation?.workspaceRating ?? null,
         version: installation?.manifest.version,
-        availableVersion: release?.manifest.version,
         releaseKey:
           release &&
           (!installation ||
@@ -106,17 +164,17 @@ export async function marketplaceView(withClient: ClientScope, owner: Owner) {
             installation.manifest.version !== release.manifest.version)
             ? marketplaceReleaseKey(release)
             : null,
-        network: release?.manifest.permissions.network ?? manifest.permissions.network,
-        capabilities: Object.keys(release?.manifest.capabilities ?? manifest.capabilities),
         expandedAccess: Boolean(
           installation && release && expandsPluginAccess(installation.manifest, release.manifest),
         ),
         grantKey: installation && consentKey(installation),
         installedNetwork: installation?.manifest.permissions.network,
+        releaseSecrets:
+          release && fields(release.manifest.secretSchema).map((field) => field.label),
         installationId: installation?.id,
+        active: model?.active ?? false,
+        verified: model?.verified ?? false,
         configuration: installation?.configuration ?? {},
-        settings: fields(manifest.configurationSchema),
-        secrets: fields(manifest.secretSchema),
         grants: local.grants
           .filter((g) => g.installationId === installation?.id)
           .map((g) => g.collectionId),
@@ -143,6 +201,7 @@ async function installReviewed(
   owner: Owner,
   release: MarketplaceRelease,
   component: Uint8Array,
+  requestedModel: unknown,
 ) {
   await client.query("BEGIN");
   try {
@@ -156,7 +215,8 @@ async function installReviewed(
       [owner.workspaceId, release.manifest.id],
     );
     const previous = current.rows[0];
-    if (previous && !sourcePlugin(previous.manifest))
+    const capability = marketplaceCapability(release.manifest);
+    if (previous && marketplaceCapability(previous.manifest) !== capability)
       invalid("That identifier belongs to another installed plugin.", 409);
     const allowedSettings = new Set(
       fields(release.manifest.configurationSchema).map((s) => s.name),
@@ -164,6 +224,14 @@ async function installReviewed(
     const configuration = Object.fromEntries(
       Object.entries(previous?.configuration ?? {}).filter(([key]) => allowedSettings.has(key)),
     );
+    if (capability === "chat.complete") {
+      const model =
+        configuration.model ||
+        (typeof requestedModel === "string" && requestedModel.trim()) ||
+        pluginConfigurationChoices(release.manifest, "model").default;
+      if (!model) invalid("Choose a model before installing the chat provider.");
+      configuration.model = model;
+    }
     if (previous) {
       await client.query(
         "DELETE FROM plugin_installation_secrets WHERE installation_id=$1 AND NOT(name=ANY($2::text[]))",
@@ -197,25 +265,43 @@ export async function marketplaceAction(
     );
     if (
       !release ||
-      !sourcePlugin(release.manifest) ||
+      !marketplaceCapability(release.manifest) ||
       marketplaceReleaseKey(release) !== form.get("releaseKey")
     )
       invalid("Release changed. Review its permissions again.", 409);
     const component = await downloadMarketplaceComponent(release);
-    return withClient((client) => installReviewed(client, owner, release, component));
+    return withClient((client) =>
+      installReviewed(client, owner, release, component, form.get("config:model")),
+    );
   }
   const installation = installed.find(
-    (i) => i.id === form.get("installationId") && sourcePlugin(i.manifest),
+    (i) => i.id === form.get("installationId") && marketplaceCapability(i.manifest),
   );
   if (!installation) invalid("Unknown plugin installation.", 404);
+  const capability = marketplaceCapability(installation.manifest);
   const target = {
     ...owner,
     installationId: installation.id,
     collectionId: String(form.get("collectionId") ?? ""),
   };
+  if (intent === "rate") {
+    const rating = form.get("rating");
+    if (typeof rating !== "string" || !/^[1-5]$/.test(rating))
+      invalid("Choose a rating between 1 and 5.");
+    const changed = await withClient((client) =>
+      client.query(
+        `UPDATE plugin_installations i SET workspace_rating = $4
+        WHERE i.workspace_id = $1 AND i.id = $2
+          AND EXISTS (SELECT 1 FROM workspace_users u WHERE u.workspace_id=i.workspace_id AND u.user_id=$3 AND u.role='owner')
+        RETURNING i.id`,
+        [owner.workspaceId, installation.id, owner.userId, Number(rating)],
+      ),
+    );
+    if (!changed.rows.length) invalid("The workspace can no longer rate this installation.", 409);
+    return;
+  }
   if (intent === "uninstall")
     return withClient((client) => removePluginInstallation(client, target));
-  if (intent === "revoke") return withClient((client) => revokePluginCollection(client, target));
   if (intent === "configure") {
     if (!runtime.encryptionKey) invalid("Plugin secret storage is unavailable.", 503);
     const secrets = formValues(fields(installation.manifest.secretSchema), form, "secret:");
@@ -225,11 +311,26 @@ export async function marketplaceAction(
       "config:",
     );
     const encryptionKey = runtime.encryptionKey;
+    if (capability === "chat.complete" && !configuration.model)
+      invalid("A chat provider requires a model.");
     await withClient((client) =>
       configurePluginInstallation(client, { ...target, secrets, configuration, encryptionKey }),
     );
     return;
   }
+  if (capability === "chat.complete") {
+    if (intent === "activate")
+      return withClient((client) =>
+        activateWorkspaceModelPlugin(client, { ...target, capability }),
+      );
+    if (intent !== "verify") invalid("Unknown chat provider action.");
+    const { host, encryptionKey } = runtime;
+    if (!host || !encryptionKey) invalid("Plugin runtime is unavailable.", 503);
+    return withClient((client) =>
+      verifyWorkspaceModelPlugin(client, { ...target, capability, host, encryptionKey }),
+    );
+  }
+  if (intent === "revoke") return withClient((client) => revokePluginCollection(client, target));
   if (!runtime.host || !runtime.encryptionKey) invalid("Plugin runtime is unavailable.", 503);
   const grant = await withClient(async (client) => {
     if (intent === "grant") {

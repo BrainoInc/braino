@@ -7,7 +7,7 @@ import { sealIntegrationSecret as sealSecret } from "@braino/shared/integration-
 const MAX_COMPONENT_BYTES = 16 * 1024 * 1024;
 const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const INSTALLATION_COLUMNS =
-  "id, workspace_id, manifest, artifact_digest, configuration, enabled, created_at, updated_at";
+  "id, workspace_id, manifest, artifact_digest, configuration, enabled, workspace_rating, created_at, updated_at";
 
 export class PluginInstallationError extends Error {
   constructor(
@@ -27,6 +27,7 @@ interface InstallationRow {
   artifact_digest: string;
   configuration: unknown;
   enabled: boolean;
+  workspace_rating: number | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -38,6 +39,7 @@ export interface PluginInstallation {
   artifactDigest: string;
   configuration: Readonly<Record<string, string>>;
   enabled: boolean;
+  workspaceRating: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -168,6 +170,7 @@ function installation(row: InstallationRow): PluginInstallation {
     artifactDigest: row.artifact_digest,
     configuration: Object.freeze({ ...(configuration as Record<string, string>) }),
     enabled: row.enabled,
+    workspaceRating: row.workspace_rating,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
