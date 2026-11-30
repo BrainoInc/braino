@@ -563,6 +563,11 @@ function PublishGuide({ labels: l }: { labels: MarketplaceLabels }) {
   );
 }
 
+/** Installs or ratings worth showing: a plugin nobody has tried yet has none. */
+function hasFigures(stats: NonNullable<MarketplacePlugin["statistics"]>) {
+  return stats.installs > 0 || stats.average !== null;
+}
+
 function ListingStatistics({
   listing,
   labels: l,
@@ -576,6 +581,7 @@ function ListingStatistics({
         {l.statisticsUnavailable ?? "Statistics unavailable"}
       </p>
     );
+  if (!hasFigures(stats)) return null;
   const number = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 1 });
   const installsLabel = l.workspaceInstalls ?? "Workspace installs";
   const ratingLabel = l.rating ?? "Rating";
@@ -659,6 +665,10 @@ function MarketplaceListing({
     </>
   );
   const remaining = collections.filter((c) => !p.grants.includes(c.id));
+  // The sidebar's first card holds the plugin's figures (or that they could not be
+  // read) and, for a workspace that installed it, its own rating.
+  const figures = !p.statistics || hasFigures(p.statistics);
+  const rates = !directoryOnly && Boolean(p.installationId);
   const credentials = p.releaseSecrets ?? p.secrets.map((f) => f.label);
   const access: Array<[string, readonly string[]]> = [
     [l.destinations, p.installedNetwork ?? p.network],
@@ -1016,11 +1026,14 @@ function MarketplaceListing({
           )}
         </div>
         <aside className="space-y-5">
-          {!p.builtIn && (
+          {!p.builtIn && (figures || rates) && (
             <Card className="space-y-4 p-5">
               <ListingStatistics listing={p} labels={l} />
-              {!directoryOnly && p.installationId && (
-                <form method="post" className="grid gap-3 border-t border-border pt-4">
+              {rates && (
+                <form
+                  method="post"
+                  className={classes("grid gap-3", figures && "border-t border-border pt-4")}
+                >
                   {id}
                   <label className="block text-xs font-semibold">
                     {l.workspaceRating ?? "Your workspace’s rating"}

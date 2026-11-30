@@ -304,3 +304,51 @@ it("lets a directory that knows the reader's workspace link straight into it", (
   expect(markup).toContain('href="https://acme.test/install/braino.notion"');
   expect(markup).not.toContain('href="/plugins/marketplace');
 });
+
+it("says nothing about installs or ratings until a plugin has some", () => {
+  const [notion, gemini] = data.plugins;
+  const counted = (installs: number, ratingCount: number) => ({
+    scope: "marketplace" as const,
+    installs,
+    ratingCount,
+    average: ratingCount ? 4.5 : null,
+  });
+  const plugins = [
+    { ...notion, statistics: counted(0, 0) },
+    { ...gemini, statistics: counted(12, 0) },
+  ];
+  const page = (id: string) =>
+    renderToStaticMarkup(
+      <PluginMarketplace
+        directoryOnly
+        data={{ ...data, plugins }}
+        labels={labels}
+        initialView="discover"
+        initialPlugin={id}
+      />,
+    );
+
+  const { host, unmount } = mount(
+    <PluginMarketplace
+      directoryOnly
+      data={{ ...data, plugins }}
+      labels={labels}
+      initialView="discover"
+    />,
+  );
+  const [untried, tried] = [...host.querySelectorAll("h3")].map(
+    (title) => title.parentElement?.parentElement?.textContent ?? "",
+  );
+  expect(untried).not.toContain("Workspace installs");
+  expect(tried).toContain("Workspace installs 12");
+  unmount();
+
+  // A plugin nobody has installed yet shows no empty scoreboard, and is not mistaken
+  // for one whose statistics could not be read.
+  expect(page("braino.notion")).not.toContain("Workspace installs");
+  expect(page("braino.notion")).not.toContain("No ratings yet");
+  expect(page("braino.notion")).not.toContain("Statistics unavailable");
+  // One with installs and no ratings still says so.
+  expect(page("braino.gemini-chat")).toContain("Workspace installs");
+  expect(page("braino.gemini-chat")).toContain("No ratings yet");
+});
