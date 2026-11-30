@@ -5,6 +5,7 @@ import {
   createTranslator,
   localeCookie,
   localeDirection,
+  localeFor,
   localeFromRequest,
   msg,
   negotiateLocale,
@@ -73,6 +74,14 @@ describe("localeFromRequest", () => {
         new Request("https://braino.test/x", { headers: { "accept-language": "fr" } }),
       ),
     ).toBe("fr");
+  });
+
+  it("reads the same three from a page a browser has open", () => {
+    const page = { cookies: "a=1; braino_locale=de; b=2", languages: "fr,en" };
+    expect(localeFor({ url: "https://braino.test/x?lang=ko", ...page })).toBe("ko");
+    expect(localeFor({ url: "https://braino.test/x", ...page })).toBe("de");
+    expect(localeFor({ url: "https://braino.test/x", cookies: "", languages: "fr,en" })).toBe("fr");
+    expect(localeFor({ url: "https://braino.test/x", cookies: null, languages: null })).toBe("en");
   });
 
   it("saves a language for a year", () => {

@@ -1,16 +1,18 @@
 import { useT } from "@braino/shared/i18n/react";
 import { AppHeader, BrainoMark } from "@braino/ui";
-import { Form, NavLink } from "react-router";
+import { Form, NavLink, useLocation } from "react-router";
 import { LanguageMenu } from "~/components/language-menu";
 import { ThemeMenu } from "~/components/theme-menu";
 import { VersionPill } from "~/components/version-pill";
 import { cn } from "~/lib/cn";
 import type { CurrentUser } from "~/lib/current-user.server";
+import type { Theme } from "~/lib/theme";
 
 interface SiteHeaderProps {
   user?: CurrentUser | null;
   isOwner?: boolean;
   initialized?: boolean;
+  theme?: Theme;
 }
 
 const navButtonClass =
@@ -19,8 +21,14 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   cn(navButtonClass, isActive && "neu-pressed");
 
 /** The one Hosted Braino-shaped app bar carried by every self-hosted page. */
-export function SiteHeader({ user, isOwner = false, initialized = true }: SiteHeaderProps) {
+export function SiteHeader({
+  user,
+  isOwner = false,
+  initialized = true,
+  theme = "auto",
+}: SiteHeaderProps) {
   const t = useT();
+  const location = useLocation();
   return (
     <AppHeader
       home={
@@ -54,8 +62,8 @@ export function SiteHeader({ user, isOwner = false, initialized = true }: SiteHe
       }
       utilities={
         <>
-          <ThemeMenu />
-          <LanguageMenu />
+          <ThemeMenu theme={theme} />
+          <LanguageMenu location={location} />
         </>
       }
       menuLabel={t("Open navigation menu")}

@@ -3,8 +3,9 @@ export type Theme = (typeof THEMES)[number];
 
 const THEME_COOKIE = "braino_theme";
 
-export function themeFromRequest(request: Request): Theme {
-  const saved = (request.headers.get("cookie") ?? "")
+/** The saved theme among a request's cookies, or a page's own `document.cookie`. */
+export function themeFromCookies(cookies: string | null): Theme {
+  const saved = (cookies ?? "")
     .split(";")
     .map((pair) => pair.trim().split("="))
     .find(([name]) => name === THEME_COOKIE)?.[1];
