@@ -110,24 +110,28 @@ setup_status=$(curl --silent --show-error -o "$runtime/setup-response" -w '%{htt
   --data-urlencode 'password=conformance-owner-password')
 [[ "$setup_status" == "302" || "$setup_status" == "303" ]]
 
-# A fresh workspace is sent to Plugins. Chat and embeddings are installed and
-# verified independently before Braino opens the workspace.
+# A fresh workspace is sent to Defaults. The chat and embedding providers are
+# chosen and verified independently before Braino opens the workspace.
 model_gate=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/")
-[[ "$model_gate" == "302 $origin/plugins" ]]
-curl --fail --silent --show-error -b "$cookies" "$origin/plugins" >"$runtime/plugin-setup"
-grep -q 'Complete AI setup' "$runtime/plugin-setup"
-grep -q 'Ollama Chat' "$runtime/plugin-setup"
-chat_status=$(curl --silent --show-error -o "$runtime/chat-plugin-response" \
-  -w '%{http_code}' -b "$cookies" -X POST "$origin/plugins/ollama-chat" \
+[[ "$model_gate" == "302 $origin/admin/defaults" ]]
+curl --fail --silent --show-error -b "$cookies" "$origin/admin/defaults" >"$runtime/defaults-setup"
+grep -q 'Complete AI setup' "$runtime/defaults-setup"
+curl --fail --silent --show-error -b "$cookies" \
+  "$origin/admin/defaults/chat" >"$runtime/chat-providers"
+grep -q 'Ollama Chat' "$runtime/chat-providers"
+chat_status=$(curl --silent --show-error -o "$runtime/chat-provider-response" \
+  -w '%{http_code}' -b "$cookies" -X POST "$origin/admin/defaults/chat" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
-  --data-urlencode 'intent=save' \
+  --data-urlencode 'intent=use' \
+  --data-urlencode 'provider=ollama-chat' \
   --data-urlencode 'model=qwen3.5:4b')
 [[ "$chat_status" == "302" || "$chat_status" == "303" ]]
-embedding_status=$(curl --silent --show-error -o "$runtime/embedding-plugin-response" \
-  -w '%{http_code}' -b "$cookies" -X POST "$origin/plugins/ollama-embedding" \
+embedding_status=$(curl --silent --show-error -o "$runtime/embedding-provider-response" \
+  -w '%{http_code}' -b "$cookies" -X POST "$origin/admin/defaults/embedding" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
-  --data-urlencode 'intent=save' \
+  --data-urlencode 'intent=use' \
+  --data-urlencode 'provider=ollama-embedding' \
   --data-urlencode 'model=embeddinggemma-2:270m')
 [[ "$embedding_status" == "302" || "$embedding_status" == "303" ]]
 
@@ -136,11 +140,18 @@ grep -q 'Conformance Workspace' "$runtime/dashboard"
 curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
 grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"
+grep -q 'Defaults' "$runtime/admin"
 grep -q 'Plugins' "$runtime/admin"
 grep -q 'Agent access' "$runtime/admin"
+# Defaults shows the providers now in use; Plugins holds only what the
+# workspace adds, so its address leads to the marketplace.
 curl --fail --silent --show-error -b "$cookies" \
-  "$origin/plugins" >"$runtime/management-plugins.html"
-grep -q 'Installed' "$runtime/management-plugins.html"
+  "$origin/admin/defaults" >"$runtime/management-defaults.html"
+grep -q 'Ollama Chat' "$runtime/management-defaults.html"
+grep -q 'Ollama Embeddings' "$runtime/management-defaults.html"
+plugins_home=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/plugins")
+[[ "$plugins_home" == "302 $origin/plugins/marketplace" ]]
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/integrations" >"$runtime/management-sources.html"
 grep -q 'Sources' "$runtime/management-sources.html"
