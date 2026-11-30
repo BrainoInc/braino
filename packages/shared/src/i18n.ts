@@ -91,15 +91,32 @@ export function negotiateLocale(input: {
 export const LOCALE_PARAM = "lang";
 const LOCALE_COOKIE = "braino_locale";
 
-export function localeFromRequest(request: Request): Locale {
-  const saved = (request.headers.get("cookie") ?? "")
+/**
+ * The language for a page, from its address, its cookies and the reader's
+ * languages. A page with no server behind it asks with what its browser holds:
+ * `localeFor({ url: location.href, cookies: document.cookie, languages: navigator.languages.join() })`.
+ */
+export function localeFor(page: {
+  url: string;
+  cookies: string | null;
+  languages: string | null;
+}): Locale {
+  const saved = (page.cookies ?? "")
     .split(";")
     .map((pair) => pair.trim().split("="))
     .find(([name]) => name === LOCALE_COOKIE)?.[1];
   return negotiateLocale({
-    requested: new URL(request.url).searchParams.get(LOCALE_PARAM),
+    requested: new URL(page.url).searchParams.get(LOCALE_PARAM),
     saved,
-    acceptLanguage: request.headers.get("accept-language"),
+    acceptLanguage: page.languages,
+  });
+}
+
+export function localeFromRequest(request: Request): Locale {
+  return localeFor({
+    url: request.url,
+    cookies: request.headers.get("cookie"),
+    languages: request.headers.get("accept-language"),
   });
 }
 

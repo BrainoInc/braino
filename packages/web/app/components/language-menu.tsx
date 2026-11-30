@@ -1,7 +1,6 @@
 import { LOCALES, LOCALE_PARAM, type Locale } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { BR, CN, DE, ES, FR, GB, IN, JP, KR, RU } from "country-flag-icons/react/3x2";
-import { useLocation } from "react-router";
 
 type FlagProps = { className: string; "aria-hidden": true };
 
@@ -32,10 +31,12 @@ function Flag({ locale }: { locale: Locale }) {
   );
 }
 
-/** The reader's language as a flag, and a flag for each language to switch to. */
-export function LanguageMenu() {
+/**
+ * The reader's language as a flag, and a flag for each language to switch to:
+ * each links the page at `location` in that language.
+ */
+export function LanguageMenu({ location }: { location: { pathname: string; search: string } }) {
   const t = useT();
-  const location = useLocation();
   const hrefFor = (code: string) => {
     const search = new URLSearchParams(location.search);
     search.set(LOCALE_PARAM, code);
