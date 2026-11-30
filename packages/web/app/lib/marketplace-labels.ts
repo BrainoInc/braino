@@ -38,6 +38,7 @@ export function marketplaceLabels(t: ReturnType<typeof useT>) {
     screenshots: t("Screenshots"),
     builtIn: t("Built in"),
     openInWorkspace: t("Open in workspace"),
+    chooseInDefaults: t("Choose in Defaults"),
     searchPlugins: t("Search plugins"),
     filters: t("Filters"),
     clearFilters: t("Clear filters"),

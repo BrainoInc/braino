@@ -12,10 +12,11 @@ const senorBraino = readFileSync(resolve(app, "routes/api.v1.senor-braino[.]json
 const collaborators = readFileSync(resolve(app, "routes/collaborators.tsx"), "utf8");
 const integrations = readFileSync(resolve(app, "routes/integrations.tsx"), "utf8");
 const mcpTokens = readFileSync(resolve(app, "routes/mcp-tokens.tsx"), "utf8");
-const plugins = readFileSync(resolve(app, "routes/plugins.tsx"), "utf8");
+const marketplace = readFileSync(resolve(app, "routes/plugins.marketplace.tsx"), "utf8");
 const builtInPlugins = readFileSync(resolve(app, "lib/built-in-plugins.ts"), "utf8");
-const pluginManager = readFileSync(resolve(app, "../../ui/src/plugin-manager.tsx"), "utf8");
-const pluginDetail = readFileSync(resolve(app, "routes/plugins.$pluginId.tsx"), "utf8");
+const pluginCatalog = readFileSync(resolve(app, "lib/plugin-catalog.ts"), "utf8");
+const defaults = readFileSync(resolve(app, "routes/admin.defaults.tsx"), "utf8");
+const defaultsNeed = readFileSync(resolve(app, "routes/admin.defaults.$need.tsx"), "utf8");
 const workspace = readFileSync(resolve(app, "routes/_index.tsx"), "utf8");
 const timesIndex = readFileSync(resolve(app, "routes/times._index.tsx"), "utf8");
 
@@ -60,19 +61,20 @@ describe("open Braino administration", () => {
     expect(admin).toContain("BRAINO_CODELINKER_API_TOKEN");
     expect(admin).toContain('to="/collaborators"');
     expect(admin).toContain('to="/integrations"');
+    expect(admin).toContain('to="/admin/defaults"');
     expect(admin).toContain('to="/plugins"');
     expect(admin).toContain('to="/mcp-tokens"');
   });
 
-  it("gives plugins, sources, and agent access one management home each", () => {
-    expect(routes).toContain('route("plugins", "routes/plugins.tsx")');
-    expect(routes).toContain('route("plugins/:pluginId", "routes/plugins.$pluginId.tsx")');
+  it("gives defaults, plugins, sources, and agent access one management home each", () => {
+    // The providers that ship with Braino are chosen per need, the way a phone
+    // chooses a default app; Plugins holds only what the workspace added.
+    expect(routes).toContain('route("admin/defaults", "routes/admin.defaults.tsx")');
+    expect(routes).toContain('route("admin/defaults/:need", "routes/admin.defaults.$need.tsx")');
+    expect(routes).toContain('route("plugins/marketplace", "routes/plugins.marketplace.tsx")');
     expect(routes).not.toContain('route("apps"');
     expect(routes).not.toContain('route("admin/models"');
-    expect(plugins).toContain("Browse");
-    expect(plugins).toContain("Installed");
-    expect(plugins).toContain("href: `/plugins/${plugin.id}`");
-    expect(pluginManager).toContain("to={plugin.href}");
+    expect(pluginCatalog).toContain('NEEDS = ["chat", "embedding", "email", "team-chat"]');
     for (const plugin of [
       "OpenAI Chat",
       "OpenAI Embeddings",
@@ -81,17 +83,20 @@ describe("open Braino administration", () => {
       "Slack",
       "Resend",
     ]) {
-      // One description of each built-in plugin, for this page and the public directory.
+      // One description of each built-in provider, for settings and the public directory.
       expect(builtInPlugins).toContain(plugin);
     }
-    expect(plugins).toContain("builtInPluginCopy(t, plugin.id)");
-    expect(pluginDetail).toContain("Install plugin");
-    expect(pluginDetail).toContain("Save changes");
-    expect(pluginDetail).toContain("Remove plugin");
-    expect(pluginDetail).toContain('to={data.ready ? "/" : "/plugins"}');
-    expect(pluginDetail).toContain("Choose the next required plugin");
-    expect(pluginDetail).not.toContain("Manage models");
-    expect(pluginDetail).not.toContain("Change models");
+    expect(defaults).toContain("needCopy(t, row.need)");
+    expect(defaults).toContain("Complete AI setup");
+    expect(defaultsNeed).toContain("builtInPluginCopy(t, option.builtIn)");
+    expect(defaultsNeed).toContain("Use {provider}");
+    expect(defaultsNeed).toContain("Save changes");
+    expect(defaultsNeed).toContain("Remove saved settings");
+    expect(defaultsNeed).toContain('to={data.ready ? "/" : "/admin/defaults"}');
+    expect(defaultsNeed).toContain("Choose the next required provider");
+    // A plugin the workspace added is put in use from settings too, not from its own page.
+    expect(marketplace).toContain("defaultsPath={(plugin) =>");
+    expect(marketplace).not.toContain("withBuiltInPlugins");
 
     expect(integrations).toContain('title={t("Sources")}');
     expect(integrations).toContain("Slack channel import");
@@ -106,7 +111,7 @@ describe("open Braino administration", () => {
     expect(workspace).toContain('{t("Agent access")}');
   });
 
-  it("keeps plugin installation on each plugin page instead of the admin console", () => {
+  it("keeps provider setup on the Defaults pages instead of the admin console itself", () => {
     expect(routes).not.toContain('route("integrations/email"');
     expect(routes).not.toContain('route("integrations/slack-app"');
     expect(admin).not.toContain('id="model-plugins"');
@@ -152,7 +157,14 @@ describe("open Braino administration", () => {
   });
 
   it("keeps each administration page connected to the console", () => {
-    for (const page of [collaborators, integrations, mcpTokens, plugins]) {
+    for (const page of [
+      collaborators,
+      integrations,
+      mcpTokens,
+      marketplace,
+      defaults,
+      defaultsNeed,
+    ]) {
       expect(page).toContain('to="/admin"');
     }
   });

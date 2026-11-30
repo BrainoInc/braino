@@ -1,6 +1,11 @@
 import type { useT } from "@braino/shared/i18n/react";
 // Relative, so the public directory site can bundle this file as it stands.
-import { PLUGIN_MANIFEST_IDS, PLUGIN_PAGE_IDS, type PluginPageId } from "./plugin-catalog";
+import {
+  type Need,
+  PLUGIN_MANIFEST_IDS,
+  PLUGIN_PAGE_IDS,
+  type PluginPageId,
+} from "./plugin-catalog";
 
 type Translator = ReturnType<typeof useT>;
 
@@ -53,6 +58,32 @@ export function builtInPluginCopy(t: Translator, id: PluginPageId) {
         name: "Resend",
         description: t("Send workspace email through your Resend account."),
         capability: t("Email delivery"),
+      };
+  }
+}
+
+/** What settings calls each need, and what the provider chosen for it does. */
+export function needCopy(t: Translator, need: Need) {
+  switch (need) {
+    case "chat":
+      return {
+        title: t("Chat model"),
+        description: t("Answers questions and writes summaries."),
+      };
+    case "embedding":
+      return {
+        title: t("Embedding model"),
+        description: t("Finds records by meaning, not only matching words."),
+      };
+    case "email":
+      return {
+        title: t("Email delivery"),
+        description: t("Sends this workspace's email."),
+      };
+    case "team-chat":
+      return {
+        title: t("Team chat"),
+        description: t("Lets your team talk to Señor Braino where they already chat."),
       };
   }
 }

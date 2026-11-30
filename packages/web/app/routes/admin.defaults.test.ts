@@ -46,8 +46,10 @@ vi.mock("~/lib/model-setup.server", () => ({
   pluginSecretsKey: mocks.pluginSecretsKey,
 }));
 
-import { loader as pluginsLoader } from "./plugins";
-import { action, loader } from "./plugins.$pluginId";
+import { loader as indexLoader } from "./admin.defaults";
+import { action, loader } from "./admin.defaults.$need";
+import { loader as oldPluginsAddress } from "./plugins";
+import { loader as oldPluginAddress } from "./plugins.$pluginId";
 
 const entry = (
   id: string,
@@ -108,12 +110,12 @@ function setup(overrides: Record<string, unknown> = {}) {
 function installedModel(
   pluginId: string,
   kind: "chat" | "embedding",
-  options: { active?: boolean; verified?: boolean } = {},
+  options: { active?: boolean; verified?: boolean; name?: string } = {},
 ) {
   return {
     installationId: `installation_${pluginId}`,
     pluginId,
-    name: pluginId,
+    name: options.name ?? pluginId,
     kind,
     active: options.active ?? false,
     verified: options.verified ?? true,
@@ -173,40 +175,85 @@ beforeEach(() => {
   );
 });
 
-describe("Plugins", () => {
-  it("keeps inactive model plugins in Installed while other disabled plugins stay hidden", async () => {
+const inUse = (kind: "chat" | "embedding", pluginId: string, model: string): ModelStep => ({
+  kind,
+  status: "ready",
+  pluginId,
+  pluginName: pluginId,
+  model,
+  usesDefault: false,
+  usesOwnKey: true,
+});
+
+async function redirected(sent: Promise<unknown>): Promise<string | null> {
+  const response = await sent.catch((thrown: unknown) => thrown);
+  if (!(response instanceof Response)) throw new Error("Expected a redirect.");
+  return response.headers.get("location");
+}
+
+describe("Defaults", () => {
+  it("lists each need with the provider the workspace uses for it", async () => {
     mocks.loadModelSetup.mockResolvedValue(
-      setup({ installed: [installedModel("braino.openai-chat", "chat")] }),
+      setup({
+        installed: [installedModel("braino.openai-chat", "chat", { active: true })],
+        steps: [inUse("chat", "braino.openai-chat", "gpt-4.1-mini"), step("embedding")],
+      }),
     );
     mocks.listPluginInstallations.mockResolvedValue([
       installation("braino.slack"),
       installation("braino.resend", false),
     ]);
 
-    const browse = await pluginsLoader({ request: request("/plugins") });
-    const installed = await pluginsLoader({ request: request("/plugins?view=installed") });
+    const data = await indexLoader({ request: request("/admin/defaults") });
 
-    expect(browse.plugins.map((plugin) => plugin.id)).toEqual([
-      "anthropic-chat",
-      "ollama-chat",
-      "ollama-embedding",
-      "openai-chat",
-      "openai-embedding",
-      "voyage-embedding",
-      "slack",
-      "resend",
+    expect(data.ready).toBe(false);
+    expect(data.needs).toEqual([
+      {
+        need: "chat",
+        provider: "braino.openai-chat",
+        name: "braino.openai-chat",
+        detail: "gpt-4.1-mini",
+        state: "in-use",
+      },
+      { need: "embedding", provider: null, name: null, detail: null, state: "required" },
+      { need: "email", provider: null, name: null, detail: null, state: "unset" },
+      { need: "team-chat", provider: "braino.slack", name: null, detail: null, state: "in-use" },
     ]);
-    expect(installed.plugins.map((plugin) => plugin.id)).toEqual(["openai-chat", "slack"]);
-    expect(installed.plugins[0]).toMatchObject({ installed: true, active: false });
   });
 
-  it("presents OpenAI chat as one plugin with one model and one key", async () => {
+  it("offers the providers Braino ships with, then the chat plugins the workspace added", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({
+        ready: true,
+        installed: [
+          installedModel("braino.openai-chat", "chat", { active: true }),
+          installedModel("braino.gemini-chat", "chat", { name: "Gemini Chat" }),
+          installedModel("braino.ollama-embedding", "embedding", { active: true }),
+        ],
+      }),
+    );
+
     const data = await loader({
-      request: request("/plugins/openai-chat"),
-      params: { pluginId: "openai-chat" },
+      request: request("/admin/defaults/chat"),
+      params: { need: "chat" },
     });
 
-    expect(data).toMatchObject({
+    expect(data.options).toEqual([
+      { id: "ollama-chat", builtIn: "ollama-chat", name: null, state: "available" },
+      { id: "openai-chat", builtIn: "openai-chat", name: null, state: "in-use" },
+      { id: "braino.gemini-chat", builtIn: null, name: "Gemini Chat", state: "saved" },
+    ]);
+    // The provider in use is the one the page opens on.
+    expect(data.selected).toMatchObject({ type: "model", id: "openai-chat", active: true });
+  });
+
+  it("presents OpenAI chat as one provider with one model and one key", async () => {
+    const data = await loader({
+      request: request("/admin/defaults/chat?provider=openai-chat"),
+      params: { need: "chat" },
+    });
+
+    expect(data.selected).toMatchObject({
       type: "model",
       id: "openai-chat",
       installed: false,
@@ -214,22 +261,24 @@ describe("Plugins", () => {
     });
   });
 
-  it("installs chat and embeddings separately with different OpenAI keys", async () => {
+  it("sets up chat and embeddings separately with different OpenAI keys", async () => {
     const chatResponse = await action({
-      request: request("/plugins/openai-chat", {
-        intent: "save",
+      request: request("/admin/defaults/chat", {
+        intent: "use",
+        provider: "openai-chat",
         model: "gpt-4.1-mini",
         api_key: "sk-chat-key",
       }),
-      params: { pluginId: "openai-chat" },
+      params: { need: "chat" },
     });
     const embeddingResponse = await action({
-      request: request("/plugins/openai-embedding", {
-        intent: "save",
+      request: request("/admin/defaults/embedding", {
+        intent: "use",
+        provider: "openai-embedding",
         model: "text-embedding-3-small",
         api_key: "sk-embedding-key",
       }),
-      params: { pluginId: "openai-embedding" },
+      params: { need: "embedding" },
     });
 
     expect(mocks.installWorkspaceModelPlugin.mock.calls.map(([, input]) => input)).toEqual([
@@ -254,13 +303,15 @@ describe("Plugins", () => {
     expect(
       mocks.activateWorkspaceModelPlugin.mock.calls.map(([, input]) => input.capability),
     ).toEqual(["chat.complete", "embedding.embed"]);
-    expect((chatResponse as Response).headers.get("location")).toBe("/plugins/openai-chat?saved=1");
+    expect((chatResponse as Response).headers.get("location")).toBe(
+      "/admin/defaults/chat?provider=openai-chat&saved=1",
+    );
     expect((embeddingResponse as Response).headers.get("location")).toBe(
-      "/plugins/openai-embedding?saved=1",
+      "/admin/defaults/embedding?provider=openai-embedding&saved=1",
     );
   });
 
-  it("installs and verifies an alternative without replacing the active Chat plugin", async () => {
+  it("puts the chosen provider in use in place of the one before it", async () => {
     mocks.loadModelSetup.mockResolvedValue(
       setup({
         ready: true,
@@ -269,46 +320,100 @@ describe("Plugins", () => {
     );
 
     await action({
-      request: request("/plugins/openai-chat", {
-        intent: "save",
+      request: request("/admin/defaults/chat", {
+        intent: "use",
+        provider: "openai-chat",
         model: "gpt-4.1-mini",
         api_key: "sk-chat-key",
       }),
-      params: { pluginId: "openai-chat" },
+      params: { need: "chat" },
     });
 
     expect(mocks.installWorkspaceModelPlugin).toHaveBeenCalledOnce();
     expect(mocks.verifyWorkspaceModelPlugin).toHaveBeenCalledOnce();
-    expect(mocks.activateWorkspaceModelPlugin).not.toHaveBeenCalled();
+    expect(mocks.activateWorkspaceModelPlugin).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        capability: "chat.complete",
+        installationId: "installation_chat.complete",
+      }),
+    );
   });
 
-  it("makes a verified installed plugin active only when its owner asks", async () => {
+  it("puts a working chat plugin the workspace added in use without installing anything", async () => {
     mocks.loadModelSetup.mockResolvedValue(
       setup({
         ready: true,
         installed: [
           installedModel("braino.ollama-chat", "chat", { active: true }),
-          installedModel("braino.openai-chat", "chat"),
+          installedModel("braino.gemini-chat", "chat"),
         ],
       }),
     );
 
     const response = await action({
-      request: request("/plugins/openai-chat", { intent: "activate" }),
-      params: { pluginId: "openai-chat" },
+      request: request("/admin/defaults/chat", { intent: "use", provider: "braino.gemini-chat" }),
+      params: { need: "chat" },
     });
 
+    expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
     expect(mocks.activateWorkspaceModelPlugin).toHaveBeenCalledWith(
       {},
       expect.objectContaining({
         capability: "chat.complete",
-        installationId: "installation_braino.openai-chat",
+        installationId: "installation_braino.gemini-chat",
       }),
     );
-    expect((response as Response).headers.get("location")).toBe("/plugins/openai-chat?saved=1");
+    expect((response as Response).headers.get("location")).toBe(
+      "/admin/defaults/chat?provider=braino.gemini-chat&saved=1",
+    );
   });
 
-  it("removes only the selected model plugin", async () => {
+  it("leaves an added plugin that has not passed its test out of use", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({ installed: [installedModel("braino.gemini-chat", "chat", { verified: false })] }),
+    );
+
+    const response = await action({
+      request: request("/admin/defaults/chat", { intent: "use", provider: "braino.gemini-chat" }),
+      params: { need: "chat" },
+    });
+
+    expect(response).toEqual({ error: expect.any(String) });
+    expect(mocks.activateWorkspaceModelPlugin).not.toHaveBeenCalled();
+  });
+
+  it("changes the embedding model only once the owner accepts that search rebuilds", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({
+        ready: true,
+        installed: [installedModel("braino.ollama-embedding", "embedding", { active: true })],
+      }),
+    );
+    const change = {
+      intent: "use",
+      provider: "openai-embedding",
+      model: "text-embedding-3-small",
+      api_key: "sk-embedding-key",
+    };
+
+    const refused = await action({
+      request: request("/admin/defaults/embedding", change),
+      params: { need: "embedding" },
+    });
+
+    expect(refused).toEqual({ error: expect.any(String) });
+    expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
+
+    await action({
+      request: request("/admin/defaults/embedding", { ...change, rebuild: "accepted" }),
+      params: { need: "embedding" },
+    });
+
+    expect(mocks.activateWorkspaceModelPlugin).toHaveBeenCalledOnce();
+  });
+
+  it("forgets only the selected provider's saved settings", async () => {
     mocks.listPluginInstallations.mockResolvedValue([
       installation("braino.ollama-chat"),
       installation("braino.ollama-embedding"),
@@ -316,8 +421,8 @@ describe("Plugins", () => {
     ]);
 
     await action({
-      request: request("/plugins/ollama-chat", { intent: "remove" }),
-      params: { pluginId: "ollama-chat" },
+      request: request("/admin/defaults/chat", { intent: "remove", provider: "ollama-chat" }),
+      params: { need: "chat" },
     });
 
     expect(
@@ -325,28 +430,44 @@ describe("Plugins", () => {
     ).toEqual(["installation_braino.ollama-chat"]);
   });
 
-  it("uses the plugin URL as Slack's return address", async () => {
-    const data = await loader({
-      request: request("/plugins/slack"),
-      params: { pluginId: "slack" },
+  it("refuses a provider that does not meet the need", async () => {
+    const response = await action({
+      request: request("/admin/defaults/chat", {
+        intent: "use",
+        provider: "openai-embedding",
+        model: "text-embedding-3-small",
+        api_key: "sk-embedding-key",
+      }),
+      params: { need: "chat" },
     });
 
-    expect(data.type).toBe("slack");
-    if (data.type !== "slack") throw new Error("Expected Slack.");
-    expect(data.installUrl).toContain(
+    expect(response).toEqual({ error: expect.any(String) });
+    expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
+  });
+
+  it("gives Slack the address it has always returned to", async () => {
+    const data = await loader({
+      request: request("/admin/defaults/team-chat"),
+      params: { need: "team-chat" },
+    });
+
+    expect(data.selected.type).toBe("slack");
+    if (data.selected.type !== "slack") throw new Error("Expected Slack.");
+    expect(data.selected.installUrl).toContain(
       encodeURIComponent("https://meta.braino.dev/plugins/slack/callback"),
     );
   });
 
-  it("installs Resend from its own app page", async () => {
+  it("connects Resend as the workspace's email delivery", async () => {
     const response = await action({
-      request: request("/plugins/resend", {
+      request: request("/admin/defaults/email", {
         intent: "connect",
+        provider: "resend",
         sender: "Braino <hello@braino.dev>",
         api_key: "re_test",
         verification_recipient: "owner@example.com",
       }),
-      params: { pluginId: "resend" },
+      params: { need: "email" },
     });
 
     expect(mocks.connectWorkspaceEmailPlugin).toHaveBeenCalledWith(
@@ -358,6 +479,28 @@ describe("Plugins", () => {
         verificationRecipient: "owner@example.com",
       }),
     );
-    expect((response as Response).headers.get("location")).toBe("/plugins/resend?saved=1");
+    expect((response as Response).headers.get("location")).toBe(
+      "/admin/defaults/email?provider=resend&saved=1",
+    );
+  });
+
+  it("sends the addresses plugins used to be managed at to where they are managed now", async () => {
+    expect(await redirected(Promise.resolve().then(() => oldPluginsAddress()))).toBe(
+      "/plugins/marketplace",
+    );
+    expect(
+      await redirected(
+        Promise.resolve().then(() => oldPluginAddress({ params: { pluginId: "openai-chat" } })),
+      ),
+    ).toBe("/admin/defaults/chat?provider=openai-chat");
+    expect(
+      await redirected(
+        Promise.resolve().then(() => oldPluginAddress({ params: { pluginId: "slack" } })),
+      ),
+    ).toBe("/admin/defaults/team-chat?provider=slack");
+    const unknown = await Promise.resolve()
+      .then(() => oldPluginAddress({ params: { pluginId: "unknown" } }))
+      .catch((thrown: unknown) => thrown);
+    expect((unknown as Response).status).toBe(404);
   });
 });
