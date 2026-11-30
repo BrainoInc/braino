@@ -497,9 +497,14 @@ export default function AdminPage() {
                 description={t("Connect sources, GitHub, and webhooks.")}
               />
               <AdminLink
+                to="/admin/defaults"
+                title={t("Defaults")}
+                description={t("Choose the providers for chat, search, email and team chat.")}
+              />
+              <AdminLink
                 to="/plugins"
                 title={t("Plugins")}
-                description={t("Install and manage workspace plugins.")}
+                description={t("Add sources and more providers from the marketplace.")}
               />
               <AdminLink
                 to="/mcp-tokens"

@@ -5,6 +5,7 @@ import { PageHeader, PageMain, PluginMarketplace } from "@braino/ui";
 import { Link, data, redirect, useActionData, useLoaderData, useSearchParams } from "react-router";
 import { marketplaceLabels } from "~/lib/marketplace-labels";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
+import { defaultsPath } from "~/lib/plugin-catalog";
 import { metaTranslator } from "~/locales/catalog";
 
 export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0] }) {
@@ -76,24 +77,22 @@ export default function MarketplacePage() {
             <span aria-hidden>›</span>
             <Link to="/admin">{t("Admin")}</Link>
             <span aria-hidden>›</span>
-            <Link to="/plugins">{t("Plugins")}</Link>
-            <span aria-hidden>›</span>
             {selected ? (
               <>
                 <Link to={view === "installed" ? "?view=installed" : "?view=discover"}>
-                  {t("Marketplace")}
+                  {t("Plugins")}
                 </Link>
                 <span aria-hidden>›</span>
                 <span aria-current="page">{selected.name}</span>
               </>
             ) : (
-              <span aria-current="page">{t("Marketplace")}</span>
+              <span aria-current="page">{t("Plugins")}</span>
             )}
           </nav>
         }
       >
         <p className="text-xs text-muted-foreground">
-          {t("Install and manage workspace plugins.")}
+          {t("Add sources and more providers from the marketplace.")}
         </p>
       </PageHeader>
       <PluginMarketplace
@@ -104,6 +103,12 @@ export default function MarketplacePage() {
         initialView={view === "installed" || view === "publish" ? view : "discover"}
         status={error ? "failure" : params.has("saved") ? "success" : undefined}
         labels={marketplaceLabels(t)}
+        defaultsPath={(plugin) =>
+          defaultsPath(
+            plugin.capabilities.includes("chat.complete") ? "chat" : "embedding",
+            plugin.id,
+          )
+        }
       />
     </PageMain>
   );

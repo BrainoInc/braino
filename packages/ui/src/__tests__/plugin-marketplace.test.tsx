@@ -352,3 +352,29 @@ it("says nothing about installs or ratings until a plugin has some", () => {
   expect(page("braino.gemini-chat")).toContain("Workspace installs");
   expect(page("braino.gemini-chat")).toContain("No ratings yet");
 });
+
+it("sends a workspace that chooses its providers in settings there, instead of offering Make active", () => {
+  const chat = data.plugins.find((plugin) => plugin.capabilities.includes("chat.complete"));
+  if (!chat) throw new Error("Expected a chat plugin in the fixture.");
+  const installed = {
+    catalogUnavailable: false,
+    collections: [],
+    plugins: [
+      { ...chat, installationId: "i2", version: "1.0.0", releaseKey: "r2", verified: true },
+    ],
+  };
+  const page = { labels, initialView: "installed" as const, initialPlugin: chat.id };
+
+  const alone = renderToStaticMarkup(<PluginMarketplace data={installed} {...page} />);
+  const withSettings = renderToStaticMarkup(
+    <PluginMarketplace
+      data={installed}
+      {...page}
+      defaultsPath={(plugin) => `/admin/defaults/chat?provider=${plugin.id}`}
+    />,
+  );
+
+  expect(alone).toMatch(/<button [^>]*value="activate"/);
+  expect(withSettings).not.toMatch(/value="activate"/);
+  expect(withSettings).toContain(`href="/admin/defaults/chat?provider=${chat.id}"`);
+});

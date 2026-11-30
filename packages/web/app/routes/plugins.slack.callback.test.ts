@@ -106,6 +106,6 @@ describe("Slack gateway callback", () => {
     const installInput = mocks.connectWorkspaceTeamChatPlugin.mock.calls[0]?.[1];
     expect(JSON.stringify(installInput)).not.toContain("xoxb-");
     expect(JSON.stringify(installInput)).not.toContain("signing_secret");
-    expect(response.headers.get("location")).toBe("/plugins/slack?saved=1");
+    expect(response.headers.get("location")).toBe("/admin/defaults/team-chat?saved=1");
   });
 });
