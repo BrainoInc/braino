@@ -13,6 +13,7 @@ const collaborators = readFileSync(resolve(app, "routes/collaborators.tsx"), "ut
 const integrations = readFileSync(resolve(app, "routes/integrations.tsx"), "utf8");
 const mcpTokens = readFileSync(resolve(app, "routes/mcp-tokens.tsx"), "utf8");
 const plugins = readFileSync(resolve(app, "routes/plugins.tsx"), "utf8");
+const builtInPlugins = readFileSync(resolve(app, "lib/built-in-plugins.ts"), "utf8");
 const pluginManager = readFileSync(resolve(app, "../../ui/src/plugin-manager.tsx"), "utf8");
 const pluginDetail = readFileSync(resolve(app, "routes/plugins.$pluginId.tsx"), "utf8");
 const workspace = readFileSync(resolve(app, "routes/_index.tsx"), "utf8");
@@ -80,8 +81,10 @@ describe("open Braino administration", () => {
       "Slack",
       "Resend",
     ]) {
-      expect(plugins).toContain(plugin);
+      // One description of each built-in plugin, for this page and the public directory.
+      expect(builtInPlugins).toContain(plugin);
     }
+    expect(plugins).toContain("builtInPluginCopy(t, plugin.id)");
     expect(pluginDetail).toContain("Install plugin");
     expect(pluginDetail).toContain("Save changes");
     expect(pluginDetail).toContain("Remove plugin");

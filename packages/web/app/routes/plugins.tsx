@@ -12,6 +12,7 @@ import {
   PluginManager,
 } from "@braino/ui";
 import { Link, useLoaderData } from "react-router";
+import { builtInPluginCopy } from "~/lib/built-in-plugins";
 import { loadModelSetup } from "~/lib/model-setup.server";
 import {
   PLUGIN_MANIFEST_IDS,
@@ -70,59 +71,6 @@ export async function loader({ request }: { request: Request }) {
     ) as Record<"chat" | "embedding", boolean>,
     plugins: view === "installed" ? plugins.filter((plugin) => plugin.installed) : plugins,
   };
-}
-
-function pluginCopy(t: ReturnType<typeof useT>, id: PluginPageId) {
-  switch (id) {
-    case "anthropic-chat":
-      return {
-        name: "Anthropic Chat",
-        description: t("Use Claude for answers and summaries."),
-        capability: t("Chat"),
-      };
-    case "ollama-chat":
-      return {
-        name: "Ollama Chat",
-        description: t("Answer questions and write summaries privately with Ollama."),
-        capability: t("Chat"),
-      };
-    case "ollama-embedding":
-      return {
-        name: "Ollama Embeddings",
-        description: t("Power semantic search privately with Ollama."),
-        capability: t("Embeddings"),
-      };
-    case "openai-chat":
-      return {
-        name: "OpenAI Chat",
-        description: t("Use an OpenAI model for answers and summaries."),
-        capability: t("Chat"),
-      };
-    case "openai-embedding":
-      return {
-        name: "OpenAI Embeddings",
-        description: t("Use an OpenAI embedding model for semantic search."),
-        capability: t("Embeddings"),
-      };
-    case "voyage-embedding":
-      return {
-        name: "Voyage Embeddings",
-        description: t("Use Voyage embeddings for semantic search."),
-        capability: t("Embeddings"),
-      };
-    case "slack":
-      return {
-        name: "Slack",
-        description: t("Let your team talk to Señor Braino from Slack."),
-        capability: t("Team chat"),
-      };
-    case "resend":
-      return {
-        name: "Resend",
-        description: t("Send workspace email through your Resend account."),
-        capability: t("Email delivery"),
-      };
-  }
 }
 
 export default function PluginsPage() {
@@ -198,7 +146,7 @@ export default function PluginsPage() {
           plugins: data.plugins
             .filter((plugin) => group.ids.includes(plugin.id))
             .map((plugin) => {
-              const copy = pluginCopy(t, plugin.id);
+              const copy = builtInPluginCopy(t, plugin.id);
               return {
                 id: plugin.id,
                 brand: BUILT_IN_PLUGIN_BRANDS[plugin.id],
@@ -212,7 +160,6 @@ export default function PluginsPage() {
                     : plugin.installed
                       ? t("Installed")
                       : t("Available"),
-                actionLabel: plugin.installed ? t("Manage") : t("View plugin"),
                 href: `/plugins/${plugin.id}`,
               };
             }),

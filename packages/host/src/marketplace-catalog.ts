@@ -18,6 +18,10 @@ export interface MarketplaceRelease {
     documentationUrl: string;
     sourceUrl: string;
     iconUrl?: string;
+    /** Plain text; a blank line starts a new paragraph. */
+    about?: string;
+    setup?: string[];
+    screenshots?: { url: string; alt: string }[];
   };
   description: string;
   manifest: Readonly<PluginManifest>;
@@ -30,7 +34,13 @@ function publicLink(value: unknown): string | undefined {
   return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
 }
 
-function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
+function plainText(value: unknown, maximum: number): string | undefined {
+  if (typeof value !== "string") return;
+  const text = value.trim();
+  return text && text.length <= maximum ? text : undefined;
+}
+
+export function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
   if (!value || typeof value !== "object") return;
   const listing = value as Record<string, unknown>;
   const { support, categories, featured } = listing;
@@ -45,6 +55,17 @@ function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
   )
     return;
   const iconUrl = publicLink(listing.iconUrl);
+  const about = plainText(listing.about, 4000);
+  const setup = (Array.isArray(listing.setup) ? listing.setup : [])
+    .flatMap((step) => plainText(step, 500) ?? [])
+    .slice(0, 12);
+  const screenshots = (Array.isArray(listing.screenshots) ? listing.screenshots : [])
+    .flatMap((shot) => {
+      const url = publicLink(shot?.url);
+      const alt = plainText(shot?.alt, 200);
+      return url && alt ? [{ url, alt }] : [];
+    })
+    .slice(0, 6);
   return {
     support,
     categories,
@@ -54,6 +75,9 @@ function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
       ? featured.filter((f) => f === "noteworthy" || f === "popular")
       : [],
     ...(iconUrl ? { iconUrl } : {}),
+    ...(about ? { about } : {}),
+    ...(setup.length ? { setup } : {}),
+    ...(screenshots.length ? { screenshots } : {}),
   };
 }
 
