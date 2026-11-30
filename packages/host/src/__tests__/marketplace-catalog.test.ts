@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PluginManifest } from "@braino/plugin-runtime";
 import { expect, it } from "vitest";
-import { verifyMarketplaceComponent } from "../marketplace-catalog.js";
+import { listingMetadata, verifyMarketplaceComponent } from "../marketplace-catalog.js";
 import { expandsPluginAccess } from "../marketplace-management.js";
 
 it("rejects substituted plugin bytes even when a release manifest is valid", () => {
@@ -27,4 +27,35 @@ it("keeps collection consent across patch releases and requires it again for a n
       permissions: { network: ["export.example.org"] },
     }),
   ).toBe(true);
+});
+
+it("reads a listing's about text, setup steps and screenshots, dropping what it cannot show safely", () => {
+  const listing = listingMetadata({
+    support: "community",
+    categories: ["Office Productivity"],
+    sourceUrl: "https://github.com/acme/notes",
+    documentationUrl: "https://github.com/acme/notes#readme",
+    about: "  Imports notes.\n\nKeeps them current.  ",
+    setup: ["Create a token.", 7, "  ", "Choose a collection."],
+    screenshots: [
+      { url: "https://acme.example/sync.png", alt: "A finished sync" },
+      { url: "http://acme.example/plain.png", alt: "Served without TLS" },
+      { url: "https://acme.example/unnamed.png" },
+    ],
+  });
+
+  expect(listing?.about).toBe("Imports notes.\n\nKeeps them current.");
+  expect(listing?.setup).toEqual(["Create a token.", "Choose a collection."]);
+  expect(listing?.screenshots).toEqual([
+    { url: "https://acme.example/sync.png", alt: "A finished sync" },
+  ]);
+  // A listing without the newer fields reads as it always has.
+  expect(
+    listingMetadata({
+      support: "official",
+      categories: [],
+      sourceUrl: "https://github.com/BrainoInc/marketplace",
+      documentationUrl: "https://github.com/BrainoInc/marketplace#readme",
+    }),
+  ).not.toHaveProperty("about");
 });

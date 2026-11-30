@@ -214,6 +214,17 @@ a:focus-visible {
     box-shadow: var(--neu-inset);
   }
 
+  /* A surface that is one link rises under the pointer, the way a key does. */
+  .neu-lift {
+    transition: box-shadow 150ms ease, transform 150ms ease;
+  }
+
+  .neu-lift:hover,
+  .neu-lift:focus-within {
+    box-shadow: var(--neu-groove), var(--neu-key);
+    transform: translateY(-2px);
+  }
+
   .neu-button {
     border-color: transparent;
     color: var(--color-primary);

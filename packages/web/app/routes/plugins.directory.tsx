@@ -2,6 +2,7 @@ import { publicMarketplaceDirectory } from "@braino/host/marketplace";
 import { useT } from "@braino/shared/i18n/react";
 import { PageHeader, PageMain, PluginMarketplace } from "@braino/ui";
 import { Link, useLoaderData, useSearchParams } from "react-router";
+import { withBuiltInPlugins } from "~/lib/built-in-plugins";
 import { marketplaceLabels } from "~/lib/marketplace-labels";
 import { metaTranslator } from "~/locales/catalog";
 
@@ -37,7 +38,7 @@ export default function PublicDirectory() {
         key={view}
         directoryOnly
         LinkComponent={Link}
-        data={data}
+        data={{ ...data, plugins: withBuiltInPlugins(t, data.plugins) }}
         initialView={view}
         initialPlugin={params.get("plugin") ?? undefined}
         labels={{ ...marketplaceLabels(t), unavailable: t("The release catalog is unavailable.") }}

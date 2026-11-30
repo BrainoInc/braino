@@ -87,7 +87,6 @@ describe("the shared Braino UI", () => {
                 description: "Use an OpenAI model.",
                 capability: "Chat",
                 status: "Available",
-                actionLabel: "View plugin",
                 href: "/plugins/openai-chat",
               },
             ],
@@ -98,7 +97,7 @@ describe("the shared Braino UI", () => {
     );
 
     expect(markup).toContain("OpenAI Chat");
-    expect(markup).toContain("View plugin");
+    expect(markup).toContain('href="/plugins/openai-chat"');
     expect(markup).toContain("OpenAI");
   });
 });
