@@ -25,7 +25,7 @@ import { AgentSidebar } from "~/components/agent-sidebar";
 import { SiteHeader } from "~/components/site-header";
 import { type CurrentUser, getCurrentUser } from "~/lib/current-user.server";
 import { securityHeaders } from "~/lib/security-headers.server";
-import { type Theme, themeFromRequest } from "~/lib/theme";
+import { type Theme, themeFromCookies } from "~/lib/theme";
 import { catalogs } from "~/locales/catalog";
 import "./app.css";
 
@@ -40,7 +40,7 @@ interface RootData {
 
 export async function loader({ request }: { request: Request }): Promise<RootData> {
   const locale = localeFromRequest(request);
-  const theme = themeFromRequest(request);
+  const theme = themeFromCookies(request.headers.get("cookie"));
   await catalogs.load(locale);
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) {
@@ -98,7 +98,12 @@ export default function App() {
   const data = useLoaderData() as RootData;
   return (
     <div className="flex h-screen flex-col overflow-hidden">
-      <SiteHeader user={data.user} isOwner={data.isOwner} initialized={data.initialized} />
+      <SiteHeader
+        user={data.user}
+        isOwner={data.isOwner}
+        initialized={data.initialized}
+        theme={data.theme}
+      />
       <div className="braino-shell-body flex min-h-0 flex-1">
         {data.user && data.modelsReady ? <AgentSidebar /> : null}
         <main className="braino-shell-main min-w-0 flex-1 overflow-y-auto">

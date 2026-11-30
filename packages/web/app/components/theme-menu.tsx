@@ -2,7 +2,6 @@ import { msg } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useRef, useState } from "react";
-import { useRouteLoaderData } from "react-router";
 import { THEMES, type Theme, themeCookie } from "~/lib/theme";
 
 const ICON = { light: Sun, dark: Moon, auto: Monitor };
@@ -12,10 +11,10 @@ const LABEL = {
   auto: msg("Auto, as your computer is set"),
 };
 
-export function ThemeMenu() {
+/** The theme the page opened in, and a button for each theme to switch to. */
+export function ThemeMenu({ theme: opened }: { theme: Theme }) {
   const t = useT();
-  const root = useRouteLoaderData("root") as { theme?: Theme } | undefined;
-  const [theme, setTheme] = useState<Theme>(root?.theme ?? "auto");
+  const [theme, setTheme] = useState(opened);
   const menu = useRef<HTMLDetailsElement>(null);
   const pick = (next: Theme) => {
     document.cookie = themeCookie(next);
