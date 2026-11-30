@@ -1,0 +1,306 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import { type MarketplaceLabels, PluginMarketplace } from "../plugin-marketplace.js";
+
+const labels: MarketplaceLabels = {
+  unavailable: "The release catalog is unavailable.",
+  install: "Install",
+  update: "Update",
+  uninstall: "Uninstall",
+  save: "Save settings",
+  collections: "Collections",
+  choose: "Choose a collection",
+  consent: "Allow this plugin to sync its records into the selected collection.",
+  grant: "Allow and start sync",
+  revoke: "Revoke",
+  sync: "Sync now",
+  destinations: "Network access",
+  capabilities: "Capabilities",
+  installed: "Installed",
+  upgradeConsent: "Updating pauses existing collection grants.",
+  empty: "No compatible plugins are available.",
+  publisher: "Publisher",
+  issues: "Issue tracker",
+  version: "Version",
+  success: "Changes saved.",
+  failure: "The request failed.",
+};
+
+function listing(
+  id: string,
+  name: string,
+  capability: "chat.complete" | "source.pull",
+  listed: {
+    support: "official" | "community" | "partner";
+    categories: string[];
+    featured: string[];
+  },
+) {
+  return {
+    id,
+    name,
+    description: `${name} for Braino.`,
+    publisher: "Braino",
+    issuesUrl: "https://example.test/issues",
+    listing: {
+      ...listed,
+      sourceUrl: "https://example.test/source",
+      documentationUrl: "https://example.test/docs",
+    },
+    availableVersion: "1.0.0",
+    network: [`${id}.example.test`],
+    capabilities: [capability],
+    settings: [],
+    secrets: [{ name: "token", label: `${name} token`, required: true }],
+    releaseKey: null,
+    expandedAccess: false,
+    grants: [],
+    configuration: {},
+    statistics: null,
+  };
+}
+
+const data = {
+  catalogUnavailable: false,
+  collections: [],
+  plugins: [
+    listing("braino.notion", "Notion importer", "source.pull", {
+      support: "official",
+      categories: ["Office Productivity"],
+      featured: [],
+    }),
+    listing("braino.gemini-chat", "Gemini Chat", "chat.complete", {
+      support: "official",
+      categories: ["AI and LLM"],
+      featured: ["noteworthy"],
+    }),
+    listing("acme.linear", "Linear issues", "source.pull", {
+      support: "community",
+      categories: ["Office Productivity"],
+      featured: [],
+    }),
+  ],
+};
+
+function mount(node: React.ReactNode) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() => root.render(node));
+  return { host, unmount: () => act(() => root.unmount()) };
+}
+
+const names = (host: Element) => [...host.querySelectorAll("h3")].map((h) => h.textContent);
+
+function tick(host: Element, name: string) {
+  const box = [...host.querySelectorAll("label")]
+    .find((label) => label.textContent?.startsWith(name))
+    ?.querySelector("input");
+  if (!box) throw new Error(`No ${name} filter`);
+  act(() => box.click());
+}
+
+it("lists every plugin as one card that links to its page", () => {
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace directoryOnly data={data} labels={labels} initialView="discover" />,
+  );
+
+  expect(markup).toContain('href="?view=discover&amp;plugin=braino.notion"');
+  expect(markup).toContain("Braino · Official");
+  expect(markup).toContain('placeholder="Search plugins"');
+  // A public directory has no workspace, so nothing is installed and nothing says so.
+  expect(markup).not.toContain("Installed");
+  expect(markup).not.toContain("Statistics unavailable");
+});
+
+it("offers only the filters that match a plugin, with how many each one matches", () => {
+  const { host, unmount } = mount(
+    <PluginMarketplace directoryOnly data={data} labels={labels} initialView="discover" />,
+  );
+  const filters = [...host.querySelectorAll("fieldset label")].map((label) => label.textContent);
+
+  expect(filters).toEqual([
+    "New and noteworthy1",
+    "AI and LLM1",
+    "Office Productivity2",
+    "Official2",
+    "Community1",
+  ]);
+  unmount();
+});
+
+it("narrows the catalog to plugins that match every group with a ticked filter", () => {
+  const { host, unmount } = mount(
+    <PluginMarketplace directoryOnly data={data} labels={labels} initialView="discover" />,
+  );
+  expect(names(host)).toEqual(["Notion importer", "Gemini Chat", "Linear issues"]);
+
+  tick(host, "Office Productivity");
+  expect(names(host)).toEqual(["Notion importer", "Linear issues"]);
+
+  // Two ticks in one group widen it; a tick in another group narrows the result.
+  tick(host, "AI and LLM");
+  expect(names(host)).toEqual(["Notion importer", "Gemini Chat", "Linear issues"]);
+  tick(host, "Community");
+  expect(names(host)).toEqual(["Linear issues"]);
+
+  const clear = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "Clear filters",
+  );
+  act(() => clear?.click());
+  expect(names(host)).toHaveLength(3);
+  unmount();
+});
+
+it("shows the access a plugin declares before anyone installs it", () => {
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      directoryOnly
+      data={data}
+      labels={labels}
+      initialView="discover"
+      initialPlugin="braino.notion"
+    />,
+  );
+
+  expect(markup).toContain("braino.notion.example.test");
+  expect(markup).toContain("source.pull");
+  expect(markup).toContain("Notion importer token");
+  expect(markup).toContain('href="/plugins/marketplace?view=discover&amp;plugin=braino.notion"');
+  expect(markup).toContain('href="https://example.test/docs"');
+  expect(markup).toContain("Statistics unavailable");
+  // The way back to the catalog.
+  expect(markup).toContain('href="?view=discover"');
+});
+
+it("keeps every workspace action on an installed plugin's page", () => {
+  const [notion] = data.plugins;
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      data={{
+        catalogUnavailable: false,
+        collections: [
+          { id: "c1", handle: "handbook" },
+          { id: "c2", handle: "roadmap" },
+        ],
+        plugins: [
+          {
+            ...notion,
+            installationId: "i1",
+            version: "1.0.0",
+            releaseKey: "r1",
+            grantKey: "g1",
+            grants: ["c1"],
+            statistics: { scope: "deployment", installs: 3, average: 4.5, ratingCount: 2 },
+          },
+        ],
+      }}
+      labels={labels}
+      initialView="installed"
+      initialPlugin="braino.notion"
+    />,
+  );
+
+  for (const intent of ["install", "rate", "configure", "sync", "revoke", "grant", "uninstall"])
+    expect(markup).toMatch(new RegExp(`<button [^>]*value="${intent}"[^>]*name="intent"`));
+  expect(markup).toContain("handbook");
+  expect(markup).toContain("4.5/5");
+  expect(markup).toContain("Installed (1)");
+  expect(markup).toContain("Braino · Official · Installed");
+});
+
+it("tells a plugin's story before its permissions: what it does, then how to set it up", () => {
+  const [notion] = data.plugins;
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      directoryOnly
+      data={{
+        ...data,
+        plugins: [
+          {
+            ...notion,
+            listing: {
+              ...notion.listing,
+              about: "Imports the pages you share.\n\nKeeps each record current.",
+              setup: ["Create an integration.", "Choose a collection."],
+              screenshots: [{ url: "https://example.test/sync.png", alt: "A finished sync" }],
+            },
+          },
+        ],
+      }}
+      labels={labels}
+      initialView="discover"
+      initialPlugin="braino.notion"
+    />,
+  );
+
+  expect(markup).toContain("<p>Imports the pages you share.</p><p>Keeps each record current.</p>");
+  expect(markup).toMatch(/<ol[^>]*>.*Create an integration\..*Choose a collection\..*<\/ol>/);
+  expect(markup).toContain('alt="A finished sync"');
+  expect(markup.indexOf("Imports the pages you share.")).toBeLessThan(
+    markup.indexOf("Network access"),
+  );
+});
+
+const slack = {
+  ...listing("braino.slack", "Slack", "source.pull", {
+    support: "official",
+    categories: ["Team Chat"],
+    featured: [],
+  }),
+  capabilities: ["team_chat.connect"],
+  network: [],
+  secrets: [],
+  builtIn: true,
+  workspacePath: "/plugins/slack",
+};
+
+it("lists a built-in plugin beside the catalog and sends its reader to where a workspace sets it up", () => {
+  const catalog = renderToStaticMarkup(
+    <PluginMarketplace
+      directoryOnly
+      data={{ ...data, plugins: [...data.plugins, slack] }}
+      labels={labels}
+      initialView="discover"
+    />,
+  );
+  expect(catalog).toContain("Built in");
+  expect(catalog).toContain("Team chat");
+
+  const page = renderToStaticMarkup(
+    <PluginMarketplace
+      directoryOnly
+      data={{ ...data, plugins: [slack] }}
+      labels={labels}
+      initialView="discover"
+      initialPlugin="braino.slack"
+    />,
+  );
+  expect(page).toContain('href="/plugins/slack"');
+  expect(page).toContain("Open in workspace");
+  // It has no release, so there are no permissions or statistics to show for one.
+  expect(page).not.toContain("Documentation");
+  expect(page).toContain("Source repository");
+  expect(page).not.toContain("Network access");
+  expect(page).not.toContain("Statistics unavailable");
+});
+
+it("lets a directory that knows the reader's workspace link straight into it", () => {
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      directoryOnly
+      directoryAction={(plugin) => <a href={`https://acme.test/install/${plugin.id}`}>Install</a>}
+      data={data}
+      labels={labels}
+      initialView="discover"
+      initialPlugin="braino.notion"
+    />,
+  );
+
+  expect(markup).toContain('href="https://acme.test/install/braino.notion"');
+  expect(markup).not.toContain('href="/plugins/marketplace');
+});
