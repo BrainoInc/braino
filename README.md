@@ -44,15 +44,15 @@ from claiming ownership. After the sole workspace is created, first-run setup
 is closed and the token cannot initialize another workspace.
 
 Open `http://localhost:3000`, enter `BRAINO_SETUP_TOKEN`, and create the owner and
-sole workspace. Braino then opens **Plugins**, where the owner independently
-installs Chat and Embedding plugins. Several providers can remain installed for
-each capability, while exactly one verified plugin is active. Each plugin
-configures and tests only its own capability; Chat can use a different provider
-and API key from Embeddings. The embedding plugin learns its vector width from
-the live response, and the dashboard stays closed until both capabilities have
-an active verified plugin. Ollama's
+sole workspace. Braino then opens **Defaults**, where the owner chooses a
+provider for the chat model and one for the embedding model. Several providers
+can keep their saved settings for each, while exactly one verified provider is
+in use. Each provider is set up and tested on its own; chat can use a different
+provider and API key from embeddings. The embedding provider learns its vector
+width from the live response, and the dashboard stays closed until both models
+have a verified provider in use. Ollama's
 default models are already filled in and the normal Compose boot downloads
-them automatically. Each OpenAI plugin asks for and encrypts its own API key. The
+them automatically. Each OpenAI provider asks for and encrypts its own API key. The
 application port binds to loopback; the optional Caddy
 profile is the supported way to expose Braino publicly. Records
 can be captured from a collection page or created, related, transitioned, and
@@ -69,11 +69,15 @@ people and roles, source connections, webhooks, GitHub sync, and agent/MCP
 access. It reports configuration readiness without displaying secret values;
 privileged backup, restore, and upgrade commands stay on the host.
 
-Every workspace requires one active Chat plugin and one active Embedding plugin;
-the dashboard stays closed until both are ready. **Plugins** is the one place to
-browse, install, configure, test, activate, switch, and remove them. OpenAI Chat, OpenAI Embeddings,
-Ollama Chat, Ollama Embeddings, Slack, and Resend are separate installations
-with separate settings and secrets. The default stack pulls the
+Every workspace requires one chat provider and one embedding provider in use;
+the dashboard stays closed until both are ready. **Admin › Defaults** is the one
+place to choose, set up, test and switch the provider for each job: chat model,
+embedding model, email delivery and team chat. The providers that ship with
+Braino (OpenAI Chat, OpenAI Embeddings, Ollama Chat, Ollama Embeddings,
+Anthropic Chat, Voyage Embeddings, Slack and Resend) are chosen there and keep
+separate settings and secrets. **Plugins** holds what the workspace adds from
+the marketplace; a chat plugin added there appears in Defaults as one more
+provider to choose. The default stack pulls the
 `qwen3.5:4b` chat model and the 270M text-only
 `embeddinggemma-2:270m` model into its own local volume. Each plugin runs as a digest-pinned WebAssembly
 Component and can reach only the operator-approved `ollama:11434` service on

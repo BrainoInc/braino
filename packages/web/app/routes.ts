@@ -4,6 +4,8 @@ export default [
   index("routes/_index.tsx"),
   route("workspaces/:workspaceHandle/usage", "routes/workspace-usage.tsx"),
   route("admin", "routes/admin.tsx"),
+  route("admin/defaults", "routes/admin.defaults.tsx"),
+  route("admin/defaults/:need", "routes/admin.defaults.$need.tsx"),
   route("plugins", "routes/plugins.tsx"),
   route("plugins/slack/callback", "routes/plugins.slack.callback.ts"),
   route("api/v1/marketplace/statistics", "routes/api.v1.marketplace.statistics.ts"),

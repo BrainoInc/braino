@@ -160,6 +160,7 @@ export interface MarketplaceLabels {
   screenshots?: string;
   builtIn?: string;
   openInWorkspace?: string;
+  chooseInDefaults?: string;
   searchPlugins?: string;
   filters?: string;
   clearFilters?: string;
@@ -198,6 +199,7 @@ export function PluginMarketplace({
   LinkComponent = MarketplaceAnchor,
   directoryOnly = false,
   directoryAction,
+  defaultsPath,
 }: {
   data: {
     catalogUnavailable: boolean;
@@ -212,6 +214,12 @@ export function PluginMarketplace({
   directoryOnly?: boolean;
   /** Replaces a directory plugin's link into a workspace, for a host that knows which one. */
   directoryAction?: (plugin: MarketplacePlugin) => ReactNode;
+  /**
+   * Where the workspace chooses the provider it uses, for a host that keeps
+   * that choice in its settings. A working model plugin then links there
+   * instead of offering to make itself active.
+   */
+  defaultsPath?: (plugin: MarketplacePlugin) => string;
 }) {
   const t = useT();
   // Standalone consumers can use ordinary links. Router hosts provide the same
@@ -407,6 +415,7 @@ export function PluginMarketplace({
           labels={l}
           directoryOnly={directoryOnly}
           directoryAction={directoryAction}
+          defaultsPath={defaultsPath}
           back={
             <LinkComponent
               to={catalogHref(view)}
@@ -647,6 +656,7 @@ function MarketplaceListing({
   labels: l,
   directoryOnly,
   directoryAction,
+  defaultsPath,
   back,
 }: {
   p: MarketplacePlugin;
@@ -654,6 +664,7 @@ function MarketplaceListing({
   labels: MarketplaceLabels;
   directoryOnly: boolean;
   directoryAction: ((plugin: MarketplacePlugin) => ReactNode) | undefined;
+  defaultsPath: ((plugin: MarketplacePlugin) => string) | undefined;
   back: ReactNode;
 }) {
   const t = useT();
@@ -913,18 +924,24 @@ function MarketplaceListing({
                       {l.testConnection ?? "Test connection"}
                     </Button>
                   </form>
-                  {p.verified && !p.active && (
-                    <form method="post">
-                      {id}
-                      <Button
-                        className="bg-primary text-primary-foreground"
-                        name="intent"
-                        value="activate"
-                      >
-                        {t("Make active")}
-                      </Button>
-                    </form>
-                  )}
+                  {p.verified &&
+                    !p.active &&
+                    (defaultsPath ? (
+                      <a href={defaultsPath(p)} className={classes(primaryButton, "inline-block")}>
+                        {l.chooseInDefaults ?? "Choose in Defaults"}
+                      </a>
+                    ) : (
+                      <form method="post">
+                        {id}
+                        <Button
+                          className="bg-primary text-primary-foreground"
+                          name="intent"
+                          value="activate"
+                        >
+                          {t("Make active")}
+                        </Button>
+                      </form>
+                    ))}
                 </Card>
               ) : (
                 <Card className="space-y-4 p-5">

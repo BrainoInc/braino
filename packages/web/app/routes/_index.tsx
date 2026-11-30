@@ -75,7 +75,7 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     getWorkspaceModelPluginReadiness(client, state.workspace.id),
   );
   // Nothing in the workspace works without its two models, so setup comes first.
-  if (!modelPlugins.ready) throw redirect("/plugins");
+  if (!modelPlugins.ready) throw redirect("/admin/defaults");
   const range = orbitRange(new URL(request.url).searchParams.get("range"));
   return withClient(async (client) => {
     const workspaceResult = await client.query<WorkspaceView>(
