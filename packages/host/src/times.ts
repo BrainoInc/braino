@@ -104,6 +104,10 @@ interface TimesPick {
   takeaway: string;
 }
 
+export interface TimesQueryClient {
+  query<T>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+}
+
 function datePart(at: Date, timeZone: string, type: "year" | "month" | "day"): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -171,17 +175,22 @@ export function shortlistTimesCandidates(candidates: TimesCandidate[]): TimesCan
     .map(({ candidate }) => candidate);
 }
 
-export function timesRankingPrompt(candidates: TimesCandidate[]): string {
+export function timesRankingPrompt(
+  candidates: TimesCandidate[],
+  periodLabel = "yesterday",
+): string {
   const records = candidates.map((candidate) => {
     const prose = candidate.prose.trim();
     const text =
       prose.length > TIMES_PROSE_CHARS ? `${prose.slice(0, TIMES_PROSE_CHARS - 1)}…` : prose;
     return `[${candidate.id} · ${candidate.nodeType} · ${candidate.collectionHandle}]\n${text}`;
   });
-  return `These records were added yesterday.\n\n${records.join("\n\n")}`;
+  return `These records were added ${periodLabel}.\n\n${records.join("\n\n")}`;
 }
 
-function storyUrl(candidate: TimesCandidate, baseUrl: string): string {
+export type TimesStoryUrl = (candidate: TimesCandidate, baseUrl: string) => string;
+
+function defaultStoryUrl(candidate: TimesCandidate, baseUrl: string): string {
   const base = baseUrl.replace(/\/+$/, "");
   return `${base}/${candidate.collectionHandle}/${candidate.id}`;
 }
@@ -190,6 +199,7 @@ function mergeTimesRanking(
   candidates: TimesCandidate[],
   picks: TimesPick[] | null,
   baseUrl: string,
+  storyUrl: TimesStoryUrl,
 ): TimesStory[] {
   const remaining = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   const stories: TimesStory[] = [];
@@ -214,8 +224,12 @@ function mergeTimesRanking(
   return stories;
 }
 
-export function rankTimesCandidates(candidates: TimesCandidate[], baseUrl = ""): TimesStory[] {
-  return mergeTimesRanking(shortlistTimesCandidates(candidates), null, baseUrl);
+export function rankTimesCandidates(
+  candidates: TimesCandidate[],
+  baseUrl = "",
+  storyUrl: TimesStoryUrl = defaultStoryUrl,
+): TimesStory[] {
+  return mergeTimesRanking(shortlistTimesCandidates(candidates), null, baseUrl, storyUrl);
 }
 
 function parseTimesPicks(content: string): TimesPick[] | null {
@@ -241,25 +255,27 @@ export async function rankTimesCandidatesWithChat(
   candidates: TimesCandidate[],
   chat: ChatCompleteCapability | null,
   baseUrl = "",
+  storyUrl: TimesStoryUrl = defaultStoryUrl,
+  periodLabel = "yesterday",
 ): Promise<TimesStory[]> {
   const shortlist = shortlistTimesCandidates(candidates);
   if (shortlist.length === 0) return [];
-  if (!chat) return mergeTimesRanking(shortlist, null, baseUrl);
+  if (!chat) return mergeTimesRanking(shortlist, null, baseUrl, storyUrl);
   try {
     const response = await chat.complete({
       messages: [
         { role: "system", content: TIMES_RANKING_SYSTEM },
-        { role: "user", content: timesRankingPrompt(shortlist) },
+        { role: "user", content: timesRankingPrompt(shortlist, periodLabel) },
       ],
       responseSchema: TIMES_RANKING_SCHEMA,
     });
-    return mergeTimesRanking(shortlist, parseTimesPicks(response.content), baseUrl);
+    return mergeTimesRanking(shortlist, parseTimesPicks(response.content), baseUrl, storyUrl);
   } catch (error) {
     console.warn(
       "[times] ranking failed; using deterministic order:",
       error instanceof Error ? error.message : error,
     );
-    return mergeTimesRanking(shortlist, null, baseUrl);
+    return mergeTimesRanking(shortlist, null, baseUrl, storyUrl);
   }
 }
 
@@ -289,13 +305,10 @@ function agentName(
   return source ? source.replaceAll("_", " ") : null;
 }
 
-async function loadCandidates(
-  client: PoolClient,
-  workspaceId: string,
-  at: Date,
-  timeZone: string,
+export async function loadTimesCandidates(
+  client: TimesQueryClient,
+  input: { workspaceId: string; since: Date; until: Date },
 ): Promise<TimesCandidate[]> {
-  const since = timesPeriodStart(at, timeZone);
   const result = await client.query<{
     id: string;
     collection_id: string;
@@ -350,7 +363,7 @@ async function loadCandidates(
         AND n.created_at >= $2 AND n.created_at < $3
         AND coalesce(n.locator, '') !~ '^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$'
       ORDER BY n.created_at DESC, n.id`,
-    [workspaceId, since.toISOString(), at.toISOString()],
+    [input.workspaceId, input.since.toISOString(), input.until.toISOString()],
   );
   return result.rows.map((row) => ({
     id: row.id,
@@ -395,7 +408,11 @@ export async function publishTimesEdition(
   if (claimed.rows.length === 0) return null;
   try {
     const stories = await rankTimesCandidatesWithChat(
-      await loadCandidates(client, input.workspaceId, input.at, row.times_timezone),
+      await loadTimesCandidates(client, {
+        workspaceId: input.workspaceId,
+        since: timesPeriodStart(input.at, row.times_timezone),
+        until: input.at,
+      }),
       input.chat,
       input.baseUrl,
     );
