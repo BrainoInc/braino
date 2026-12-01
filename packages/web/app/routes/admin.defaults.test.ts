@@ -139,12 +139,12 @@ function request(path: string, fields?: Record<string, string>) {
   );
 }
 
-function installation(id: string, enabled = true) {
+function installation(id: string, enabled = true, configuration: Record<string, string> = {}) {
   return {
     id: `installation_${id}`,
     manifest: { id, name: id, capabilities: {} },
     enabled,
-    configuration: {},
+    configuration,
   };
 }
 
@@ -482,6 +482,137 @@ describe("Defaults", () => {
     expect((response as Response).headers.get("location")).toBe(
       "/admin/defaults/email?provider=resend&saved=1",
     );
+  });
+
+  it("offers an SMTP server beside Resend for email, showing the one in use", async () => {
+    mocks.listPluginInstallations.mockResolvedValue([
+      installation("braino.smtp", true, {
+        sender: "Braino <hello@example.com>",
+        host: "smtp.example.com",
+        port: "465",
+        security: "tls",
+        username: "hello@example.com",
+      }),
+    ]);
+
+    const index = await indexLoader({ request: request("/admin/defaults") });
+    const page = await loader({
+      request: request("/admin/defaults/email"),
+      params: { need: "email" },
+    });
+
+    expect(index.needs.find((row) => row.need === "email")).toEqual({
+      need: "email",
+      provider: "braino.smtp",
+      name: null,
+      detail: "Braino <hello@example.com>",
+      state: "in-use",
+    });
+    expect(page.options.map((option) => [option.id, option.state])).toEqual([
+      ["resend", "available"],
+      ["smtp", "in-use"],
+    ]);
+    expect(page.selected).toMatchObject({
+      type: "smtp",
+      installed: true,
+      sender: "Braino <hello@example.com>",
+      server: "smtp.example.com:465",
+    });
+  });
+
+  it("connects an SMTP server as the workspace's email delivery", async () => {
+    mocks.bundledPlugin.mockResolvedValue({
+      manifest: { id: "braino.smtp" },
+      component: new Uint8Array([3]),
+    });
+
+    const response = await action({
+      request: request("/admin/defaults/email", {
+        intent: "connect",
+        provider: "smtp",
+        sender: "Braino <hello@example.com>",
+        host: " smtp.example.com ",
+        port: "587",
+        security: "starttls",
+        username: "hello@example.com",
+        password: "app-password",
+        verification_recipient: "owner@example.com",
+      }),
+      params: { need: "email" },
+    });
+
+    expect(mocks.bundledPlugin).toHaveBeenCalledWith("braino.smtp");
+    expect(mocks.connectWorkspaceEmailPlugin).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        configuration: {
+          sender: "Braino <hello@example.com>",
+          host: "smtp.example.com",
+          port: "587",
+          security: "starttls",
+          username: "hello@example.com",
+        },
+        secrets: { password: "app-password" },
+        verificationRecipient: "owner@example.com",
+      }),
+    );
+    expect((response as Response).headers.get("location")).toBe(
+      "/admin/defaults/email?provider=smtp&saved=1",
+    );
+  });
+
+  it("connects an SMTP relay that needs no login", async () => {
+    await action({
+      request: request("/admin/defaults/email", {
+        intent: "connect",
+        provider: "smtp",
+        sender: "hello@example.com",
+        host: "relay.example.com",
+        port: "25",
+        security: "starttls",
+        username: "",
+        password: "",
+        verification_recipient: "owner@example.com",
+      }),
+      params: { need: "email" },
+    });
+
+    expect(mocks.connectWorkspaceEmailPlugin).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        configuration: {
+          sender: "hello@example.com",
+          host: "relay.example.com",
+          port: "25",
+          security: "starttls",
+        },
+        secrets: {},
+      }),
+    );
+  });
+
+  it.each([
+    ["a port that is not a number", { port: "smtp" }],
+    ["a port out of range", { port: "70000" }],
+    ["an unknown security mode", { security: "ssl" }],
+    ["no server", { host: "" }],
+  ])("refuses SMTP settings with %s", async (_case, change) => {
+    const response = await action({
+      request: request("/admin/defaults/email", {
+        intent: "connect",
+        provider: "smtp",
+        sender: "hello@example.com",
+        host: "smtp.example.com",
+        port: "587",
+        security: "starttls",
+        verification_recipient: "owner@example.com",
+        ...change,
+      }),
+      params: { need: "email" },
+    });
+
+    expect(response).toEqual({ error: expect.any(String) });
+    expect(mocks.connectWorkspaceEmailPlugin).not.toHaveBeenCalled();
   });
 
   it("sends the addresses plugins used to be managed at to where they are managed now", async () => {

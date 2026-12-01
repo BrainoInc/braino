@@ -74,7 +74,7 @@ the dashboard stays closed until both are ready. **Admin › Defaults** is the o
 place to choose, set up, test and switch the provider for each job: chat model,
 embedding model, email delivery and team chat. The providers that ship with
 Braino (OpenAI Chat, OpenAI Embeddings, Ollama Chat, Ollama Embeddings,
-Anthropic Chat, Voyage Embeddings, Slack and Resend) are chosen there and keep
+Anthropic Chat, Voyage Embeddings, Slack, Resend and SMTP) are chosen there and keep
 separate settings and secrets. **Plugins** holds what the workspace adds from
 the marketplace; a chat plugin added there appears in Defaults as one more
 provider to choose. The default stack pulls the
@@ -144,14 +144,17 @@ verification, selection, readiness, and removal rules so self-hosted and Hosted
 Braino use the same contract. Adding another provider therefore requires a
 conforming plugin, not a provider branch in Braino.
 
-Email providers follow the same rule. Open **Admin → Integrations → Email
-provider** to install the bundled Resend plugin with a verified sender and a
-workspace-owned API key. Connecting explicitly sends one test message and only
-then enables the plugin. Braino calls the versioned `email.send` contract;
-recipients, subject, and text or HTML content cross that boundary, while the
-sender, Resend request format, and credential remain owned by the plugin. Only
-one email provider is enabled per workspace, so a future Postmark or SMTP plugin
-can replace Resend without changing application code. The enabled provider also
+Email providers follow the same rule. Open **Admin › Defaults › Email
+delivery** and choose the bundled Resend plugin, with a verified sender and a
+workspace-owned API key, or the bundled SMTP plugin, with any mail server, its
+port, TLS or STARTTLS, and an optional login. Connecting explicitly sends one
+test message and only then enables the plugin. Braino calls the versioned
+`email.send` contract; recipients, subject, and text or HTML content cross that
+boundary, while the sender, request format, and credential remain owned by the
+plugin. Only one email provider is enabled per workspace, so another provider
+plugin can replace either without changing application code. A mail server on
+the server's private network, such as a relay at `mailpit:1025`, must be added
+to `BRAINO_PLUGIN_LOCAL_NETWORK_HOSTS`, the same list that admits Ollama. The enabled provider also
 powers collaborator invitations and password recovery. Owners invite by email;
 the recipient follows a one-use, 48-hour link and chooses their own name,
 username, and password. Recovery uses the same hashed one-use-link lifecycle,

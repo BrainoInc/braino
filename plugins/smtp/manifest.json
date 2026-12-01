@@ -1,0 +1,48 @@
+{
+  "protocolVersion": 2,
+  "id": "braino.smtp",
+  "name": "SMTP email",
+  "version": "0.1.0",
+  "capabilities": { "email.send": 1 },
+  "permissions": { "network": [], "smtp": true },
+  "configurationSchema": {
+    "type": "object",
+    "properties": {
+      "sender": {
+        "type": "string",
+        "title": "From",
+        "examples": ["Braino <hello@example.com>"]
+      },
+      "host": {
+        "type": "string",
+        "title": "SMTP server",
+        "examples": ["smtp.example.com"]
+      },
+      "port": {
+        "type": "string",
+        "title": "Port",
+        "default": "587",
+        "examples": ["465", "25", "2525"]
+      },
+      "security": {
+        "type": "string",
+        "title": "Security",
+        "enum": ["starttls", "tls", "none"],
+        "default": "starttls"
+      },
+      "username": {
+        "type": "string",
+        "title": "Username"
+      }
+    },
+    "required": ["sender", "host", "port", "security"],
+    "additionalProperties": false
+  },
+  "secretSchema": {
+    "type": "object",
+    "properties": {
+      "password": { "type": "string", "title": "SMTP password" }
+    },
+    "additionalProperties": false
+  }
+}

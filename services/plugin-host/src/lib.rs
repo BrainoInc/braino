@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod egress;
 mod error;
+mod mail;
 mod sandbox;
 
 pub(crate) mod bindings {

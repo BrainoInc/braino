@@ -17,6 +17,7 @@ import { builtInPluginCopy, needCopy } from "~/lib/built-in-plugins";
 import { loadModelSetup } from "~/lib/model-setup.server";
 import {
   NEEDS,
+  NEED_PLUGINS,
   type Need,
   PLUGIN_MANIFEST_IDS,
   builtInPluginFor,
@@ -80,12 +81,13 @@ export async function loader({ request }: { request: Request }) {
           }
         : { need, provider: null, name: null, detail: null, state: "required" };
     }
-    const manifestId = PLUGIN_MANIFEST_IDS[need === "email" ? "resend" : "slack"];
-    const installation = connected(manifestId);
+    const installation = NEED_PLUGINS[need]
+      .map((id) => connected(PLUGIN_MANIFEST_IDS[id]))
+      .find(Boolean);
     return installation
       ? {
           need,
-          provider: manifestId,
+          provider: installation.manifest.id,
           name: null,
           detail: installation.configuration.sender?.trim() || null,
           state: "in-use",

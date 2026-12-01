@@ -31,6 +31,7 @@ import { getCurrentUser } from "~/lib/current-user.server";
 import { type InstalledModelPlugin, MODEL_CAPABILITY } from "~/lib/model-plugin-catalog";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import {
+  type EmailPluginPageId,
   type ModelPluginPageId,
   NEED_PLUGINS,
   type Need,
@@ -235,15 +236,30 @@ async function selection(request: Request, context: NeedContext, option?: Provid
     };
   }
 
-  const enabled = context.connected("resend");
   const user = await getCurrentUser(request);
+  const email = {
+    configured: Boolean(pluginSecretsKey() && pluginHostConnection()),
+    ownerEmail: user?.email ?? "",
+  };
+  if (option.builtIn === "smtp") {
+    const settings = context.connected("smtp")[0]?.configuration;
+    return {
+      type: "smtp" as const,
+      id: "smtp" as const,
+      installed: Boolean(settings),
+      sender: settings?.sender ?? "",
+      server: settings ? `${settings.host}:${settings.port}` : "",
+      ...email,
+    };
+  }
+  const enabled = context.connected("resend");
   return {
     type: "resend" as const,
     id: "resend" as const,
     installed: enabled.length > 0,
     sender: enabled[0]?.configuration.sender ?? "",
-    configured: Boolean(pluginSecretsKey() && pluginHostConnection()),
-    ownerEmail: user?.email ?? "",
+    server: "",
+    ...email,
   };
 }
 
@@ -367,17 +383,63 @@ async function chooseAddedModel(
   return redirect(`${defaultsPath(kind, option.id)}&saved=1`);
 }
 
-async function connectResend(context: NeedContext, form: FormData, t: Translator) {
+const SMTP_SECURITY = ["starttls", "tls", "none"] as const;
+
+/** What a built-in email provider is told, read from the form that connects it. */
+function emailSettings(
+  id: EmailPluginPageId,
+  form: FormData,
+  t: Translator,
+):
+  | {
+      configuration: Record<string, string>;
+      secrets: Record<string, string>;
+      verificationRecipient: string;
+    }
+  | { error: string } {
   const sender = text(form, "sender");
-  const apiKey = text(form, "api_key");
   const verificationRecipient = text(form, "verification_recipient");
-  if (!sender || !apiKey || !verificationRecipient) {
-    return { error: t("Sender, API key, and test recipient are required.") };
+  if (id === "resend") {
+    const apiKey = text(form, "api_key");
+    if (!sender || !apiKey || !verificationRecipient) {
+      return { error: t("Sender, API key, and test recipient are required.") };
+    }
+    return { configuration: { sender }, secrets: { api_key: apiKey }, verificationRecipient };
   }
+  const host = text(form, "host");
+  const port = text(form, "port");
+  const security = text(form, "security");
+  const username = text(form, "username");
+  const password = form.get("password");
+  if (!sender || !host || !verificationRecipient) {
+    return { error: t("Sender, SMTP server, and test recipient are required.") };
+  }
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    return { error: t("Enter a port from 1 to 65535.") };
+  }
+  if (!SMTP_SECURITY.some((mode) => mode === security)) {
+    return { error: t("Choose how Braino connects to the mail server.") };
+  }
+  return {
+    configuration: { sender, host, port, security, ...(username ? { username } : {}) },
+    // A password is used as typed: spaces can belong to it.
+    secrets: typeof password === "string" && password ? { password } : {},
+    verificationRecipient,
+  };
+}
+
+async function connectEmail(
+  context: NeedContext,
+  id: EmailPluginPageId,
+  form: FormData,
+  t: Translator,
+) {
+  const settings = emailSettings(id, form, t);
+  if ("error" in settings) return settings;
   const encryptionKey = pluginSecretsKey();
   const host = pluginHostConnection();
   if (!encryptionKey || !host) return { error: t("The plugin service is not configured.") };
-  const bundled = await bundledPlugin("braino.resend");
+  const bundled = await bundledPlugin(PLUGIN_MANIFEST_IDS[id]);
   if (!bundled) return { error: t("This provider is not included in this Braino image.") };
   try {
     await withClient((client) =>
@@ -386,11 +448,9 @@ async function connectResend(context: NeedContext, form: FormData, t: Translator
         userId: context.setup.userId,
         manifest: bundled.manifest,
         component: bundled.component,
-        configuration: { sender },
-        secrets: { api_key: apiKey },
+        ...settings,
         encryptionKey,
         host,
-        verificationRecipient,
       }),
     );
   } catch {
@@ -398,7 +458,7 @@ async function connectResend(context: NeedContext, form: FormData, t: Translator
       error: t("Braino could not connect this provider. Check the settings and try again."),
     };
   }
-  return redirect(`${defaultsPath("email", "resend")}&saved=1`);
+  return redirect(`${defaultsPath("email", id)}&saved=1`);
 }
 
 export async function action({ request, params }: { request: Request; params: Params }) {
@@ -429,7 +489,9 @@ export async function action({ request, params }: { request: Request; params: Pa
       ? chooseBuiltInModel(option.builtIn as ModelPluginPageId, need, context, form, t)
       : chooseAddedModel(option, need, context, t);
   }
-  if (need === "email" && intent === "connect") return connectResend(context, form, t);
+  if (need === "email" && intent === "connect" && option.builtIn) {
+    return connectEmail(context, option.builtIn as EmailPluginPageId, form, t);
+  }
   return { error: t("Unsupported action.") };
 }
 
@@ -706,27 +768,38 @@ function SlackPanel({ data, selected }: { data: LoaderData; selected: Selected<"
   );
 }
 
-function ResendPanel({ data, selected }: { data: LoaderData; selected: Selected<"resend"> }) {
+function EmailPanel({
+  data,
+  selected,
+}: {
+  data: LoaderData;
+  selected: Selected<"resend" | "smtp">;
+}) {
   const t = useT();
   const navigation = useNavigation();
   const saving = navigation.state !== "idle";
+  const name = builtInPluginCopy(t, selected.id).name;
   return (
     <Card>
       <CardHeader>
         <CardTitle>
           {selected.installed
-            ? t("{provider} is connected", { provider: "Resend" })
-            : t("Connect {provider}", { provider: "Resend" })}
+            ? t("{provider} is connected", { provider: name })
+            : t("Connect {provider}", { provider: name })}
         </CardTitle>
         <CardDescription>
-          {t("Connect your Resend account and verify it with one test email.")}
+          {selected.type === "resend"
+            ? t("Connect your Resend account and verify it with one test email.")
+            : t("Send through your own mail server, and verify it with one test email.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <SavedNotice data={data} name={"Resend"} />
+        <SavedNotice data={data} name={name} />
         {!selected.configured ? (
           <p role="alert" className="text-sm text-destructive">
-            {t("The plugin service must be configured before connecting Resend.")}
+            {t("The plugin service must be configured before connecting {provider}.", {
+              provider: name,
+            })}
           </p>
         ) : null}
         {selected.installed ? (
@@ -735,15 +808,21 @@ function ResendPanel({ data, selected }: { data: LoaderData; selected: Selected<
               <span className="text-muted-foreground">{t("Sender")}: </span>
               <span className="font-mono">{selected.sender}</span>
             </p>
+            {selected.server ? (
+              <p className="text-sm">
+                <span className="text-muted-foreground">{t("SMTP server")}: </span>
+                <span className="font-mono">{selected.server}</span>
+              </p>
+            ) : null}
             <RemoveProviderForm
-              id="resend"
-              label={t("Disconnect {provider}", { provider: "Resend" })}
+              id={selected.id}
+              label={t("Disconnect {provider}", { provider: name })}
             />
           </div>
         ) : (
           <Form method="post" className="grid gap-4 sm:grid-cols-2">
             <input type="hidden" name="intent" value="connect" />
-            <input type="hidden" name="provider" value="resend" />
+            <input type="hidden" name="provider" value={selected.id} />
             <label className="text-xs sm:col-span-2">
               <span className="mb-1 block text-muted-foreground">{t("Sender")}</span>
               <input
@@ -753,17 +832,21 @@ function ResendPanel({ data, selected }: { data: LoaderData; selected: Selected<
                 className="w-full rounded-md px-3 py-2 text-sm"
               />
             </label>
-            <label className="text-xs">
-              <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
-              <input
-                name="api_key"
-                type="password"
-                required
-                autoComplete="off"
-                placeholder={"re_…"}
-                className="w-full rounded-md px-3 py-2 font-mono text-sm"
-              />
-            </label>
+            {selected.type === "resend" ? (
+              <label className="text-xs">
+                <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
+                <input
+                  name="api_key"
+                  type="password"
+                  required
+                  autoComplete="off"
+                  placeholder={"re_…"}
+                  className="w-full rounded-md px-3 py-2 font-mono text-sm"
+                />
+              </label>
+            ) : (
+              <SmtpFields />
+            )}
             <label className="text-xs">
               <span className="mb-1 block text-muted-foreground">{t("Send test to")}</span>
               <input
@@ -780,13 +863,75 @@ function ResendPanel({ data, selected }: { data: LoaderData; selected: Selected<
                 disabled={saving || !selected.configured}
                 className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60"
               >
-                {saving ? t("Testing…") : t("Connect {provider}", { provider: "Resend" })}
+                {saving ? t("Testing…") : t("Connect {provider}", { provider: name })}
               </button>
             </div>
           </Form>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Where the mail server is and how to log in to it; the sender and test recipient are shared. */
+function SmtpFields() {
+  const t = useT();
+  return (
+    <>
+      <label className="text-xs">
+        <span className="mb-1 block text-muted-foreground">{t("SMTP server")}</span>
+        <input
+          name="host"
+          required
+          autoComplete="off"
+          placeholder={"smtp.example.com"}
+          className="w-full rounded-md px-3 py-2 font-mono text-sm"
+        />
+      </label>
+      <label className="text-xs">
+        <span className="mb-1 block text-muted-foreground">{t("Port")}</span>
+        <input
+          name="port"
+          required
+          inputMode="numeric"
+          pattern="[0-9]{1,5}"
+          defaultValue={587}
+          className="w-full rounded-md px-3 py-2 font-mono text-sm"
+        />
+      </label>
+      <label className="text-xs sm:col-span-2">
+        <span className="mb-1 block text-muted-foreground">{t("Security")}</span>
+        <select
+          name="security"
+          defaultValue="starttls"
+          className="w-full rounded-md px-3 py-2 text-sm"
+        >
+          <option value="starttls">{t("STARTTLS, usually port 587")}</option>
+          <option value="tls">{t("TLS, usually port 465")}</option>
+          <option value="none">
+            {t("None, only for a mail server the operator lists as local")}
+          </option>
+        </select>
+      </label>
+      <label className="text-xs">
+        <span className="mb-1 block text-muted-foreground">{t("Username")}</span>
+        <input name="username" autoComplete="off" className="w-full rounded-md px-3 py-2 text-sm" />
+      </label>
+      <label className="text-xs">
+        <span className="mb-1 block text-muted-foreground">{t("Password")}</span>
+        <input
+          name="password"
+          type="password"
+          autoComplete="off"
+          className="w-full rounded-md px-3 py-2 font-mono text-sm"
+        />
+      </label>
+      <p className="text-xs text-muted-foreground sm:col-span-2">
+        {t(
+          "Leave the username and password empty for a server that needs no login. With a password and no username, Braino logs in as the sender's address.",
+        )}
+      </p>
+    </>
   );
 }
 
@@ -835,8 +980,8 @@ export default function NeedPage() {
           <AddedPanel key={selected.id} data={data} selected={selected} />
         ) : selected.type === "slack" ? (
           <SlackPanel data={data} selected={selected} />
-        ) : selected.type === "resend" ? (
-          <ResendPanel data={data} selected={selected} />
+        ) : selected.type === "resend" || selected.type === "smtp" ? (
+          <EmailPanel key={selected.id} data={data} selected={selected} />
         ) : (
           <p className="neu-well rounded-lg px-5 py-8 text-center text-sm text-muted-foreground">
             {t("This Braino image includes no provider for this.")}
