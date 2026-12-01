@@ -261,7 +261,11 @@ describe("Braino Times", () => {
       day: "2026-11-12",
       userId: null,
     });
-    expect(publicEdition).toMatchObject({ kind: "edition", public: true });
+    expect(publicEdition).toMatchObject({
+      kind: "edition",
+      public: true,
+      day: "2026-11-12",
+    });
     if (publicEdition.kind !== "edition") throw new Error("Expected a public edition.");
     expect(publicEdition.stories.map((story) => story.id)).toEqual(["rule_public"]);
 
