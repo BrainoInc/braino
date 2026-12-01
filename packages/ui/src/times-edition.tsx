@@ -67,7 +67,7 @@ export function TimesEditionView({
     viaBraino: numbers.viaBraino,
   };
   const bylineLink = (username: string) => (children: ReactNode) => (
-    <LinkComponent to={`/users/${username}`}>{children}</LinkComponent>
+    <LinkComponent to={`/users/${encodeURIComponent(username)}`}>{children}</LinkComponent>
   );
   const story = (item: TimesEditionStory, size: "lead" | "story" | "brief") => (
     <article key={item.id} className={size === "brief" ? "space-y-0.5" : "space-y-1"}>
