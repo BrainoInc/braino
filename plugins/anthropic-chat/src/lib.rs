@@ -169,13 +169,15 @@ impl Guest for AnthropicChatPlugin {
         if messages.is_empty() {
             return Err("chat messages are invalid".to_string());
         }
-        let output_config = response_schema.as_ref().map(|schema| AnthropicOutputConfig {
-            effort: "medium",
-            format: AnthropicOutputFormat {
-                kind: "json_schema",
-                schema,
-            },
-        });
+        let output_config = response_schema
+            .as_ref()
+            .map(|schema| AnthropicOutputConfig {
+                effort: "medium",
+                format: AnthropicOutputFormat {
+                    kind: "json_schema",
+                    schema,
+                },
+            });
         let body = serde_json::to_vec(&AnthropicRequest {
             model: &model,
             max_tokens: 4096,
