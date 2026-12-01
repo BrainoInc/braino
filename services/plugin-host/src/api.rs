@@ -24,6 +24,7 @@ struct InvocationPayload {
     configuration: HashMap<String, String>,
     secrets: HashMap<String, String>,
     network_hosts: Vec<String>,
+    smtp: bool,
 }
 
 impl InvocationPayload {
@@ -49,6 +50,7 @@ impl InvocationPayload {
             configuration: self.configuration,
             secrets: self.secrets,
             network_hosts: self.network_hosts,
+            smtp: self.smtp,
         })
     }
 }

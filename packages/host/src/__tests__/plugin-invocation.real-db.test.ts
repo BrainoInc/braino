@@ -123,6 +123,7 @@ describe("workspace-authorized plugin invocation", () => {
       configuration: { from: "braino@example.com" },
       secrets: { server_token: "workspace-secret" },
       networkHosts: ["api.postmarkapp.com"],
+      smtp: false,
     });
   });
 

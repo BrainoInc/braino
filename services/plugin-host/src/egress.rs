@@ -160,7 +160,7 @@ fn prohibited_header(name: &header::HeaderName) -> bool {
     )
 }
 
-fn public_address(address: IpAddr) -> bool {
+pub(crate) fn public_address(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => public_v4(address),
         IpAddr::V6(address) => public_v6(address),

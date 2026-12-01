@@ -30,7 +30,8 @@ fn request(component: &[u8]) -> Value {
         "inputJson": "{}",
         "configuration": { "prefix": "api" },
         "secrets": { "token": "workspace-secret" },
-        "networkHosts": []
+        "networkHosts": [],
+        "smtp": false
     })
 }
 

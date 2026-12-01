@@ -59,6 +59,12 @@ export function builtInPluginCopy(t: Translator, id: PluginPageId) {
         description: t("Send workspace email through your Resend account."),
         capability: t("Email delivery"),
       };
+    case "smtp":
+      return {
+        name: "SMTP",
+        description: t("Send workspace email through any mail server."),
+        capability: t("Email delivery"),
+      };
   }
 }
 
@@ -97,6 +103,7 @@ const BUILT_IN_CAPABILITIES = {
   "voyage-embedding": "embedding.embed",
   slack: "team_chat.connect",
   resend: "email.send",
+  smtp: "email.send",
 } as const satisfies Record<PluginPageId, string>;
 
 const BUILT_IN_CATEGORIES = {

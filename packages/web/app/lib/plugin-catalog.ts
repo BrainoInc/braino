@@ -7,6 +7,7 @@ export const PLUGIN_PAGE_IDS = [
   "voyage-embedding",
   "slack",
   "resend",
+  "smtp",
 ] as const;
 
 export type PluginPageId = (typeof PLUGIN_PAGE_IDS)[number];
@@ -24,6 +25,7 @@ export const PLUGIN_MANIFEST_IDS = {
   "voyage-embedding": "braino.voyage-embedding",
   slack: "braino.slack",
   resend: "braino.resend",
+  smtp: "braino.smtp",
 } as const satisfies Record<PluginPageId, string>;
 
 /** What a workspace needs a provider for, as each appears in a settings URL. */
@@ -38,9 +40,12 @@ export function needFrom(value: string | undefined): Need | null {
 export const NEED_PLUGINS = {
   chat: ["ollama-chat", "anthropic-chat", "openai-chat"],
   embedding: ["ollama-embedding", "openai-embedding", "voyage-embedding"],
-  email: ["resend"],
+  email: ["resend", "smtp"],
   "team-chat": ["slack"],
 } as const satisfies Record<Need, readonly PluginPageId[]>;
+
+/** A built-in email provider. */
+export type EmailPluginPageId = (typeof NEED_PLUGINS)["email"][number];
 
 /** A built-in provider of one of the two models. */
 export type ModelPluginPageId = (typeof NEED_PLUGINS)["chat" | "embedding"][number];

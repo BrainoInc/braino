@@ -21,6 +21,7 @@ fn invocation(component: &[u8], token: &str) -> Invocation {
         configuration: HashMap::from([("prefix".into(), "configured".into())]),
         secrets: HashMap::from([("token".into(), token.into())]),
         network_hosts: vec![],
+        smtp: false,
     }
 }
 

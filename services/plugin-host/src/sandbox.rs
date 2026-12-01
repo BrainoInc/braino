@@ -1,4 +1,4 @@
-use crate::{bindings, egress::mediated_request, PluginHostConfig, PluginHostError};
+use crate::{bindings, egress::mediated_request, mail, PluginHostConfig, PluginHostError};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -26,6 +26,8 @@ pub struct Invocation {
     pub configuration: HashMap<String, String>,
     pub secrets: HashMap<String, String>,
     pub network_hosts: Vec<String>,
+    /// Whether the installed manifest asks for the `smtp` permission.
+    pub smtp: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -77,6 +79,7 @@ struct InvocationState {
     configuration: HashMap<String, String>,
     secrets: HashMap<String, String>,
     network_hosts: Vec<String>,
+    smtp: bool,
     local_network_hosts: Vec<String>,
     max_response_bytes: usize,
     http_timeout: Duration,
@@ -104,6 +107,23 @@ impl bindings::braino::plugin::host::Host for InvocationState {
             &self.network_hosts,
             &self.local_network_hosts,
             self.max_response_bytes,
+            self.http_timeout,
+        )
+        .await
+    }
+
+    async fn send_mail(
+        &mut self,
+        server: bindings::braino::plugin::host::MailServer,
+        message: bindings::braino::plugin::host::MailMessage,
+    ) -> Result<String, String> {
+        if !self.smtp {
+            return Err("this plugin is not approved to send mail over SMTP".to_string());
+        }
+        mail::send_mail(
+            server,
+            message,
+            &self.local_network_hosts,
             self.http_timeout,
         )
         .await
@@ -147,6 +167,7 @@ impl PluginHost {
                 configuration: invocation.configuration,
                 secrets: invocation.secrets,
                 network_hosts: invocation.network_hosts,
+                smtp: invocation.smtp,
                 local_network_hosts: self.config.local_network_hosts.clone(),
                 max_response_bytes: self.config.max_response_bytes,
                 http_timeout: self.config.http_timeout,

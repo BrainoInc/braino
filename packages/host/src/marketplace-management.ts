@@ -31,6 +31,8 @@ import {
 
 type Owner = { workspaceId: string; userId: string };
 function marketplaceCapability(manifest: Readonly<PluginManifest>) {
+  // Sending mail is reserved for the email providers Braino ships.
+  if (manifest.permissions.smtp) return null;
   if (Object.keys(manifest.capabilities).length !== 1) return null;
   if (manifest.capabilities["source.pull"] === 1) return "source.pull";
   if (

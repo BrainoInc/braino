@@ -3,7 +3,8 @@
 // (lib/integrations-catalog.ts). Each is one path in a 24 by 24 box, drawn in
 // white: on its brand's color for an agent, on a silver ball for an integration
 // (components/orbit.tsx). The brands' marks are from Simple Icons
-// (https://simpleicons.org, CC0); Braino's is its orb on its stand
+// (https://simpleicons.org, CC0); the envelope, for mail sent through any SMTP
+// server, is no one's brand; Braino's is its orb on its stand
 // (components/braino-mark.tsx), in ink rather than the site's purple, which
 // says that something is clickable.
 
@@ -40,6 +41,11 @@ export const LOGOS = {
     name: "Resend",
     color: "#000000",
     path: "M14.679 0c4.648 0 7.413 2.765 7.413 6.434s-2.765 6.434-7.413 6.434H12.33L24 24h-8.245l-8.88-8.44c-.636-.588-.93-1.273-.93-1.86 0-.831.587-1.565 1.713-1.883l4.574-1.224c1.737-.465 2.936-1.81 2.936-3.572 0-2.153-1.761-3.4-3.939-3.4H0V0z",
+  },
+  mail: {
+    name: "Email",
+    color: "#475569",
+    path: "M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Zm2.3.6v.12l7.7 5.5 7.7-5.5V6.6a.3.3 0 0 0-.3-.3H4.6a.3.3 0 0 0-.3.3Zm15.4 2.94-7.12 5.08a1 1 0 0 1-1.16 0L4.3 9.54v7.86a.3.3 0 0 0 .3.3h14.8a.3.3 0 0 0 .3-.3Z",
   },
   cursor: {
     name: "Cursor",

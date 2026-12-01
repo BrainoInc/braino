@@ -123,6 +123,23 @@ describe("Braino plugin protocol", () => {
     expect(Object.isFrozen(manifest.permissions.network)).toBe(true);
   });
 
+  it("keeps the SMTP permission a plugin asks for, and only as a yes or no", () => {
+    const smtp = (permission: unknown) =>
+      parsePluginManifest({
+        protocolVersion: 2,
+        id: "braino.smtp",
+        name: "SMTP email",
+        version: "0.1.0",
+        capabilities: { "email.send": 1 },
+        permissions: { network: [], smtp: permission },
+      });
+
+    expect(smtp(true).permissions).toEqual({ network: [], smtp: true });
+    expect(smtp(false).permissions).toEqual({ network: [] });
+    expect(smtp(undefined).permissions).toEqual({ network: [] });
+    expect(() => smtp("yes")).toThrow("Plugin SMTP permission must be true or false.");
+  });
+
   it.each([
     [null, "object"],
     [{}, "protocol version"],
