@@ -37,6 +37,14 @@ afterEach(() => {
 });
 
 describe("the model plugin catalogue", () => {
+  it("uses Anthropic's structured-output contract when a response schema is requested", () => {
+    const source = readFileSync(resolve(plugins, "anthropic-chat", "src/lib.rs"), "utf8");
+
+    expect(source).toContain("output_config");
+    expect(source).toContain('kind: "json_schema"');
+    expect(source).not.toContain("Return only JSON matching this schema");
+  });
+
   it("describes each bundled plugin from its own manifest", () => {
     expect(modelPluginEntry(manifest("ollama-chat"))).toEqual({
       id: "braino.ollama-chat",

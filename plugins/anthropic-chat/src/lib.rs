@@ -78,12 +78,27 @@ struct AnthropicMessage {
 }
 
 #[derive(Serialize)]
+struct AnthropicOutputFormat<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    schema: &'a serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct AnthropicOutputConfig<'a> {
+    effort: &'static str,
+    format: AnthropicOutputFormat<'a>,
+}
+
+#[derive(Serialize)]
 struct AnthropicRequest<'a> {
     model: &'a str,
     max_tokens: usize,
     messages: &'a [AnthropicMessage],
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<AnthropicOutputConfig<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -129,24 +144,17 @@ impl Guest for AnthropicChatPlugin {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "claude-sonnet-4-6".to_string());
         let api_key = braino::plugin::host::secret("api_key")?;
-        let mut system = input
-            .messages
+        let ChatInput {
+            messages: input_messages,
+            response_schema,
+        } = input;
+        let system = input_messages
             .iter()
             .filter(|message| message.role == "system")
             .map(|message| message.content.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
-        if let Some(schema) = input.response_schema {
-            let encoded = serde_json::to_string(&schema)
-                .map_err(|_| "response schema could not be encoded".to_string())?;
-            if !system.is_empty() {
-                system.push_str("\n\n");
-            }
-            system.push_str("Return only JSON matching this schema: ");
-            system.push_str(&encoded);
-        }
-        let messages = input
-            .messages
+        let messages = input_messages
             .into_iter()
             .filter(|message| message.role != "system")
             .map(|message| AnthropicMessage {
@@ -161,6 +169,13 @@ impl Guest for AnthropicChatPlugin {
         if messages.is_empty() {
             return Err("chat messages are invalid".to_string());
         }
+        let output_config = response_schema.as_ref().map(|schema| AnthropicOutputConfig {
+            effort: "medium",
+            format: AnthropicOutputFormat {
+                kind: "json_schema",
+                schema,
+            },
+        });
         let body = serde_json::to_vec(&AnthropicRequest {
             model: &model,
             max_tokens: 4096,
@@ -170,6 +185,7 @@ impl Guest for AnthropicChatPlugin {
             } else {
                 Some(system)
             },
+            output_config,
         })
         .map_err(|_| "chat request could not be encoded".to_string())?;
         let response = braino::plugin::host::request(&braino::plugin::host::HttpRequest {
