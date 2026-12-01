@@ -11,7 +11,7 @@
     "start": "node node_modules/@braino/db/dist/migrate.js && node server.mjs",
     "typecheck": "react-router typegen && tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "i18n:sync": "node ../shared/dist/i18n-cli.js sync app/locales app"
+    "i18n:sync": "node ../shared/dist/i18n-cli.js sync app/locales app ../ui/src"
   },
   "dependencies": {
     "@braino/connector-plugins": "workspace:*",
