@@ -12,6 +12,8 @@ import {
   publishDueTimesEdition,
   publishTimesEdition,
   rankTimesCandidates,
+  rankTimesCandidatesWithChat,
+  timesPeriodStart,
 } from "../times.js";
 
 let db: PGlite;
@@ -42,6 +44,15 @@ describe("Braino Times", () => {
     expect(editionDay(at, "Africa/Lagos")).toBe("2026-11-12");
   });
 
+  it("covers the previous local day across daylight-saving changes", () => {
+    expect(
+      timesPeriodStart(new Date("2026-03-09T07:05:00.000Z"), "America/Los_Angeles").toISOString(),
+    ).toBe("2026-03-08T08:05:00.000Z");
+    expect(
+      timesPeriodStart(new Date("2026-11-02T08:05:00.000Z"), "America/Los_Angeles").toISOString(),
+    ).toBe("2026-11-01T07:05:00.000Z");
+  });
+
   it("ranks important records deterministically without a model", () => {
     const ranked = rankTimesCandidates([
       {
@@ -54,6 +65,7 @@ describe("Braino Times", () => {
         links: 0,
         served: 0,
         replaces: false,
+        by: null,
       },
       {
         id: "rule_1",
@@ -65,11 +77,104 @@ describe("Braino Times", () => {
         links: 1,
         served: 1,
         replaces: false,
+        by: null,
       },
     ]);
 
     expect(ranked.map((story) => story.id)).toEqual(["rule_1", "reference_1"]);
     expect(ranked[0]?.headline).toBe("Always verify the release");
+  });
+
+  it("uses the active chat plugin to rank and write the front page", async () => {
+    const candidates = [
+      {
+        id: "decision_1",
+        collectionId: "collection_1",
+        collectionHandle: "product",
+        nodeType: "decision",
+        prose: "Ship the shared Times implementation from open Braino.",
+        createdAt: "2026-11-12T07:00:00.000Z",
+        links: 0,
+        served: 0,
+        replaces: false,
+        by: { username: "alex", name: "Alex", via: "Claude Code" },
+      },
+      {
+        id: "rule_1",
+        collectionId: "collection_1",
+        collectionHandle: "product",
+        nodeType: "rule",
+        prose: "Hosted and self-hosted Braino must use the same product surface.",
+        createdAt: "2026-11-12T06:00:00.000Z",
+        links: 2,
+        served: 1,
+        replaces: false,
+        by: null,
+      },
+    ];
+    const complete = vi.fn().mockResolvedValue({
+      model: "claude-opus-5-5",
+      content: JSON.stringify({
+        items: [
+          {
+            id: "decision_1",
+            headline: "One Times for Every Braino",
+            takeaway: "Open Braino now owns the edition used by every deployment.",
+          },
+          {
+            id: "rule_1",
+            headline: "Parity Becomes Product Law",
+            takeaway: "Hosted and self-hosted surfaces must stay identical.",
+          },
+        ],
+      }),
+    });
+
+    const stories = await rankTimesCandidatesWithChat(
+      candidates,
+      { complete },
+      "https://braino.example",
+    );
+
+    expect(complete).toHaveBeenCalledWith({
+      messages: [
+        { role: "system", content: expect.stringContaining("Rank the records") },
+        { role: "user", content: expect.stringContaining("[decision_1 · decision · product]") },
+      ],
+      responseSchema: expect.objectContaining({ type: "object" }),
+    });
+    expect(stories.map((story) => story.id)).toEqual(["decision_1", "rule_1"]);
+    expect(stories[0]).toMatchObject({
+      headline: "One Times for Every Braino",
+      takeaway: "Open Braino now owns the edition used by every deployment.",
+      by: { username: "alex", name: "Alex", via: "Claude Code" },
+      url: "https://braino.example/product/decision_1",
+    });
+  });
+
+  it("keeps the deterministic front page when the chat plugin fails", async () => {
+    const candidates = [
+      {
+        id: "rule_1",
+        collectionId: "collection_1",
+        collectionHandle: "product",
+        nodeType: "rule",
+        prose: "One implementation everywhere",
+        createdAt: "2026-11-12T06:00:00.000Z",
+        links: 0,
+        served: 0,
+        replaces: false,
+        by: null,
+      },
+    ];
+
+    await expect(
+      rankTimesCandidatesWithChat(candidates, {
+        complete: vi.fn().mockRejectedValue(new Error("provider unavailable")),
+      }),
+    ).resolves.toEqual([
+      expect.objectContaining({ id: "rule_1", headline: "One implementation everywhere" }),
+    ]);
   });
 
   it("publishes once per local day and keeps member and public editions scoped", async () => {
@@ -100,12 +205,32 @@ describe("Braino Times", () => {
           '2026-11-12T06:00:00.000Z', '2026-11-12T06:00:00.000Z')`,
       [publicCollection.id, privateRow.id],
     );
+    await db.query(
+      `INSERT INTO query_events (workspace_id, collection_id, source, metadata, at)
+       VALUES ($1, $2, 'ui', '{}', '2026-11-12T07:30:00.000Z')`,
+      [initialized.workspace.id, publicCollection.id],
+    );
+    await db.query(
+      `INSERT INTO changesets (collection_id, actor, source, metadata, recorded_at)
+       VALUES ($1, $2, 'ui', '{"surface":"website"}', '2026-11-12T07:20:00.000Z')`,
+      [publicCollection.id, initialized.owner.id],
+    );
+    await db.query(
+      `INSERT INTO nodes
+         (id, collection_id, node_type, lifecycle, prose, locator, created_at, updated_at)
+       VALUES
+         ('reference_imported', $1, 'reference', 'active', 'Imported pull request',
+          'https://github.com/braino/braino/pull/42',
+          '2026-11-12T07:10:00.000Z', '2026-11-12T07:10:00.000Z')`,
+      [publicCollection.id],
+    );
     const at = new Date("2026-11-12T08:05:00.000Z");
 
     const published = await publishTimesEdition(client(), {
       workspaceId: initialized.workspace.id,
       at,
       baseUrl: "https://braino.example",
+      chat: null,
     });
     expect(published).toMatchObject({ day: "2026-11-12", title: "The Acme Times" });
     await expect(
@@ -113,6 +238,7 @@ describe("Braino Times", () => {
         workspaceId: initialized.workspace.id,
         at: new Date("2026-11-12T12:00:00.000Z"),
         baseUrl: "https://braino.example",
+        chat: null,
       }),
     ).resolves.toBeNull();
     await expect(latestTimesEditionDay(client(), initialized.workspace.id)).resolves.toBe(
@@ -144,12 +270,13 @@ describe("Braino Times", () => {
       day: "2026-11-12",
       userId: initialized.owner.id,
     });
-    expect(memberEdition).toMatchObject({ kind: "edition", public: false });
+    expect(memberEdition).toMatchObject({ kind: "edition", public: true });
     if (memberEdition.kind !== "edition") throw new Error("Expected a member edition.");
     expect(memberEdition.stories.map((story) => story.id)).toEqual([
       "rule_public",
       "decision_private",
     ]);
+    expect(memberEdition.numbers).toMatchObject({ queries: 1, writes: 1, imports: 1 });
   });
 
   it("waits until the first local midnight for a workspace created today", async () => {
@@ -167,6 +294,7 @@ describe("Braino Times", () => {
         workspaceId: initialized.workspace.id,
         at: new Date("2026-11-12T20:00:00.000Z"),
         baseUrl: "https://braino.example",
+        chat: null,
       }),
     ).resolves.toBeNull();
     await expect(
@@ -174,6 +302,7 @@ describe("Braino Times", () => {
         workspaceId: initialized.workspace.id,
         at: new Date("2026-11-13T08:05:00.000Z"),
         baseUrl: "https://braino.example",
+        chat: null,
       }),
     ).resolves.toMatchObject({ day: "2026-11-13" });
   });
@@ -218,6 +347,7 @@ describe("Braino Times", () => {
       workspaceId: initialized.workspace.id,
       at,
       baseUrl: "https://braino.example",
+      chat: null,
     });
     const emailSend = vi.fn().mockResolvedValue({ externalId: "email_1" });
     const teamChatSend = vi.fn().mockResolvedValue({ externalId: "message_1" });
@@ -225,6 +355,7 @@ describe("Braino Times", () => {
       workspaceId: initialized.workspace.id,
       at,
       baseUrl: "https://braino.example",
+      chat: null,
       email: { send: emailSend },
       teamChat: { installation: { installationId: plugin.id }, send: teamChatSend },
     };
@@ -243,6 +374,7 @@ describe("Braino Times", () => {
       to: ["owner@example.com"],
       subject: "The Acme Times · 2026-11-12",
       text: expect.stringContaining("https://braino.example/times/2026-11-12"),
+      html: expect.stringContaining("The Acme Times"),
     });
     expect(teamChatSend).toHaveBeenCalledTimes(1);
     expect(teamChatSend).toHaveBeenCalledWith({
@@ -277,6 +409,7 @@ describe("Braino Times", () => {
       workspaceId: initialized.workspace.id,
       at,
       baseUrl: "https://braino.example",
+      chat: null,
     });
     const emailSend = vi
       .fn()

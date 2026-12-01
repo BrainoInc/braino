@@ -1,9 +1,6 @@
 import { withClient } from "@braino/db";
 import { getSingleWorkspaceState, loadTimesEdition } from "@braino/host";
-import { useT } from "@braino/shared/i18n/react";
-import { Card, CardContent, CardHeader, CardTitle } from "@braino/ui";
-import { PageHeader } from "@braino/ui";
-import { PageMain } from "@braino/ui";
+import { TimesEditionView } from "@braino/ui";
 import { Link, redirect, useLoaderData } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
@@ -31,63 +28,33 @@ export async function loader({ request, params }: { request: Request; params: { 
   );
   if (edition.kind !== "edition") throw new Response("Edition not found.", { status: 404 });
   const t = await requestTranslator(request);
-  return { ...edition, title: t("The {workspace} Times", { workspace: state.workspace.name }) };
+  return {
+    ...edition,
+    title: t("The {workspace} Times", { workspace: state.workspace.name }),
+    date: new Intl.DateTimeFormat(t.locale, {
+      timeZone: "UTC",
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(`${edition.day}T12:00:00.000Z`)),
+    workspaceHandle: state.workspace.handle,
+  };
 }
 
 export default function TimesEditionPage() {
   const edition = useLoaderData() as Awaited<ReturnType<typeof loader>>;
-  const t = useT();
   return (
-    <PageMain className="space-y-6 py-8">
-      <PageHeader
-        breadcrumb={
-          <nav className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <Link to="/" className="hover:underline">
-              {"Braino"}
-            </Link>
-            <span aria-hidden>›</span>
-            <Link to="/times" className="hover:underline">
-              {t("Times")}
-            </Link>
-          </nav>
-        }
-        title={edition.title}
-      >
-        <p className="text-sm text-muted-foreground">
-          {edition.day}
-          {edition.public ? ` · ${t("Public edition")}` : ""}
-        </p>
-      </PageHeader>
-
-      {edition.stories.length ? (
-        <section className="grid gap-4 md:grid-cols-2" aria-label={t("Front page stories")}>
-          {edition.stories.map((story, index) => (
-            <Card key={story.id} className={index === 0 ? "md:col-span-2" : undefined}>
-              <CardHeader>
-                <p className="font-mono text-[11px] uppercase text-muted-foreground">
-                  {story.collectionHandle} · {story.nodeType}
-                </p>
-                <CardTitle className={index === 0 ? "text-2xl" : undefined}>
-                  <Link to={story.url} className="hover:underline">
-                    {story.headline}
-                  </Link>
-                </CardTitle>
-              </CardHeader>
-              {story.takeaway ? (
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">{story.takeaway}</p>
-                </CardContent>
-              ) : null}
-            </Card>
-          ))}
-        </section>
-      ) : (
-        <Card>
-          <CardContent className="py-8 text-sm text-muted-foreground">
-            {t("No publishable records were added during this edition’s period.")}
-          </CardContent>
-        </Card>
-      )}
-    </PageMain>
+    <TimesEditionView
+      LinkComponent={Link}
+      title={edition.title}
+      date={edition.date}
+      publicEdition={edition.public}
+      workspaceHandle={edition.workspaceHandle}
+      workspaceHref="/"
+      startHref="/"
+      stories={edition.stories}
+      numbers={edition.numbers}
+    />
   );
 }
