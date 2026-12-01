@@ -1,5 +1,6 @@
-import type { PoolClient } from "@braino/db";
+import { type PoolClient, readWorkspaceUsage } from "@braino/db";
 import type {
+  ChatCompleteCapability,
   EmailMessage,
   EmailSendResponse,
   TeamChatMessage,
@@ -8,6 +9,7 @@ import type {
 
 export const DEFAULT_TIMES_TIME_ZONE = "America/Los_Angeles";
 export const TIMES_STORY_LIMIT = 15;
+export const TIMES_FRONT_PAGE_STORIES = 8;
 
 export interface TimesCandidate {
   id: string;
@@ -19,6 +21,13 @@ export interface TimesCandidate {
   links: number;
   served: number;
   replaces: boolean;
+  by: TimesByline | null;
+}
+
+export interface TimesByline {
+  username: string;
+  name: string | null;
+  via: string | null;
 }
 
 export interface TimesStory {
@@ -29,6 +38,7 @@ export interface TimesStory {
   headline: string;
   takeaway: string;
   url: string;
+  by: TimesByline | null;
 }
 
 export interface TimesEdition {
@@ -38,10 +48,18 @@ export interface TimesEdition {
   stories: TimesStory[];
 }
 
+export interface TimesEditionNumbers {
+  queries: number;
+  writes: number;
+  imports: number;
+  agentPullRequests: number;
+  viaBraino: number;
+}
+
 export type TimesEditionRead =
   | { kind: "hidden" }
   | { kind: "missing" }
-  | ({ kind: "edition"; public: boolean } & TimesEdition);
+  | ({ kind: "edition"; public: boolean; numbers: TimesEditionNumbers } & TimesEdition);
 
 export interface TimesEmailTransport {
   send(input: EmailMessage): Promise<EmailSendResponse>;
@@ -53,6 +71,38 @@ export interface TimesTeamChatTransport {
 }
 
 const TYPE_POINTS: Record<string, number> = { rule: 3, decision: 2 };
+const TIMES_PROSE_CHARS = 1_200;
+
+const TIMES_RANKING_SYSTEM = `You pick what a team most needs to know from the records added to its shared memory, Braino: the rules it follows, the decisions it made, its ideas, references and the rest.
+
+Rank the records you are given from most to least important to the team as a whole. Lessons, rules and decisions that change how the team works come first; routine or minor records come last. They make the front page of the team's newspaper, so for each one write a headline, a newspaper's, under 10 words, and a takeaway: one plain sentence, under 25 words, that says what was learned or decided. Draw both from that record alone and write them in its language, in the third person, never the first. Use the record's id exactly as given. Rank every record.`;
+
+const TIMES_RANKING_SCHEMA = {
+  type: "object",
+  properties: {
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          headline: { type: "string" },
+          takeaway: { type: "string" },
+        },
+        required: ["id", "headline", "takeaway"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["items"],
+  additionalProperties: false,
+} as const;
+
+interface TimesPick {
+  id: string;
+  headline: string;
+  takeaway: string;
+}
 
 function datePart(at: Date, timeZone: string, type: "year" | "month" | "day"): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -70,6 +120,23 @@ export function editionDay(at: Date, timeZone: string): string {
     datePart(at, timeZone, "month"),
     datePart(at, timeZone, "day"),
   ].join("-");
+}
+
+function localHour(at: Date, timeZone: string): number {
+  const hour = new Intl.DateTimeFormat("en", {
+    timeZone,
+    hour: "2-digit",
+    hourCycle: "h23",
+  })
+    .formatToParts(at)
+    .find((part) => part.type === "hour")?.value;
+  return Number(hour ?? 0);
+}
+
+export function timesPeriodStart(at: Date, timeZone: string): Date {
+  const before = new Date(at.getTime() - 24 * 60 * 60 * 1_000);
+  const hour = localHour(before, timeZone);
+  return new Date(before.getTime() + (hour >= 12 ? 24 - hour : -hour) * 60 * 60 * 1_000);
 }
 
 function headline(prose: string): string {
@@ -91,8 +158,7 @@ function score(candidate: TimesCandidate): number {
   );
 }
 
-export function rankTimesCandidates(candidates: TimesCandidate[], baseUrl = ""): TimesStory[] {
-  const base = baseUrl.replace(/\/+$/, "");
+export function shortlistTimesCandidates(candidates: TimesCandidate[]): TimesCandidate[] {
   return candidates
     .map((candidate) => ({ candidate, score: score(candidate) }))
     .sort(
@@ -102,23 +168,134 @@ export function rankTimesCandidates(candidates: TimesCandidate[], baseUrl = ""):
         left.candidate.id.localeCompare(right.candidate.id),
     )
     .slice(0, TIMES_STORY_LIMIT)
-    .map(({ candidate }) => ({
+    .map(({ candidate }) => candidate);
+}
+
+export function timesRankingPrompt(candidates: TimesCandidate[]): string {
+  const records = candidates.map((candidate) => {
+    const prose = candidate.prose.trim();
+    const text =
+      prose.length > TIMES_PROSE_CHARS ? `${prose.slice(0, TIMES_PROSE_CHARS - 1)}…` : prose;
+    return `[${candidate.id} · ${candidate.nodeType} · ${candidate.collectionHandle}]\n${text}`;
+  });
+  return `These records were added yesterday.\n\n${records.join("\n\n")}`;
+}
+
+function storyUrl(candidate: TimesCandidate, baseUrl: string): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  return `${base}/${candidate.collectionHandle}/${candidate.id}`;
+}
+
+function mergeTimesRanking(
+  candidates: TimesCandidate[],
+  picks: TimesPick[] | null,
+  baseUrl: string,
+): TimesStory[] {
+  const remaining = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const stories: TimesStory[] = [];
+  const add = (candidate: TimesCandidate, pick?: TimesPick) => {
+    remaining.delete(candidate.id);
+    stories.push({
       id: candidate.id,
       collectionId: candidate.collectionId,
       collectionHandle: candidate.collectionHandle,
       nodeType: candidate.nodeType,
-      headline: headline(candidate.prose),
-      takeaway: "",
-      url: `${base}/${candidate.collectionHandle}/${candidate.id}`,
-    }));
+      headline: pick?.headline.trim() || headline(candidate.prose),
+      takeaway: pick?.takeaway.trim() ?? "",
+      url: storyUrl(candidate, baseUrl),
+      by: candidate.by,
+    });
+  };
+  for (const pick of picks ?? []) {
+    const candidate = remaining.get(pick.id);
+    if (candidate) add(candidate, pick);
+  }
+  for (const candidate of remaining.values()) add(candidate);
+  return stories;
+}
+
+export function rankTimesCandidates(candidates: TimesCandidate[], baseUrl = ""): TimesStory[] {
+  return mergeTimesRanking(shortlistTimesCandidates(candidates), null, baseUrl);
+}
+
+function parseTimesPicks(content: string): TimesPick[] | null {
+  try {
+    const parsed = JSON.parse(content) as { items?: unknown };
+    if (!Array.isArray(parsed.items)) return null;
+    return parsed.items.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as TimesPick).id === "string" &&
+        typeof (item as TimesPick).headline === "string" &&
+        typeof (item as TimesPick).takeaway === "string",
+    )
+      ? (parsed.items as TimesPick[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function rankTimesCandidatesWithChat(
+  candidates: TimesCandidate[],
+  chat: ChatCompleteCapability | null,
+  baseUrl = "",
+): Promise<TimesStory[]> {
+  const shortlist = shortlistTimesCandidates(candidates);
+  if (shortlist.length === 0) return [];
+  if (!chat) return mergeTimesRanking(shortlist, null, baseUrl);
+  try {
+    const response = await chat.complete({
+      messages: [
+        { role: "system", content: TIMES_RANKING_SYSTEM },
+        { role: "user", content: timesRankingPrompt(shortlist) },
+      ],
+      responseSchema: TIMES_RANKING_SCHEMA,
+    });
+    return mergeTimesRanking(shortlist, parseTimesPicks(response.content), baseUrl);
+  } catch (error) {
+    console.warn(
+      "[times] ranking failed; using deterministic order:",
+      error instanceof Error ? error.message : error,
+    );
+    return mergeTimesRanking(shortlist, null, baseUrl);
+  }
+}
+
+function agentName(
+  source: string | null | undefined,
+  metadata: Record<string, unknown> | null | undefined,
+): string | null {
+  const surface = typeof metadata?.surface === "string" ? metadata.surface : null;
+  const client = typeof metadata?.client === "string" ? metadata.client : null;
+  const auth = typeof metadata?.auth === "string" ? metadata.auth : null;
+  const tokenName =
+    typeof metadata?.token_name === "string" && metadata.token_name.trim()
+      ? metadata.token_name.trim()
+      : typeof metadata?.client_name === "string" && metadata.client_name.trim()
+        ? metadata.client_name.trim()
+        : null;
+  if (surface === "senor_braino" && client === "website") return "Señor Braino on website";
+  if (surface === "website" || source === "ui") return null;
+  if (surface === "slack" || source === "slack") return "Slack";
+  if (surface === "mcp" || source === "mcp") return "MCP";
+  if (source === "api" && tokenName) return tokenName;
+  if (source === "api" && auth === "bearer") return "Braino hook";
+  if (source === "api" && auth) return "Agent";
+  if (source === "api" || source === "import") return "Import";
+  if (source === "reset") return "Reset";
+  if (source === "system") return "System";
+  return source ? source.replaceAll("_", " ") : null;
 }
 
 async function loadCandidates(
   client: PoolClient,
   workspaceId: string,
   at: Date,
+  timeZone: string,
 ): Promise<TimesCandidate[]> {
-  const since = new Date(at.getTime() - 24 * 60 * 60 * 1_000);
+  const since = timesPeriodStart(at, timeZone);
   const result = await client.query<{
     id: string;
     collection_id: string;
@@ -129,6 +306,10 @@ async function loadCandidates(
     links: number;
     served: number;
     replaces: boolean;
+    username: string | null;
+    name: string | null;
+    source: string | null;
+    metadata: Record<string, unknown> | null;
   }>(
     `WITH served AS (
        SELECT item->>'id' AS id, count(*)::int AS count
@@ -150,13 +331,24 @@ async function loadCandidates(
               SELECT 1 FROM edges e
                WHERE e.from_id = n.id AND e.edge_type = 'replaces'
                  AND e.lifecycle <> 'retired'
-            ) AS replaces
+            ) AS replaces,
+            u.username, u.name, made.source, made.metadata
        FROM nodes n
        JOIN collections c ON c.id = n.collection_id
        LEFT JOIN served s ON s.id = n.id
+       LEFT JOIN users u ON u.id = n.created_by
+       LEFT JOIN LATERAL (
+         SELECT cs.source, cs.metadata
+           FROM node_versions v
+           JOIN changesets cs ON cs.tx_id = v.tx_id
+          WHERE v.entity_id = n.id
+          ORDER BY v.version
+          LIMIT 1
+       ) made ON true
       WHERE c.workspace_id = $1 AND c.deleted_at IS NULL
         AND n.lifecycle <> 'retired' AND n.node_type NOT IN ('log', 'principal')
         AND n.created_at >= $2 AND n.created_at < $3
+        AND coalesce(n.locator, '') !~ '^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$'
       ORDER BY n.created_at DESC, n.id`,
     [workspaceId, since.toISOString(), at.toISOString()],
   );
@@ -170,12 +362,20 @@ async function loadCandidates(
     links: row.links,
     served: row.served,
     replaces: row.replaces,
+    by: row.username
+      ? { username: row.username, name: row.name, via: agentName(row.source, row.metadata) }
+      : null,
   }));
 }
 
 export async function publishTimesEdition(
   client: PoolClient,
-  input: { workspaceId: string; at: Date; baseUrl: string },
+  input: {
+    workspaceId: string;
+    at: Date;
+    baseUrl: string;
+    chat: ChatCompleteCapability | null;
+  },
 ): Promise<TimesEdition | null> {
   const workspace = await client.query<{
     name: string;
@@ -194,8 +394,9 @@ export async function publishTimesEdition(
   );
   if (claimed.rows.length === 0) return null;
   try {
-    const stories = rankTimesCandidates(
-      await loadCandidates(client, input.workspaceId, input.at),
+    const stories = await rankTimesCandidatesWithChat(
+      await loadCandidates(client, input.workspaceId, input.at, row.times_timezone),
+      input.chat,
       input.baseUrl,
     );
     await client.query(
@@ -223,7 +424,12 @@ export async function publishTimesEdition(
 
 export async function publishDueTimesEdition(
   client: PoolClient,
-  input: { workspaceId: string; at: Date; baseUrl: string },
+  input: {
+    workspaceId: string;
+    at: Date;
+    baseUrl: string;
+    chat: ChatCompleteCapability | null;
+  },
 ): Promise<TimesEdition | null> {
   const workspace = await client.query<{
     created_at: Date | string;
@@ -233,14 +439,7 @@ export async function publishDueTimesEdition(
   if (!row) return null;
   const today = editionDay(input.at, row.times_timezone);
   const createdDay = editionDay(new Date(row.created_at), row.times_timezone);
-  const localHour = new Intl.DateTimeFormat("en", {
-    timeZone: row.times_timezone,
-    hour: "2-digit",
-    hourCycle: "h23",
-  })
-    .formatToParts(input.at)
-    .find((part) => part.type === "hour")?.value;
-  if (createdDay === today && localHour !== "00") return null;
+  if (createdDay === today && localHour(input.at, row.times_timezone) !== 0) return null;
   return publishTimesEdition(client, input);
 }
 
@@ -254,13 +453,84 @@ function timesUrl(baseUrl: string, day: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/times/${day}`;
 }
 
-function editionMessage(edition: TimesEdition, baseUrl: string): string {
+function metricsLine(numbers: TimesEditionNumbers): string {
+  const stats = [
+    `${numbers.queries} ${numbers.queries === 1 ? "query" : "queries"}`,
+    `${numbers.writes} ${numbers.writes === 1 ? "write" : "writes"}`,
+    `${numbers.imports} ${numbers.imports === 1 ? "import" : "imports"}`,
+  ];
+  if (numbers.agentPullRequests > 0) {
+    stats.push(
+      `${numbers.agentPullRequests} agent pull ${numbers.agentPullRequests === 1 ? "request" : "requests"}`,
+      `${numbers.viaBraino} through Braino`,
+    );
+  }
+  return `${stats.join(" · ")} the day before`;
+}
+
+function editionMessage(
+  edition: TimesEdition,
+  baseUrl: string,
+  numbers: TimesEditionNumbers,
+): string {
   const stories = edition.stories.length
-    ? edition.stories.map((story) => `• ${story.headline}\n${story.url}`).join("\n\n")
+    ? edition.stories
+        .map((story) => {
+          const byline = story.by
+            ? `By ${story.by.name?.trim() || `@${story.by.username}`}${story.by.via ? ` via ${story.by.via}` : ""}`
+            : "";
+          return [`• ${story.headline}`, byline, story.takeaway, story.url]
+            .filter(Boolean)
+            .join("\n");
+        })
+        .join("\n\n")
     : "";
-  return [edition.title, edition.day, stories, timesUrl(baseUrl, edition.day)]
+  return [
+    edition.title,
+    `Daily edition · ${edition.day}`,
+    stories,
+    metricsLine(numbers),
+    timesUrl(baseUrl, edition.day),
+  ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+function htmlText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function editionHtml(edition: TimesEdition, baseUrl: string, numbers: TimesEditionNumbers): string {
+  const [lead, ...rest] = edition.stories;
+  const story = (item: TimesStory, prominent: boolean) => {
+    const byline = item.by
+      ? `<p style="margin:4px 0;color:#666;font-size:12px">By ${htmlText(item.by.name?.trim() || `@${item.by.username}`)}${item.by.via ? ` via ${htmlText(item.by.via)}` : ""}</p>`
+      : "";
+    return `<article style="padding:16px 0;border-top:1px solid #d8d5cf">
+      <p style="margin:0 0 6px;color:#666;font-size:11px;text-transform:uppercase;letter-spacing:.08em">${htmlText(item.nodeType)} · ${htmlText(item.collectionHandle)}</p>
+      <h2 style="margin:0;font-family:Georgia,serif;font-size:${prominent ? "28px" : "20px"};line-height:1.15"><a href="${htmlText(item.url)}" style="color:#171613;text-decoration:none">${htmlText(item.headline)}</a></h2>
+      ${byline}
+      ${prominent && item.takeaway ? `<p style="margin:8px 0 0;font-size:14px;line-height:1.5">${htmlText(item.takeaway)}</p>` : ""}
+    </article>`;
+  };
+  const editionUrl = timesUrl(baseUrl, edition.day);
+  return `<!doctype html><html><body style="margin:0;background:#f6f4ef;color:#171613;font-family:Arial,sans-serif">
+    <main style="max-width:680px;margin:0 auto;padding:32px 24px">
+      <header style="padding-bottom:16px;border-bottom:3px solid #171613;text-align:center">
+        <h1 style="margin:0;font-family:Georgia,serif;font-size:42px;line-height:1">${htmlText(edition.title)}</h1>
+        <p style="margin:10px 0 0;color:#666;font-size:11px;text-transform:uppercase;letter-spacing:.08em">Daily edition · ${htmlText(edition.day)}</p>
+      </header>
+      ${lead ? story(lead, true) : '<p style="padding:32px 0;text-align:center;font-family:Georgia,serif;font-size:20px">Nothing on the front page that day.</p>'}
+      ${rest.map((item, index) => story(item, index < 2)).join("")}
+      <p style="padding-top:12px;border-top:1px solid #d8d5cf;color:#666;font-size:12px">${htmlText(metricsLine(numbers))}</p>
+      <p style="text-align:center"><a href="${htmlText(editionUrl)}" style="color:#a93fb7">Read ${htmlText(edition.title)}</a></p>
+    </main>
+  </body></html>`;
 }
 
 async function claimDelivery(
@@ -355,7 +625,14 @@ export async function deliverDueTimesEdition(
     publishedAt: new Date(row.published_at).toISOString(),
     stories: row.stories,
   };
-  const message = editionMessage(edition, input.baseUrl);
+  const numbers = await loadTimesNumbers(client, {
+    workspaceId: input.workspaceId,
+    publishedAt: new Date(row.published_at),
+    timeZone: workspaceRow.times_timezone,
+    member: true,
+  });
+  const message = editionMessage(edition, input.baseUrl, numbers);
+  const html = editionHtml(edition, input.baseUrl, numbers);
   let delivered = 0;
   let failed = 0;
 
@@ -386,6 +663,7 @@ export async function deliverDueTimesEdition(
           to: [member.email],
           subject: `${edition.title} · ${edition.day}`,
           text: message,
+          html,
         });
         await finishDelivery(client, {
           workspaceId: input.workspaceId,
@@ -487,14 +765,67 @@ export async function latestTimesEditionDay(
   return result.rows[0]?.day ? String(result.rows[0].day) : null;
 }
 
+async function loadTimesNumbers(
+  client: PoolClient,
+  input: { workspaceId: string; publishedAt: Date; timeZone: string; member: boolean },
+): Promise<TimesEditionNumbers> {
+  const start = timesPeriodStart(input.publishedAt, input.timeZone);
+  const usage = input.member
+    ? await readWorkspaceUsage(client, input.workspaceId, {
+        start,
+        end: input.publishedAt,
+      })
+    : (
+        await client.query<{ queries: number; writes: number; imports: number }>(
+          `WITH allowed AS (
+             SELECT id FROM collections
+              WHERE workspace_id = $1 AND visibility = 'public' AND deleted_at IS NULL
+           )
+           SELECT
+             (SELECT count(*)::int FROM query_events q
+               WHERE q.collection_id IN (SELECT id FROM allowed)
+                 AND q.at >= $2 AND q.at < $3) AS queries,
+             (SELECT count(*)::int FROM activity_writes w
+               WHERE w.collection_id IN (SELECT id FROM allowed)
+                 AND w.at >= $2 AND w.at < $3) AS writes,
+             (SELECT count(*)::int FROM imported_items i
+               WHERE i.collection_id IN (SELECT id FROM allowed)
+                 AND i.at >= $2 AND i.at < $3) AS imports`,
+          [input.workspaceId, start.toISOString(), input.publishedAt.toISOString()],
+        )
+      ).rows[0];
+  const pullRequests = (
+    await client.query<{ agent: number; via_braino: number }>(
+      `SELECT count(*)::int AS agent,
+              count(*) FILTER (WHERE v.went_through_braino)::int AS via_braino
+         FROM github_pull_request_verdicts v
+         JOIN github_connections g ON g.id = v.connection_id
+         JOIN collections c ON c.id = g.pull_requests_collection_id
+        WHERE c.workspace_id = $1 AND v.created_at >= $2 AND v.created_at < $3
+          AND ($4::boolean OR (c.visibility = 'public' AND c.deleted_at IS NULL))`,
+      [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+    )
+  ).rows[0];
+  return {
+    queries: Number(usage?.queries ?? 0),
+    writes: Number(usage?.writes ?? 0),
+    imports: Number(usage?.imports ?? 0),
+    agentPullRequests: Number(pullRequests?.agent ?? 0),
+    viaBraino: Number(pullRequests?.via_braino ?? 0),
+  };
+}
+
 export async function loadTimesEdition(
   client: PoolClient,
   input: { workspaceId: string; day: string; userId: string | null },
 ): Promise<TimesEditionRead> {
-  const workspace = await client.query<{ name: string; times_public: boolean }>(
-    "SELECT name, times_public FROM workspaces WHERE id = $1",
-    [input.workspaceId],
-  );
+  const workspace = await client.query<{
+    name: string;
+    times_public: boolean;
+    times_timezone: string;
+  }>("SELECT name, times_public, times_timezone FROM workspaces WHERE id = $1", [
+    input.workspaceId,
+  ]);
   const workspaceRow = workspace.rows[0];
   if (!workspaceRow) return { kind: "missing" };
   const member = input.userId
@@ -518,6 +849,7 @@ export async function loadTimesEdition(
   );
   const editionRow = edition.rows[0];
   if (!editionRow) return { kind: "missing" };
+  const publishedAt = new Date(editionRow.published_at);
   let stories = editionRow.stories;
   if (!member) {
     const publicCollections = await client.query<{ id: string }>(
@@ -528,12 +860,19 @@ export async function loadTimesEdition(
     const allowed = new Set(publicCollections.rows.map((collection) => collection.id));
     stories = stories.filter((story) => allowed.has(story.collectionId));
   }
+  stories = stories.slice(0, TIMES_FRONT_PAGE_STORIES);
   return {
     kind: "edition",
-    public: !member,
+    public: workspaceRow.times_public,
     day: String(editionRow.edition_day),
     title: `The ${workspaceRow.name} Times`,
-    publishedAt: new Date(editionRow.published_at).toISOString(),
+    publishedAt: publishedAt.toISOString(),
     stories,
+    numbers: await loadTimesNumbers(client, {
+      workspaceId: input.workspaceId,
+      publishedAt,
+      timeZone: workspaceRow.times_timezone,
+      member,
+    }),
   };
 }

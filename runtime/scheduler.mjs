@@ -37,20 +37,22 @@ async function publish() {
     if (!state.initialized) return;
     const result = await withClient(async (client) => {
       const at = new Date();
-      const edition = await publishDueTimesEdition(client, {
-        workspaceId: state.workspace.id,
-        at,
-        baseUrl,
-      });
       const connection = {
         workspaceId: state.workspace.id,
         encryptionKey: required("DOCO_ENCRYPTION_KEY"),
         host: pluginHostConnection(),
       };
-      const [email, teamChat] = await Promise.all([
+      const [chat, email, teamChat] = await Promise.all([
+        resolveWorkspaceChatProvider(client, connection),
         resolveWorkspaceEmailPlugin(client, connection),
         resolveWorkspaceTeamChatPlugin(client, connection),
       ]);
+      const edition = await publishDueTimesEdition(client, {
+        workspaceId: state.workspace.id,
+        at,
+        baseUrl,
+        chat,
+      });
       const delivery = await deliverDueTimesEdition(client, {
         workspaceId: state.workspace.id,
         at,

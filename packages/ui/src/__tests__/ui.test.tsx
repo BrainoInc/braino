@@ -7,6 +7,7 @@ import {
   Card,
   PageMain,
   PluginManager,
+  TimesEditionView,
   type UiLinkProps,
 } from "../index";
 
@@ -99,5 +100,66 @@ describe("the shared Braino UI", () => {
     expect(markup).toContain("OpenAI Chat");
     expect(markup).toContain('href="/plugins/openai-chat"');
     expect(markup).toContain("OpenAI");
+  });
+
+  it("renders one newspaper front page for hosted and self-hosted Braino", () => {
+    const markup = renderToStaticMarkup(
+      <TimesEditionView
+        LinkComponent={Link}
+        title="The Meta-Braino Times"
+        date="Tuesday, December 1, 2026"
+        publicEdition={false}
+        workspaceHandle="meta-braino"
+        workspaceHref="/"
+        startHref="/"
+        stories={[
+          {
+            id: "decision_1",
+            collectionHandle: "product",
+            nodeType: "decision",
+            headline: "One Times for Every Braino",
+            takeaway: "Open Braino owns the edition used by every deployment.",
+            url: "/product/decision_1",
+            by: { username: "alex", name: "Alex", via: "Claude Code" },
+          },
+          {
+            id: "rule_1",
+            collectionHandle: "product",
+            nodeType: "rule",
+            headline: "Parity Becomes Product Law",
+            takeaway: "Hosted and self-hosted surfaces stay identical.",
+            url: "/product/rule_1",
+            by: null,
+          },
+          {
+            id: "idea_1",
+            collectionHandle: "product",
+            nodeType: "idea",
+            headline: "A Third Story",
+            takeaway: "The third story remains prominent.",
+            url: "/product/idea_1",
+            by: null,
+          },
+          {
+            id: "reference_1",
+            collectionHandle: "product",
+            nodeType: "reference",
+            headline: "A Brief Story",
+            takeaway: "Brief takeaways stay hidden.",
+            url: "/product/reference_1",
+            by: null,
+          },
+        ]}
+        numbers={{ queries: 4, writes: 3, imports: 2, agentPullRequests: 1, viaBraino: 1 }}
+      />,
+    );
+
+    expect(markup).toContain("The Meta-Braino Times");
+    expect(markup).toContain("One Times for Every Braino");
+    expect(markup).toContain('By <a href="/users/alex">Alex</a> via Claude Code');
+    expect(markup).toContain("In brief");
+    expect(markup).toContain("4 queries · 3 writes · 2 imports · 1 agent pull request");
+    expect(markup).toContain("The Meta-Braino Times is printed by Braino");
+    expect(markup).not.toContain("Brief takeaways stay hidden");
   });
 });
