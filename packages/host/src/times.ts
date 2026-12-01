@@ -881,7 +881,10 @@ export async function loadTimesEdition(
   return {
     kind: "edition",
     public: workspaceRow.times_public,
-    day: String(editionRow.edition_day),
+    day:
+      typeof editionRow.edition_day === "string"
+        ? editionRow.edition_day.slice(0, 10)
+        : editionRow.edition_day.toISOString().slice(0, 10),
     title: `The ${workspaceRow.name} Times`,
     publishedAt: publishedAt.toISOString(),
     stories,
