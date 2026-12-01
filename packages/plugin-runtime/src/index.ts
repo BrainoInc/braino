@@ -127,6 +127,8 @@ export interface PluginManifest {
   capabilities: PluginCapabilityContracts;
   permissions: {
     network: readonly string[];
+    /** Send mail over SMTP to the server the installation's owner chooses. */
+    smtp?: true;
   };
   configurationSchema?: Readonly<Record<string, unknown>>;
   secretSchema?: Readonly<Record<string, unknown>>;
@@ -230,6 +232,7 @@ function immutableManifest(manifest: PluginManifest): Readonly<PluginManifest> {
     capabilities: Object.freeze({ ...manifest.capabilities }),
     permissions: Object.freeze({
       network: Object.freeze([...manifest.permissions.network]),
+      ...(manifest.permissions.smtp ? { smtp: true as const } : {}),
     }),
     ...(manifest.configurationSchema
       ? { configurationSchema: Object.freeze({ ...manifest.configurationSchema }) }
@@ -268,6 +271,9 @@ export function parsePluginManifest(value: unknown): Readonly<PluginManifest> {
   ) {
     throw new Error("Plugin network permissions must be an array of hosts.");
   }
+  if (permissions.smtp !== undefined && typeof permissions.smtp !== "boolean") {
+    throw new Error("Plugin SMTP permission must be true or false.");
+  }
   const configurationSchema = optionalSchema(
     input.configurationSchema,
     "Plugin configuration schema",
@@ -279,7 +285,10 @@ export function parsePluginManifest(value: unknown): Readonly<PluginManifest> {
     name: input.name,
     version: input.version,
     capabilities,
-    permissions: { network: permissions.network },
+    permissions: {
+      network: permissions.network,
+      ...(permissions.smtp === true ? { smtp: true } : {}),
+    },
     ...(configurationSchema ? { configurationSchema } : {}),
     ...(secretSchema ? { secretSchema } : {}),
   } as PluginManifest;

@@ -13,6 +13,7 @@ COPY plugins/openai-embedding plugins/openai-embedding
 COPY plugins/slack plugins/slack
 COPY plugins/github plugins/github
 COPY plugins/resend plugins/resend
+COPY plugins/smtp plugins/smtp
 COPY plugins/voyage-embedding plugins/voyage-embedding
 RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/anthropic-chat/Cargo.toml
@@ -30,6 +31,8 @@ RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/github/Cargo.toml
 RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/resend/Cargo.toml
+RUN cargo build --locked --release --target wasm32-wasip2 \
+  --manifest-path plugins/smtp/Cargo.toml
 RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/voyage-embedding/Cargo.toml
 
@@ -115,6 +118,12 @@ COPY --from=plugin-build --chown=node:node \
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/resend/manifest.json \
   /app/plugins/braino_resend.manifest.json
+COPY --from=plugin-build --chown=node:node \
+  /source/plugins/smtp/target/wasm32-wasip2/release/braino_smtp.wasm \
+  /app/plugins/braino_smtp.wasm
+COPY --from=plugin-build --chown=node:node \
+  /source/plugins/smtp/manifest.json \
+  /app/plugins/braino_smtp.manifest.json
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/voyage-embedding/target/wasm32-wasip2/release/braino_voyage_embedding.wasm \
   /app/plugins/braino_voyage_embedding.wasm

@@ -189,11 +189,13 @@ describe("the supported self-hosted stack", () => {
     expect(dockerfile).toContain("plugins/openai-embedding");
     expect(dockerfile).toContain("plugins/openai-chat");
     expect(dockerfile).toContain("plugins/resend");
+    expect(dockerfile).toContain("plugins/smtp");
     expect(runtimeStage).toContain("/app/plugins/braino_ollama_embedding.wasm");
     expect(runtimeStage).toContain("/app/plugins/braino_ollama_chat.wasm");
     expect(runtimeStage).toContain("/app/plugins/braino_openai_embedding.wasm");
     expect(runtimeStage).toContain("/app/plugins/braino_openai_chat.wasm");
     expect(runtimeStage).toContain("/app/plugins/braino_slack.wasm");
+    expect(runtimeStage).toContain("/app/plugins/braino_smtp.wasm");
     expect(runtimeStage).toContain("/app/plugins/braino_resend.wasm");
     expect(runtimeStage).toContain("ARG BRAINO_VERSION");
     expect(runtimeStage).toContain("ENV BRAINO_VERSION=$BRAINO_VERSION");
@@ -339,6 +341,24 @@ describe("the supported self-hosted stack", () => {
     expect(workflow).toContain("plugins/resend/Cargo.toml");
   });
 
+  it("bundles the SMTP email plugin with no web access, only the mail permission", () => {
+    const manifest = JSON.parse(
+      readFileSync(resolve(root, "plugins/smtp/manifest.json"), "utf8"),
+    ) as {
+      capabilities: Record<string, number>;
+      permissions: { network: string[]; smtp?: boolean };
+      configurationSchema: { required: string[] };
+      secretSchema: { required?: string[] };
+    };
+    const workflow = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
+
+    expect(manifest.capabilities).toEqual({ "email.send": 1 });
+    expect(manifest.permissions).toEqual({ network: [], smtp: true });
+    expect(manifest.configurationSchema.required).toEqual(["sender", "host", "port", "security"]);
+    expect(manifest.secretSchema.required).toBeUndefined();
+    expect(workflow).toContain("plugins/smtp/Cargo.toml");
+  });
+
   it("runs installed embedding plugins through the durable retrieval scheduler", () => {
     const scheduler = readFileSync(resolve(root, "runtime/scheduler.mjs"), "utf8");
 
@@ -397,6 +417,7 @@ describe("the supported self-hosted stack", () => {
       "/plugins/openai-embedding",
       "/plugins/openai-chat",
       "/plugins/resend",
+      "/plugins/smtp",
     ]) {
       expect(dependabot.updates).toContainEqual(
         expect.objectContaining({ "package-ecosystem": "cargo", directory }),

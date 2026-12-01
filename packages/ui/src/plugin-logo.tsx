@@ -12,6 +12,7 @@ export const BUILT_IN_PLUGIN_BRANDS = {
   "voyage-embedding": "voyage",
   slack: "slack",
   resend: "resend",
+  smtp: "mail",
 } as const satisfies Record<string, LogoId>;
 
 export type BuiltInPluginId = keyof typeof BUILT_IN_PLUGIN_BRANDS;

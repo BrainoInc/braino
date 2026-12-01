@@ -74,3 +74,11 @@ updates:
     groups:
       resend-plugin-rust:
         patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /plugins/smtp
+    schedule:
+      interval: weekly
+    groups:
+      smtp-plugin-rust:
+        patterns: ["*"]

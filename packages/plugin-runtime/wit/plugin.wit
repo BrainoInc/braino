@@ -14,9 +14,33 @@ interface host {
     body: list<u8>,
   }
 
+  /// The SMTP server an installation's owner chose. `security` is `tls`
+  /// (encrypted from the first byte), `starttls` (upgrade required before
+  /// anything is sent), or `none`, which the host allows only for a server
+  /// its operator lists as local.
+  record mail-server {
+    host: string,
+    port: u16,
+    security: string,
+    username: option<string>,
+    password: option<string>,
+  }
+
+  record mail-message {
+    sender: string,
+    to: list<string>,
+    reply-to: list<string>,
+    subject: string,
+    text: option<string>,
+    html: option<string>,
+  }
+
   configuration: func(name: string) -> option<string>;
   secret: func(name: string) -> result<string, string>;
   request: func(request: http-request) -> result<http-response, string>;
+  /// Sends one message over SMTP and returns its Message-ID. Only plugins
+  /// whose manifest asks for the `smtp` permission may call it.
+  send-mail: func(server: mail-server, message: mail-message) -> result<string, string>;
 }
 
 interface handler {

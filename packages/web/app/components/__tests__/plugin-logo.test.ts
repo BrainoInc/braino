@@ -14,6 +14,7 @@ describe("PluginLogo", () => {
     ["voyage-embedding", LOGOS.voyage],
     ["slack", LOGOS.slack],
     ["resend", LOGOS.resend],
+    ["smtp", LOGOS.mail],
   ] as const)("draws the provider mark for %s", (pluginId, logo) => {
     const html = renderToStaticMarkup(createElement(PluginLogo, { pluginId }));
 

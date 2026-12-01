@@ -280,6 +280,7 @@ export async function invokePlugin(
         configuration,
         secrets,
         networkHosts: manifest.permissions.network,
+        smtp: manifest.permissions.smtp === true,
       }),
       signal: AbortSignal.timeout(input.host.timeoutMs),
     });

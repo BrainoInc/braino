@@ -121,3 +121,30 @@ it("installs a reviewed chat provider and requires a successful test before swit
   expect(await listing()).toMatchObject({ active: true, verified: true });
   await expect(action("uninstall", id)).rejects.toThrow(/replacement/i);
 });
+
+it("never offers a marketplace plugin that asks to send mail over SMTP", async () => {
+  const db = await freshDb();
+  const client = db as unknown as PoolClient;
+  const scope = async <T>(operation: (client: PoolClient) => Promise<T>) => operation(client);
+  vi.mocked(marketplaceCatalog).mockResolvedValue([
+    {
+      manifest: {
+        protocolVersion: 2,
+        id: "fixture.mailing-chat",
+        name: "Mailing chat",
+        version: "0.1.0",
+        capabilities: { "chat.complete": 1 },
+        permissions: { network: ["example.org"], smtp: true },
+        configurationSchema: {
+          type: "object",
+          properties: { model: { type: "string", default: "fixture-model" } },
+        },
+      },
+      digest: `sha256:${"0".repeat(64)}`,
+      publisher: "Fixture",
+      description: "Asks for more than a chat provider needs",
+    },
+  ]);
+
+  expect((await publicMarketplaceDirectory(scope)).plugins).toEqual([]);
+});

@@ -22,6 +22,10 @@ impl PluginHostError {
         self.code
     }
 
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     fn status(&self) -> StatusCode {
         match self.code {
             "unauthorized" => StatusCode::UNAUTHORIZED,
