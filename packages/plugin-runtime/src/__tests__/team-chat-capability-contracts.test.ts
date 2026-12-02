@@ -34,11 +34,23 @@ describe("team-chat capability contracts", () => {
         target: { kind: "channel", id: " C123 " },
         text: " Hello ",
         threadId: " 171.2 ",
+        blocks: [
+          { type: "header", text: " The Acme Times " },
+          { type: "context", text: " Daily edition ", format: "plain" },
+          { type: "section", text: " **A linked headline** ", format: "markdown" },
+          { type: "divider" },
+        ],
       }),
     ).toEqual({
       target: { kind: "channel", id: "C123" },
       text: "Hello",
       threadId: "171.2",
+      blocks: [
+        { type: "header", text: "The Acme Times" },
+        { type: "context", text: "Daily edition", format: "plain" },
+        { type: "section", text: "**A linked headline**", format: "markdown" },
+        { type: "divider" },
+      ],
     });
   });
 
@@ -117,6 +129,13 @@ describe("team-chat capability contracts", () => {
         text: "Hello",
       }),
     ).toThrow(PluginContractError);
+    expect(() =>
+      parseTeamChatCapabilityInput("team_chat.send", {
+        target: { kind: "channel", id: "C1" },
+        text: "Hello",
+        blocks: [{ type: "actions", text: "not part of the neutral contract" }],
+      }),
+    ).toThrow("block type");
     expect(() =>
       parseTeamChatCapabilityInput("event.receive", {
         body: "{}",

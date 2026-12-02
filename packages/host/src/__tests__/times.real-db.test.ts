@@ -13,6 +13,8 @@ import {
   publishTimesEdition,
   rankTimesCandidates,
   rankTimesCandidatesWithChat,
+  renderTimesEmail,
+  renderTimesTeamChat,
   timesPeriodStart,
 } from "../times.js";
 
@@ -51,6 +53,59 @@ describe("Braino Times", () => {
     expect(
       timesPeriodStart(new Date("2026-11-02T08:05:00.000Z"), "America/Los_Angeles").toISOString(),
     ).toBe("2026-11-01T07:05:00.000Z");
+  });
+
+  it("renders the hosted newspaper layout for email and team chat", () => {
+    const edition = {
+      day: "2026-11-12",
+      title: "The Acme Times",
+      publishedAt: "2026-11-12T08:05:00.000Z",
+      stories: Array.from({ length: 5 }, (_, index) => ({
+        id: `decision_${index}`,
+        collectionId: "collection_product",
+        collectionHandle: "product-decisions",
+        nodeType: "decision",
+        headline: `Story ${index + 1}`,
+        takeaway: `What the team learned in story ${index + 1}.`,
+        url: `https://braino.example/product-decisions/decision_${index}`,
+        by: { username: "alex", name: "Alex", via: "Claude Code" },
+      })),
+    };
+    const numbers = {
+      queries: 20,
+      writes: 6,
+      imports: 39,
+      searchedTokens: 12_400,
+      agentPullRequests: 2,
+      viaBraino: 2,
+      decisions: 5,
+      supersedingDecisions: 1,
+      topQueryers: [{ username: "alex", name: "Alex", via: "Claude Code", count: 12 }],
+      topContributors: [{ username: "alex", name: "Alex", via: "MCP", count: 6 }],
+      topIntegrations: [{ name: "GitHub", count: 39 }],
+    };
+
+    const email = renderTimesEmail(edition, "https://braino.example", numbers);
+    expect(email.subject).toBe("The Acme Times · Thursday, November 12, 2026");
+    expect(email.html).toContain("max-width:600px");
+    expect(email.html).toContain("Daily edition");
+    expect(email.html).toContain("font-size:26px");
+    expect(email.html).toContain("In brief");
+    expect(email.html).toContain("Top queryers");
+    expect(email.html).toContain("Read it on the web");
+
+    const teamChat = renderTimesTeamChat(edition, "https://braino.example", numbers);
+    expect(teamChat.blocks[0]).toEqual({ type: "header", text: "The Acme Times" });
+    expect(teamChat.blocks).toContainEqual({ type: "divider" });
+    expect(teamChat.blocks).toContainEqual(
+      expect.objectContaining({ type: "section", text: expect.stringContaining("**In brief**") }),
+    );
+    expect(teamChat.blocks).toContainEqual(
+      expect.objectContaining({
+        type: "context",
+        text: expect.stringContaining("20 queries · 6 writes · 39 imports"),
+      }),
+    );
   });
 
   it("ranks important records deterministically without a model", () => {
@@ -421,6 +476,7 @@ describe("Braino Times", () => {
       at,
       baseUrl: "https://braino.example",
       chat: null,
+      encryptionKey: "times-test-key-with-more-than-thirty-two-characters",
       email: { send: emailSend },
       teamChat: { installation: { installationId: plugin.id }, send: teamChatSend },
     };
@@ -437,14 +493,19 @@ describe("Braino Times", () => {
     expect(emailSend).toHaveBeenCalledTimes(1);
     expect(emailSend).toHaveBeenCalledWith({
       to: ["owner@example.com"],
-      subject: "The Acme Times · 2026-11-12",
+      subject: "The Acme Times · Thursday, November 12, 2026",
       text: expect.stringContaining("https://braino.example/times/2026-11-12"),
-      html: expect.stringContaining("The Acme Times"),
+      html: expect.stringContaining("masthead.png?t="),
     });
     expect(teamChatSend).toHaveBeenCalledTimes(1);
     expect(teamChatSend).toHaveBeenCalledWith({
       target: { kind: "channel", id: "D_OWNER" },
       text: expect.stringContaining("The Acme Times"),
+      blocks: expect.arrayContaining([
+        { type: "header", text: "The Acme Times" },
+        expect.objectContaining({ type: "context", format: "markdown" }),
+        { type: "divider" },
+      ]),
     });
     const deliveries = await db.query<{
       transport: string;

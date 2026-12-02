@@ -36,10 +36,11 @@ async function publish() {
     const state = await withClient(getSingleWorkspaceState);
     if (!state.initialized) return;
     const result = await withClient(async (client) => {
+      const encryptionKey = required("DOCO_ENCRYPTION_KEY");
       const at = new Date();
       const connection = {
         workspaceId: state.workspace.id,
-        encryptionKey: required("DOCO_ENCRYPTION_KEY"),
+        encryptionKey,
         host: pluginHostConnection(),
       };
       const [chat, email, teamChat] = await Promise.all([
@@ -59,6 +60,7 @@ async function publish() {
         baseUrl,
         email,
         teamChat,
+        encryptionKey,
       });
       return { edition, delivery };
     });
