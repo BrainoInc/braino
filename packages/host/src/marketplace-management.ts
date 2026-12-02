@@ -451,3 +451,22 @@ export async function connectCollectionApp(
       : { host: runtime.host, encryptionKey: runtime.encryptionKey },
   );
 }
+
+/**
+ * What a marketplace collection's app needs before it can connect: the
+ * settings and keys its source plugin asks for. Null for a collection that
+ * doesn't fill from a marketplace app, or whose app isn't listed now.
+ */
+export async function collectionAppNeeds(listing: {
+  template?: string;
+  fillsFrom?: { pluginId: string };
+}) {
+  if (listing.template || !listing.fillsFrom) return null;
+  const pluginId = listing.fillsFrom.pluginId;
+  const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
+  if (!release || marketplaceCapability(release.manifest) !== "source.pull") return null;
+  return {
+    settings: fields(release.manifest.configurationSchema),
+    secrets: fields(release.manifest.secretSchema),
+  };
+}

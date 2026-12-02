@@ -398,6 +398,9 @@ function WorkspaceHome({ data }: { data: Extract<LoaderData, { screen: "dashboar
         title={data.workspace.handle}
         actions={
           <>
+            <Link to="/collections/add" className={workspaceActionClass}>
+              {t("Add a collection")}
+            </Link>
             <Link to="/integrations" className={workspaceActionClass}>
               {t("Sources")}
             </Link>

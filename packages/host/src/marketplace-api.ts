@@ -1,6 +1,7 @@
 export {
   marketplaceView,
   marketplaceAction,
+  collectionAppNeeds,
   connectCollectionApp,
   publicMarketplaceDirectory,
 } from "./marketplace-management.js";
