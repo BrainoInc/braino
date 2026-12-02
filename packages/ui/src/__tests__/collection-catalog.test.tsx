@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
@@ -113,6 +113,49 @@ it("shows a use case's first three and finds the rest with its own Search more",
   expect(root.textContent).toContain("Security decisions");
   await type(search, "fireflies");
   expect(root.textContent).toContain("Nothing else yet");
+});
+
+it("lets people pick several to add, each checkbox named for the host's form", async () => {
+  const picked: string[][] = [];
+  function Picker() {
+    const [selected, setSelected] = useState<string[]>([]);
+    return (
+      <CollectionCatalog
+        collections={decisions}
+        hrefFor={(c) => `/add/${c.id}`}
+        selected={selected}
+        onSelectedChange={(ids) => {
+          picked.push(ids);
+          setSelected(ids);
+        }}
+      />
+    );
+  }
+  const root = document.createElement("div");
+  await act(async () => createRoot(root).render(<Picker />));
+  expect([...root.querySelectorAll("a, button")].map((e) => e.textContent)).not.toContain("Add");
+  const boxes = () => [
+    ...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="collection"]'),
+  ];
+  await act(async () => boxes()[1]?.click());
+  expect(picked.at(-1)).toEqual(["braino.product-decisions"]);
+  expect(
+    boxes()
+      .filter((b) => b.checked)
+      .map((b) => b.value),
+  ).toEqual(["braino.product-decisions"]);
+  // Its name still opens its page.
+  expect(root.querySelector('a[href="/add/braino.product-decisions"]')?.textContent).toBe(
+    "Product decisions",
+  );
+});
+
+it("opens a collection's page from its row where nothing is picked", async () => {
+  const root = await render([ideas]);
+  expect(root.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(root.querySelector('a[href="/add/braino.ideas"]')?.textContent).toContain(
+    "Ideas from opportunity",
+  );
 });
 
 it("tells a publisher to name one use case", () => {

@@ -440,20 +440,96 @@ export function UseCaseSection({
 }
 
 /**
+ * One collection in a list: what it is, who publishes it and what fills it.
+ * With `choose`, a checkbox picks it, named `collection` for the host's form,
+ * and its name opens its page; without, the whole row opens its page.
+ */
+export function CollectionRow({
+  collection,
+  href,
+  LinkComponent = Anchor,
+  choose,
+}: {
+  collection: CatalogCollection;
+  href?: string;
+  LinkComponent?: LinkComponent;
+  choose?: { checked: boolean; onChange: () => void };
+}) {
+  const t = useT();
+  const name = <span className="text-sm font-semibold">{collection.name}</span>;
+  const about = (
+    <>
+      <span className="block truncate text-xs text-foreground/80">{collection.description}</span>
+      <SourceLine collection={collection} />
+    </>
+  );
+  if (!choose) {
+    return (
+      <LinkComponent
+        to={href ?? "#"}
+        className="flex items-center gap-3 py-3 text-foreground no-underline hover:no-underline"
+      >
+        <CollectionLogo collection={collection} />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            {name}
+            <SupportBadge support={collection.support} />
+          </span>
+          {about}
+        </span>
+      </LinkComponent>
+    );
+  }
+  return (
+    <label className="flex cursor-pointer items-center gap-3 py-3">
+      <CollectionLogo collection={collection} />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          {href ? (
+            <LinkComponent to={href} className="text-foreground">
+              {name}
+            </LinkComponent>
+          ) : (
+            name
+          )}
+          <SupportBadge support={collection.support} />
+        </span>
+        {about}
+      </span>
+      <input
+        type="checkbox"
+        name="collection"
+        value={collection.id}
+        checked={choose.checked}
+        onChange={choose.onChange}
+        className="size-4 accent-[var(--primary)]"
+        aria-label={t("Select {collection}", { collection: collection.name })}
+      />
+    </label>
+  );
+}
+
+/**
  * Every collection a workspace can add, Braino's own and the marketplace's,
  * under what it's for. The search finds one across every use case; each use
- * case's Search more finds the rest of its own.
+ * case's Search more finds the rest of its own. With `onSelectedChange`,
+ * people pick several and the host's form adds them; without, each row opens
+ * its collection's page.
  */
 export function CollectionCatalog({
   collections,
   hrefFor,
   initialQuery = "",
   LinkComponent = Anchor,
+  selected = [],
+  onSelectedChange,
 }: {
   collections: readonly CatalogCollection[];
   hrefFor: (collection: CatalogCollection) => string;
   initialQuery?: string;
   LinkComponent?: LinkComponent;
+  selected?: readonly string[];
+  onSelectedChange?: (ids: string[]) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState(initialQuery);
@@ -467,6 +543,9 @@ export function CollectionCatalog({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
           placeholder={t("An app you use, or what you want to keep track of")}
           className="flex-1 border-0 bg-transparent text-sm text-foreground shadow-none outline-none"
         />
@@ -478,31 +557,28 @@ export function CollectionCatalog({
               <UseCaseSection
                 useCase={useCase}
                 collections={inUseCase}
-                // A search across every use case shows every match.
-                keep={words ? inUseCase.map((c) => c.id) : []}
+                // A search across every use case shows every match; what's
+                // picked stays in view.
+                keep={words ? inUseCase.map((c) => c.id) : selected}
                 row={(collection) => (
-                  <div className="flex items-center gap-3 py-3">
-                    <CollectionLogo collection={collection} />
-                    <LinkComponent
-                      to={hrefFor(collection)}
-                      className="min-w-0 flex-1 text-foreground no-underline hover:no-underline"
-                    >
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold">{collection.name}</span>
-                        <SupportBadge support={collection.support} />
-                      </span>
-                      <span className="block truncate text-xs text-foreground/80">
-                        {collection.description}
-                      </span>
-                      <SourceLine collection={collection} />
-                    </LinkComponent>
-                    <LinkComponent
-                      to={hrefFor(collection)}
-                      className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold no-underline"
-                    >
-                      {t("Add")}
-                    </LinkComponent>
-                  </div>
+                  <CollectionRow
+                    collection={collection}
+                    href={hrefFor(collection)}
+                    LinkComponent={LinkComponent}
+                    {...(onSelectedChange
+                      ? {
+                          choose: {
+                            checked: selected.includes(collection.id),
+                            onChange: () =>
+                              onSelectedChange(
+                                selected.includes(collection.id)
+                                  ? selected.filter((id) => id !== collection.id)
+                                  : [...selected, collection.id],
+                              ),
+                          },
+                        }
+                      : {})}
+                  />
                 )}
               />
             </CardContent>
