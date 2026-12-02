@@ -249,7 +249,9 @@ fn slack_markdown(value: &str) -> String {
                     let url = &after_label[..url_end];
                     rendered.push('<');
                     rendered.push_str(
-                        &url.replace('|', "%7C").replace('<', "%3C").replace('>', "%3E"),
+                        &url.replace('|', "%7C")
+                            .replace('<', "%3C")
+                            .replace('>', "%3E"),
                     );
                     rendered.push('|');
                     rendered.push_str(&slack_text(label));
@@ -316,7 +318,7 @@ fn send(input: SendInput) -> Result<String, String> {
         "threadId": input.thread_id,
         "blocks": slack_blocks(&input.blocks)?,
     }))
-        .map_err(|_| "team chat message could not be encoded".to_string())?;
+    .map_err(|_| "team chat message could not be encoded".to_string())?;
     let response: SendOutput = serde_json::from_slice(&gateway_request("send", body)?)
         .map_err(|_| "gateway send response is invalid".to_string())?;
     serde_json::to_string(&response)
