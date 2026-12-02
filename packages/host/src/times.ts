@@ -652,6 +652,18 @@ const EMAIL_SERIF = "Merriweather,Georgia,'Times New Roman',serif";
 const EMAIL_RULE = `1px solid ${EMAIL_FOREGROUND}`;
 const EMAIL_SMALL_CAPS =
   "font-size:11px;line-height:1.4;letter-spacing:1px;text-transform:uppercase";
+const EMAIL_NIGHT_HIGHLIGHT = "#2f2e2a";
+const EMAIL_NIGHT = [
+  ".background{background-color:#201f1c!important}",
+  ".foreground{color:#e9e8e3!important}",
+  ".muted{color:#a6a59f!important}",
+  ".primary{color:#d68bdc!important}",
+  ".rule{border-color:#e9e8e3!important}",
+  `.groove{box-shadow:inset 1px 1px 0 rgba(0,0,0,0.6),inset 2px 2px 0 ${EMAIL_NIGHT_HIGHLIGHT},inset -1px -1px 0 ${EMAIL_NIGHT_HIGHLIGHT},inset -2px -2px 0 rgba(0,0,0,0.4)!important}`,
+  `.key{box-shadow:5px 5px 12px rgba(0,0,0,0.55),-5px -5px 12px ${EMAIL_NIGHT_HIGHLIGHT}!important}`,
+  ".masthead{filter:invert(1) hue-rotate(180deg)}",
+].join("");
+const EMAIL_DARK_MODE = `:root{color-scheme:light dark}@media (prefers-color-scheme:dark){${EMAIL_NIGHT}}`;
 
 /** The same newspaper presentation Hosted Braino established: masthead,
  * dateline, lead and secondary stories, briefs, numbers and ranked people.
@@ -710,10 +722,10 @@ export function renderTimesEmail(
     .join("")}</tr></table>`;
   const editionUrl = timesUrl(base, edition.day);
   const html = `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><style>${EMAIL_DARK_MODE}</style></head>
 <body class="background" style="margin:0;padding:0;background-color:${EMAIL_BACKGROUND}">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${EMAIL_BACKGROUND}"><tr><td style="padding:40px 16px">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:600px;margin:0 auto;border-radius:12px;box-shadow:inset 1px 1px 0 rgba(23,22,18,.2),inset 2px 2px 0 #fff,inset -1px -1px 0 #fff,inset -2px -2px 0 rgba(23,22,18,.13)"><tr><td class="foreground" style="padding:32px 28px;font-family:${EMAIL_SERIF};font-size:15px;line-height:1.6;color:${EMAIL_FOREGROUND}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${EMAIL_BACKGROUND}" class="background" style="background-color:${EMAIL_BACKGROUND}"><tr><td style="padding:40px 16px">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" class="groove" style="width:100%;max-width:600px;margin:0 auto;border-radius:12px;box-shadow:inset 1px 1px 0 rgba(23,22,18,.2),inset 2px 2px 0 #fff,inset -1px -1px 0 #fff,inset -2px -2px 0 rgba(23,22,18,.13)"><tr><td class="foreground" style="padding:32px 28px;font-family:${EMAIL_SERIF};font-size:15px;line-height:1.6;color:${EMAIL_FOREGROUND}">
 <p style="margin:0 0 24px"><a href="${htmlText(base)}"><img src="${htmlText(`${base}/logo.png`)}" alt="Braino" width="120" height="30" border="0" style="display:block;width:120px;height:30px;color:${EMAIL_PRIMARY}"></a></p>
 ${
   mastheadUrl
@@ -729,7 +741,7 @@ ${heading("Yesterday in this workspace")}${statsHtml}
 ${heading("Top queryers")}${actorList(numbers.topQueryers)}
 ${heading("Top contributors")}${actorList(numbers.topContributors)}
 ${heading("Top integrations")}${integrationList}
-<p style="margin:24px 0 16px"><a href="${htmlText(editionUrl)}" style="display:inline-block;padding:10px 16px;border-radius:6px;background-color:${EMAIL_PRIMARY};color:#fff;text-decoration:none;font-weight:700;box-shadow:5px 5px 12px rgba(23,22,18,.11),-5px -5px 12px #fff">Read it on the web</a></p>
+<p style="margin:24px 0 16px"><a href="${htmlText(editionUrl)}" class="key" style="display:inline-block;padding:10px 16px;border-radius:6px;background-color:${EMAIL_PRIMARY};color:#fff;text-decoration:none;font-weight:700;box-shadow:5px 5px 12px rgba(23,22,18,.11),-5px -5px 12px #fff">Read it on the web</a></p>
 <p class="muted" style="margin:32px 0 0;font-size:12px;color:${EMAIL_MUTED}">${htmlText(edition.title)} is printed by Braino.</p>
 </td></tr></table></td></tr></table></body></html>`;
   const storyText = (item: TimesStory, brief = false) =>
