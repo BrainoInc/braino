@@ -496,7 +496,7 @@ describe("Braino Times", () => {
       subject: "The Acme Times · Thursday, November 12, 2026",
       text: expect.stringContaining("https://braino.example/times/2026-11-12"),
       html: expect.stringMatching(
-        /supported-color-schemes.*prefers-color-scheme:dark.*masthead\.png\?t=/s,
+        /supported-color-schemes.*prefers-color-scheme:dark.*class="groove".*masthead\.png\?t=.*class="key"/s,
       ),
     });
     expect(teamChatSend).toHaveBeenCalledTimes(1);
