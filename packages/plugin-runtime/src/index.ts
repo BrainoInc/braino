@@ -12,7 +12,10 @@ import type {
   TeamChatSendCapability,
 } from "./team-chat-capability-contracts.js";
 
+import type { ConnectorRecord } from "./collection-listings.js";
+
 export * from "./capabilities.js";
+export * from "./collection-listings.js";
 export * from "./email-capability-contracts.js";
 export * from "./model-capability-contracts.js";
 export * from "./team-chat-capability-contracts.js";
@@ -46,6 +49,8 @@ export interface ConnectorDocument {
   createdAt?: string;
   updatedAt: string;
   metadata?: Record<string, unknown>;
+  /** What the document is, for a collection that keeps typed records. */
+  record?: ConnectorRecord;
 }
 
 export interface SourcePullCapability {
