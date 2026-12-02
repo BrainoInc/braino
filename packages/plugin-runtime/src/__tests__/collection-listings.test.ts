@@ -13,6 +13,7 @@ const meetings = {
   ],
   policies: ["Link every action item to the meeting it came from."],
   fillsFrom: {
+    app: "Fireflies",
     pluginId: "braino.fireflies",
     map: { meeting: "Meeting", action_item: "Action item" },
   },
@@ -52,11 +53,19 @@ describe("parseCollectionListing", () => {
       "Collection record Meeting has an invalid node type.",
     ],
     [
-      { fillsFrom: { pluginId: "braino.fireflies", map: { meeting: "Minutes" } } },
+      {
+        fillsFrom: { app: "Fireflies", pluginId: "braino.fireflies", map: { meeting: "Minutes" } },
+      },
       "Collection map sends meeting to Minutes, which the collection doesn't keep.",
     ],
     [
-      { fillsFrom: { pluginId: "braino.fireflies", map: { "Bad Key": "Meeting" } } },
+      {
+        fillsFrom: {
+          app: "Fireflies",
+          pluginId: "braino.fireflies",
+          map: { "Bad Key": "Meeting" },
+        },
+      },
       "Collection map keys must be lowercase record types.",
     ],
     [

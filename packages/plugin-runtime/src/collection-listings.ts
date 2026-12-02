@@ -34,8 +34,10 @@ export interface CollectionListing {
   readonly records: readonly CollectionRecordType[];
   /** Plain rules every agent in a workspace that adds it follows. */
   readonly policies: readonly string[];
-  /** The source plugin that fills it, and which of its record types becomes which record. */
+  /** The app that fills it, the source plugin that reads it, and which of its record types becomes which record. */
   readonly fillsFrom?: {
+    /** The app's name as people know it, e.g. "Fireflies". */
+    readonly app: string;
     readonly pluginId: string;
     readonly map: Readonly<Record<string, string>>;
   };
@@ -145,6 +147,7 @@ export function parseCollectionListing(value: unknown): Readonly<CollectionListi
       }
     }
     fillsFrom = Object.freeze({
+      app: text(source.app, 60, "Collection fillsFrom needs the app's name."),
       pluginId: source.pluginId,
       map: Object.freeze({ ...(map as Record<string, string>) }),
     });
@@ -152,7 +155,7 @@ export function parseCollectionListing(value: unknown): Readonly<CollectionListi
   return Object.freeze({
     id: input.id,
     name: input.name.trim(),
-    description: text(input.description, 300, "Collection description is required."),
+    description: text(input.description, 600, "Collection description is required."),
     publisher: text(input.publisher, 80, "Collection publisher is required."),
     keywords: Object.freeze(
       texts(input.keywords, 40, MAX_KEYWORDS, "Collection keywords must be short text."),

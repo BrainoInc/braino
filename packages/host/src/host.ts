@@ -208,6 +208,13 @@ export async function createCollectionInWorkspace(
     visibility?: "private" | "public";
     /** The template the collection is made from. Every new collection has one. */
     templateHandle: string;
+    /**
+     * The template itself, for one that isn't among Braino's code templates:
+     * a marketplace collection's records and policies (collection-catalog.ts).
+     */
+    template?: CollectionTemplate;
+    /** The collection listing it was added from, so imports know its records. */
+    listingId?: string;
     autoSuffix?: boolean;
     /**
      * Project-owner-authored sentence describing what this collection is for.
@@ -227,7 +234,7 @@ export async function createCollectionInWorkspace(
   const baseHandle = opts.requestedHandle.trim().toLowerCase();
   const handleError = validateRequestedCollectionHandle(baseHandle);
   if (handleError) throw new Error(handleError);
-  const template = findCollectionTemplateByName(opts.templateHandle);
+  const template = opts.template ?? findCollectionTemplateByName(opts.templateHandle);
   if (!template) throw new Error(`Unknown template "${opts.templateHandle}".`);
 
   const { withClient } = await import("@braino/db");
@@ -273,6 +280,7 @@ export async function createCollectionInWorkspace(
       owner_id: opts.workspaceId,
       workspace_id: opts.workspaceId,
       template_handle: opts.templateHandle,
+      ...(opts.listingId ? { listing_id: opts.listingId } : {}),
       created_at: created,
       created_by: opts.createdByUserId,
       lifecycle: "active",

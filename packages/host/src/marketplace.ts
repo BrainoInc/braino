@@ -28,7 +28,7 @@ export async function grantPluginCollection(
     digest: string;
     manifest: Readonly<PluginManifest>;
     /** From the collection listing the collection was added from; none keeps every document a Reference. */
-    records?: PluginRecordMap;
+    records?: PluginRecordMap | undefined;
   },
 ) {
   await requireWorkspacePluginOwner(client, target.workspaceId, target.userId);
