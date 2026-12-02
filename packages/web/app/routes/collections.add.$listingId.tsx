@@ -49,7 +49,7 @@ export async function loader({
   const found = await release(params.listingId);
   const connect = new URL(request.url).searchParams.get("connect");
   return {
-    collection: catalogCollection(found.collection, { support: found.listing.support }),
+    collection: catalogCollection(found.collection, found.listing),
     connect,
     needs: connect ? await collectionAppNeeds(found.collection) : null,
   };

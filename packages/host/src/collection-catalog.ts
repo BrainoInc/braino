@@ -1,6 +1,8 @@
 import {
   type CollectionListing,
   type CollectionRecordType,
+  type CollectionUseCase,
+  collectionUseCase,
   parseCollectionListing,
 } from "@braino/plugin-runtime";
 import { CATALOG_NODE_TYPES, type CatalogNodeType } from "@braino/shared";
@@ -47,7 +49,8 @@ export function collectionReleases(entries: readonly unknown[]): CollectionRelea
     }
     const raw = entry as { listing?: unknown; issuesUrl?: unknown };
     const listing = listingMetadata(raw.listing);
-    if (!listing) continue;
+    // Its one category is its use case; one this version doesn't know waits for it.
+    if (!listing || !collectionUseCase(listing.categories)) continue;
     if (!collection.records.every((record) => keepsNodeType(record))) continue;
     if (
       collection.template &&
@@ -75,7 +78,7 @@ interface BuiltIn {
   records: Record_[];
   /** The app a native Braino integration fills it from. */
   app?: string;
-  categories: string[];
+  useCase: CollectionUseCase;
 }
 
 const decision = (area: string): BuiltIn => ({
@@ -89,7 +92,7 @@ const decision = (area: string): BuiltIn => ({
     },
     { name: "Rule", nodeType: "rule", description: "What every agent must follow because of it." },
   ],
-  categories: ["Decisions"],
+  useCase: "Decisions",
 });
 
 const BUILT_INS: BuiltIn[] = [
@@ -104,7 +107,7 @@ const BUILT_INS: BuiltIn[] = [
         description: "A public channel's conversation and its replies, kept in sync.",
       },
     ],
-    categories: ["Team Chat"],
+    useCase: "Team communication",
   },
   {
     template: "github-pull-requests",
@@ -117,7 +120,7 @@ const BUILT_INS: BuiltIn[] = [
         description: "What changed, why, and what the review said.",
       },
     ],
-    categories: ["Engineering"],
+    useCase: "Version control",
   },
   {
     template: "github-issues",
@@ -126,7 +129,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Issue", nodeType: "reference", description: "What it asks for, and its state." },
     ],
-    categories: ["Engineering"],
+    useCase: "Issue tracking",
   },
   {
     template: "codebase",
@@ -135,21 +138,21 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "File", nodeType: "reference", description: "Its code, in step with the branch." },
     ],
-    categories: ["Engineering"],
+    useCase: "Version control",
   },
   {
     template: "notion",
     app: "Notion",
     keywords: ["wiki", "docs", "pages", "handbook"],
     records: [{ name: "Page", nodeType: "reference", description: "Its text, kept in sync." }],
-    categories: ["Docs"],
+    useCase: "Docs and notes",
   },
   {
     template: "google-drive",
     app: "Google Drive",
     keywords: ["docs", "sheets", "slides", "files", "drive"],
     records: [{ name: "File", nodeType: "reference", description: "Its text, kept in sync." }],
-    categories: ["Docs"],
+    useCase: "Docs and notes",
   },
   decision("architectural"),
   decision("product"),
@@ -159,7 +162,7 @@ const BUILT_INS: BuiltIn[] = [
     template: "documents",
     keywords: ["notes", "specs", "plans", "personal", "writing"],
     records: [{ name: "Document", nodeType: "reference", description: "A page, in Markdown." }],
-    categories: ["Docs"],
+    useCase: "Docs and notes",
   },
   {
     template: "ideas",
@@ -167,7 +170,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Idea", nodeType: "idea", description: "The problem, the bet, and what came of it." },
     ],
-    categories: ["Product"],
+    useCase: "Product ideas",
   },
   {
     template: "glossary",
@@ -175,7 +178,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Term", nodeType: "reference", description: "A word and what it means here." },
     ],
-    categories: ["Docs"],
+    useCase: "How your team works",
   },
   {
     template: "faq",
@@ -183,7 +186,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Question", nodeType: "reference", description: "A question and its answer." },
     ],
-    categories: ["Docs"],
+    useCase: "How your team works",
   },
   {
     template: "process",
@@ -192,7 +195,7 @@ const BUILT_INS: BuiltIn[] = [
       { name: "Step", nodeType: "action", description: "A step in the flow, and who does it." },
       { name: "Gateway", nodeType: "decision", description: "Where the flow branches." },
     ],
-    categories: ["Operations"],
+    useCase: "How your team works",
   },
   {
     template: "bugs",
@@ -204,7 +207,7 @@ const BUILT_INS: BuiltIn[] = [
         description: "Expected against actual, and how to reproduce it.",
       },
     ],
-    categories: ["Engineering"],
+    useCase: "Issue tracking",
   },
   {
     template: "org-chart",
@@ -216,7 +219,7 @@ const BUILT_INS: BuiltIn[] = [
         description: "A role, who holds it, and who it reports to.",
       },
     ],
-    categories: ["Operations"],
+    useCase: "How your team works",
   },
   {
     template: "evals",
@@ -224,7 +227,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Eval", nodeType: "eval", description: "A task, its dataset and how it's graded." },
     ],
-    categories: ["Engineering"],
+    useCase: "Testing",
   },
   {
     template: "test-scenarios",
@@ -232,7 +235,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Scenario", nodeType: "eval", description: "What to check, and every run of it." },
     ],
-    categories: ["Engineering"],
+    useCase: "Testing",
   },
   {
     template: "agents-chats",
@@ -240,7 +243,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [
       { name: "Chat", nodeType: "log", description: "Who asked for what and what came of it." },
     ],
-    categories: ["Agents"],
+    useCase: "Agents",
   },
 ];
 
@@ -265,7 +268,7 @@ function builtIn(item: BuiltIn): CollectionRelease {
     collection,
     listing: {
       support: "official",
-      categories: item.categories,
+      categories: [item.useCase],
       featured: [],
       sourceUrl: "https://github.com/BrainoInc/braino",
       documentationUrl: "https://github.com/BrainoInc/braino#readme",

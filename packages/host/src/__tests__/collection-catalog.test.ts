@@ -3,7 +3,7 @@ import { BUILT_IN_COLLECTIONS, collectionReleases } from "../collection-catalog.
 
 const page = {
   support: "community",
-  categories: ["Project Management"],
+  categories: ["Issue tracking"],
   sourceUrl: "https://github.com/kestrel/roadmap",
   documentationUrl: "https://github.com/kestrel/roadmap#readme",
 };
@@ -46,6 +46,13 @@ describe("collectionReleases", () => {
         },
         { ...roadmap, id: "kestrel.unparsed", records: "Project" },
         { ...roadmap, id: "kestrel.unlisted", listing: undefined },
+        // A use case this version doesn't know, or none.
+        { ...roadmap, id: "kestrel.newer", listing: { ...page, categories: ["Roadmaps"] } },
+        {
+          ...roadmap,
+          id: "kestrel.two",
+          listing: { ...page, categories: ["Issue tracking", "Meetings"] },
+        },
       ]),
     ).toEqual([]);
   });
@@ -75,6 +82,19 @@ describe("collectionReleases", () => {
 });
 
 describe("BUILT_IN_COLLECTIONS", () => {
+  it("names each one's use case", () => {
+    const useCase = (id: string) =>
+      BUILT_IN_COLLECTIONS.find((r) => r.collection.id === id)?.listing.categories;
+    expect(useCase("braino.slack")).toEqual(["Team communication"]);
+    expect(useCase("braino.codebase")).toEqual(["Version control"]);
+    expect(useCase("braino.github-issues")).toEqual(["Issue tracking"]);
+    expect(
+      collectionReleases(
+        BUILT_IN_COLLECTIONS.map(({ collection, listing }) => ({ ...collection, listing })),
+      ),
+    ).toHaveLength(BUILT_IN_COLLECTIONS.length);
+  });
+
   it("lists a collection for each of Braino's own templates people add", () => {
     const ids = BUILT_IN_COLLECTIONS.map((release) => release.collection.id);
     expect(ids).toEqual(expect.arrayContaining(["braino.slack", "braino.github-pull-requests"]));

@@ -1,4 +1,10 @@
-import { type CollectionListing, parseCollectionListing } from "@braino/plugin-runtime";
+import {
+  COLLECTION_USE_CASES,
+  type CollectionListing,
+  type CollectionUseCase,
+  collectionUseCase,
+  parseCollectionListing,
+} from "@braino/plugin-runtime";
 import { useT } from "@braino/shared/i18n/react";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Card, CardContent } from "./card.js";
@@ -18,6 +24,8 @@ export interface CatalogCollection {
   description: string;
   publisher: string;
   support: "official" | "partner" | "community";
+  /** What it's for; Add a collection lists collections under their use case. */
+  useCase: CollectionUseCase;
   /** The app that fills it; none for a collection people and agents write. */
   app?: string;
   keywords: readonly string[];
@@ -29,17 +37,24 @@ export interface CatalogCollection {
   installs?: number;
 }
 
-/** What the page shows of a collection listing, with how the catalog supports it. */
+/** What the page shows of a collection listing, with how the catalog lists it. */
 export function catalogCollection(
   listing: Readonly<CollectionListing>,
-  page: { support: CatalogCollection["support"]; installs?: number },
+  page: { support: CatalogCollection["support"]; categories: readonly string[]; installs?: number },
 ): CatalogCollection {
+  const useCase = collectionUseCase(page.categories);
+  if (!useCase) {
+    throw new Error(
+      `Name the collection's use case as its one category: ${COLLECTION_USE_CASES.join(", ")}.`,
+    );
+  }
   return {
     id: listing.id,
     name: listing.name,
     description: listing.description,
     publisher: listing.publisher,
     support: page.support,
+    useCase,
     ...(listing.fillsFrom ? { app: listing.fillsFrom.app } : {}),
     keywords: listing.keywords,
     records: listing.records.map(({ name, description }) => ({ name, description })),
@@ -58,7 +73,9 @@ export function previewCollection(json: string): CatalogCollection | string {
     return "collection.json isn't valid JSON.";
   }
   try {
-    return catalogCollection(parseCollectionListing(value), { support: "community" });
+    const listing = (value as { listing?: { categories?: unknown } } | null)?.listing;
+    const categories = Array.isArray(listing?.categories) ? listing.categories.map(String) : [];
+    return catalogCollection(parseCollectionListing(value), { support: "community", categories });
   } catch (error) {
     return error instanceof Error ? error.message : "collection.json isn't valid.";
   }
@@ -133,7 +150,7 @@ export function SupportBadge({ support }: { support: CatalogCollection["support"
   );
 }
 
-function SourceLine({ collection }: { collection: CatalogCollection }) {
+export function SourceLine({ collection }: { collection: CatalogCollection }) {
   const t = useT();
   return (
     <span className="text-[11px] text-muted-foreground">
@@ -147,13 +164,183 @@ function SourceLine({ collection }: { collection: CatalogCollection }) {
   );
 }
 
-function matches(collection: CatalogCollection, words: string): boolean {
+type Translate = ReturnType<typeof useT>;
+
+/** A use case's name and what its collections keep, in the reader's language. */
+export function useCaseCopy(
+  t: Translate,
+  useCase: CollectionUseCase,
+): { name: string; about: string } {
+  switch (useCase) {
+    case "Team communication":
+      return {
+        name: t("Team communication"),
+        about: t("What your team says in chat, searchable next to everything else."),
+      };
+    case "Version control":
+      return {
+        name: t("Version control"),
+        about: t("Your code and the pull requests that change it."),
+      };
+    case "Issue tracking":
+      return { name: t("Issue tracking"), about: t("Issues and bugs, from report to fix.") };
+    case "Meetings":
+      return {
+        name: t("Meetings"),
+        about: t("What was said in meetings, and who took which action."),
+      };
+    case "Docs and notes":
+      return {
+        name: t("Docs and notes"),
+        about: t("Specs, plans and notes, wherever your team writes them."),
+      };
+    case "Decisions":
+      return { name: t("Decisions"), about: t("What was decided, why, and what it replaced.") };
+    case "Product ideas":
+      return {
+        name: t("Product ideas"),
+        about: t("Ideas, the demand behind them, and what became of each."),
+      };
+    case "Testing":
+      return {
+        name: t("Testing"),
+        about: t("Test scenarios and AI evals, and every run of them."),
+      };
+    case "How your team works":
+      return {
+        name: t("How your team works"),
+        about: t("Who does what, how work flows, and the words you share."),
+      };
+    case "Agents":
+      return {
+        name: t("Agents"),
+        about: t("What your agents were asked and what came of it."),
+      };
+  }
+}
+
+/** Each use case's icon, drawn as strokes on a 24-unit grid. */
+const USE_CASE_ICONS: Record<CollectionUseCase, readonly string[]> = {
+  "Team communication": [
+    "M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z",
+    "M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1",
+  ],
+  "Version control": [
+    "M6 3v12",
+    "M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    "M18 9a9 9 0 0 1-9 9",
+  ],
+  "Issue tracking": [
+    "m8 2 1.88 1.88",
+    "M14.12 3.88 16 2",
+    "M9 7.13v-1a3 3 0 1 1 6 0v1",
+    "M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6",
+    "M12 20v-9",
+    "M6.53 9C4.6 8.8 3 7.1 3 5",
+    "M6 13H2",
+    "M3 21c0-2.1 1.7-3.9 3.8-4",
+    "M20.97 5c0 2.1-1.6 3.8-3.5 4",
+    "M22 13h-4",
+    "M17.2 17c2.1.1 3.8 1.9 3.8 4",
+  ],
+  Meetings: [
+    "m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5",
+    "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+  ],
+  "Docs and notes": [
+    "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
+    "M14 2v4a2 2 0 0 0 2 2h4",
+    "M10 9H8",
+    "M16 13H8",
+    "M16 17H8",
+  ],
+  Decisions: [
+    "m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z",
+    "m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z",
+    "M7 21h10",
+    "M12 3v18",
+    "M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2",
+  ],
+  "Product ideas": [
+    "M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5",
+    "M9 18h6",
+    "M10 22h4",
+  ],
+  Testing: [
+    "M10 2v7.53a2 2 0 0 1-.21.9L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.07-10.13A2 2 0 0 1 14 9.53V2",
+    "M8.5 2h7",
+    "M7 16h10",
+  ],
+  "How your team works": [
+    "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+    "M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+    "M22 21v-2a4 4 0 0 0-3-3.87",
+    "M16 3.13a4 4 0 0 1 0 7.75",
+  ],
+  Agents: [
+    "M12 8V4H8",
+    "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z",
+    "M2 14h2",
+    "M20 14h2",
+    "M15 13v2",
+    "M9 13v2",
+  ],
+};
+
+function Strokes({ paths, className }: { paths: readonly string[]; className: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+const SEARCH_ICON = ["M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0", "m21 21-4.3-4.3"];
+
+/** A use case's icon, name and what it keeps; `children` sit at its end. */
+export function UseCaseHeading({
+  useCase,
+  children,
+}: {
+  useCase: CollectionUseCase;
+  children?: ReactNode;
+}) {
+  const t = useT();
+  const { name, about } = useCaseCopy(t, useCase);
+  return (
+    <div className="flex items-center gap-3">
+      <span className="neu-surface inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-primary">
+        <Strokes paths={USE_CASE_ICONS[useCase]} className="size-4.5" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-semibold">{name}</h2>
+        <p className="text-[11px] text-muted-foreground">{about}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function matches(collection: CatalogCollection, words: string, t: Translate): boolean {
   if (!words) return true;
   const text = [
     collection.name,
     collection.description,
     collection.app ?? "",
     collection.publisher,
+    useCaseCopy(t, collection.useCase).name,
     ...collection.keywords,
   ]
     .join(" ")
@@ -165,9 +352,98 @@ function matches(collection: CatalogCollection, words: string): boolean {
     .every((word) => text.includes(word));
 }
 
-type Kind = "all" | "app" | "written";
+/** Collections under their use cases, in the order use cases are listed, each in catalog order. */
+export function byUseCase<C extends { useCase: CollectionUseCase }>(
+  collections: readonly C[],
+): { useCase: CollectionUseCase; collections: C[] }[] {
+  return COLLECTION_USE_CASES.map((useCase) => ({
+    useCase,
+    collections: collections.filter((c) => c.useCase === useCase),
+  })).filter((group) => group.collections.length > 0);
+}
 
-/** Search every collection a workspace can add, Braino's own and the marketplace's. */
+/** How many of a use case's collections show before someone searches it. */
+const FIRST = 3;
+
+/**
+ * One use case: its heading, its first collections, and Search more, which
+ * finds the rest of its collections in place. `keep` are ids that stay shown
+ * however the search goes, such as those someone has checked.
+ */
+export function UseCaseSection({
+  useCase,
+  collections,
+  keep = [],
+  aside,
+  row,
+}: {
+  useCase: CollectionUseCase;
+  collections: readonly CatalogCollection[];
+  keep?: readonly string[];
+  aside?: ReactNode;
+  row: (collection: CatalogCollection) => ReactNode;
+}) {
+  const t = useT();
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const words = query.trim();
+  const first = collections.slice(0, FIRST).map((c) => c.id);
+  const found = (c: CatalogCollection) => searching && words !== "" && matches(c, words, t);
+  const shown = collections.filter((c) => first.includes(c.id) || keep.includes(c.id) || found(c));
+  const hidden = collections.length - shown.length;
+  const { name } = useCaseCopy(t, useCase);
+  return (
+    <div className="space-y-1">
+      <UseCaseHeading useCase={useCase}>{aside}</UseCaseHeading>
+      <ul className="divide-y divide-border ps-12">
+        {shown.map((collection) => (
+          <li key={collection.id}>{row(collection)}</li>
+        ))}
+      </ul>
+      <div className="ps-12 py-1">
+        {searching ? (
+          <label className="neu-well flex items-center gap-2 rounded-md px-2.5 py-1.5">
+            <Strokes paths={SEARCH_ICON} className="size-3.5 text-muted-foreground" />
+            <span className="sr-only">{t("Search {useCase}", { useCase: name })}</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.preventDefault();
+                if (event.key === "Escape") setSearching(false);
+              }}
+              placeholder={t("Another app for {useCase}", { useCase: name })}
+              // biome-ignore lint/a11y/noAutofocus: it opens because Search more was pressed
+              autoFocus
+              className="flex-1 border-0 bg-transparent text-xs text-foreground shadow-none outline-none"
+            />
+            {words && !collections.some((c) => !first.includes(c.id) && found(c)) ? (
+              <span className="text-[11px] text-muted-foreground">{t("Nothing else yet")}</span>
+            ) : null}
+          </label>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setSearching(true)}
+            className="inline-flex items-center gap-1.5 rounded-md py-1 text-xs text-primary"
+          >
+            <Strokes paths={SEARCH_ICON} className="size-3.5" />
+            {hidden > 0
+              ? t("{count, plural, other {Search # more}}", { count: hidden })
+              : t("Search more")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Every collection a workspace can add, Braino's own and the marketplace's,
+ * under what it's for. The search finds one across every use case; each use
+ * case's Search more finds the rest of its own.
+ */
 export function CollectionCatalog({
   collections,
   hrefFor,
@@ -181,17 +457,8 @@ export function CollectionCatalog({
 }) {
   const t = useT();
   const [query, setQuery] = useState(initialQuery);
-  const [kind, setKind] = useState<Kind>("all");
-  const shown = collections.filter(
-    (collection) =>
-      (kind === "all" || (kind === "app") === Boolean(collection.app)) &&
-      matches(collection, query.trim()),
-  );
-  const kinds: [Kind, string][] = [
-    ["all", t("All")],
-    ["app", t("Fills from an app")],
-    ["written", t("You write it")],
-  ];
+  const words = query.trim();
+  const groups = byUseCase(collections.filter((c) => matches(c, words, t)));
   return (
     <section className="space-y-4">
       <label className="neu-well flex items-center gap-2 rounded-lg px-3 py-2.5">
@@ -204,61 +471,48 @@ export function CollectionCatalog({
           className="flex-1 border-0 bg-transparent text-sm text-foreground shadow-none outline-none"
         />
       </label>
-      <div className="flex flex-wrap items-center gap-2">
-        {kinds.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setKind(value)}
-            aria-pressed={kind === value}
-            className={classes(
-              "rounded-full px-3 py-1 text-xs",
-              kind === value ? "neu-pressed text-primary" : "neu-button",
-            )}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="ms-auto text-[11px] text-muted-foreground">
-          {t("{count, plural, one {# collection} other {# collections}}", { count: shown.length })}
-        </span>
-      </div>
-      <Card>
-        <CardContent className="py-2">
-          {shown.length ? (
-            <ul className="divide-y divide-border">
-              {shown.map((collection) => (
-                <li key={collection.id} className="flex items-center gap-3 py-3">
-                  <CollectionLogo collection={collection} />
-                  <LinkComponent
-                    to={hrefFor(collection)}
-                    className="min-w-0 flex-1 text-foreground no-underline hover:no-underline"
-                  >
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold">{collection.name}</span>
-                      <SupportBadge support={collection.support} />
-                    </span>
-                    <span className="block text-xs text-foreground/80">
-                      {collection.description}
-                    </span>
-                    <SourceLine collection={collection} />
-                  </LinkComponent>
-                  <LinkComponent
-                    to={hrefFor(collection)}
-                    className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold no-underline"
-                  >
-                    {t("Add")}
-                  </LinkComponent>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="py-6 text-center text-sm">
-              {t("No collection matches “{query}” yet.", { query: query.trim() })}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      {groups.length ? (
+        groups.map(({ useCase, collections: inUseCase }) => (
+          <Card key={useCase}>
+            <CardContent className="pt-4 pb-2">
+              <UseCaseSection
+                useCase={useCase}
+                collections={inUseCase}
+                // A search across every use case shows every match.
+                keep={words ? inUseCase.map((c) => c.id) : []}
+                row={(collection) => (
+                  <div className="flex items-center gap-3 py-3">
+                    <CollectionLogo collection={collection} />
+                    <LinkComponent
+                      to={hrefFor(collection)}
+                      className="min-w-0 flex-1 text-foreground no-underline hover:no-underline"
+                    >
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold">{collection.name}</span>
+                        <SupportBadge support={collection.support} />
+                      </span>
+                      <span className="block truncate text-xs text-foreground/80">
+                        {collection.description}
+                      </span>
+                      <SourceLine collection={collection} />
+                    </LinkComponent>
+                    <LinkComponent
+                      to={hrefFor(collection)}
+                      className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold no-underline"
+                    >
+                      {t("Add")}
+                    </LinkComponent>
+                  </div>
+                )}
+              />
+            </CardContent>
+          </Card>
+        ))
+      ) : (
+        <p className="py-6 text-center text-sm">
+          {t("No collection matches “{query}” yet.", { query: words })}
+        </p>
+      )}
     </section>
   );
 }

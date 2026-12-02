@@ -8,7 +8,17 @@ import {
   CollectionCatalog,
   CollectionPage,
   PublishCollection,
+  previewCollection,
 } from "../collection-catalog.js";
+
+/** A publisher's collection.json, without its listing. */
+const listing = {
+  id: "braino.meetings",
+  name: "Meetings",
+  description: "Every recorded meeting.",
+  publisher: "Braino",
+  records: [{ name: "Meeting", nodeType: "reference", description: "One meeting." }],
+};
 
 const meetings: CatalogCollection = {
   id: "braino.meetings",
@@ -16,6 +26,7 @@ const meetings: CatalogCollection = {
   description: "Every recorded meeting, with who came and who owes what.",
   publisher: "Braino",
   support: "official",
+  useCase: "Meetings",
   app: "Fireflies",
   keywords: ["calls", "standups"],
   records: [
@@ -34,40 +45,83 @@ const ideas: CatalogCollection = {
   description: "Ideas from opportunity to experiment.",
   publisher: "Braino",
   support: "official",
+  useCase: "Product ideas",
   keywords: ["product"],
   records: [{ name: "Idea", description: "The problem and the bet." }],
   policies: [],
   map: [],
 };
 
-it("finds collections by the words people use, and by whether an app fills them", async () => {
+const decision = (id: string, name: string): CatalogCollection => ({
+  ...ideas,
+  id,
+  name,
+  description: `Record ${name.toLowerCase()}.`,
+  useCase: "Decisions",
+  keywords: [],
+});
+const decisions = [
+  decision("braino.architectural-decisions", "Architectural decisions"),
+  decision("braino.product-decisions", "Product decisions"),
+  decision("braino.design-decisions", "Design decisions"),
+  decision("braino.security-decisions", "Security decisions"),
+];
+
+async function type(input: HTMLInputElement, text: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function render(collections: CatalogCollection[]) {
   const root = document.createElement("div");
   await act(async () =>
     createRoot(root).render(
-      <CollectionCatalog collections={[meetings, ideas]} hrefFor={(c) => `/add/${c.id}`} />,
+      <CollectionCatalog collections={collections} hrefFor={(c) => `/add/${c.id}`} />,
     ),
   );
-  const input = root.querySelector("input") as HTMLInputElement;
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(input, "standups");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect(root.textContent).toContain("Meetings");
-  expect(root.textContent).not.toContain("Ideas");
-  expect(root.querySelector("a")?.getAttribute("href")).toBe("/add/braino.meetings");
+  return root;
+}
 
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(input, "");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  const written = [...root.querySelectorAll("button")].find(
-    (b) => b.textContent === "You write it",
-  );
-  await act(async () => written?.click());
-  expect(root.textContent).toContain("Ideas");
-  expect(root.textContent).not.toContain("Meetings");
+const headings = (root: HTMLElement) => [...root.querySelectorAll("h2")].map((h) => h.textContent);
+
+it("lists collections under what they're for, in the order use cases go", async () => {
+  const root = await render([ideas, ...decisions, meetings]);
+  expect(headings(root)).toEqual(["Meetings", "Decisions", "Product ideas"]);
+});
+
+it("finds collections across every use case by the words people use", async () => {
+  const root = await render([meetings, ideas, ...decisions]);
+  await type(root.querySelector("input") as HTMLInputElement, "standups");
+  expect(headings(root)).toEqual(["Meetings"]);
+  expect(root.querySelector("a")?.getAttribute("href")).toBe("/add/braino.meetings");
+  await type(root.querySelector("input") as HTMLInputElement, "security");
+  expect(root.textContent).toContain("Security decisions");
+  expect(root.textContent).not.toContain("Product decisions");
+});
+
+it("shows a use case's first three and finds the rest with its own Search more", async () => {
+  const root = await render(decisions);
+  expect(root.textContent).toContain("Design decisions");
+  expect(root.textContent).not.toContain("Security decisions");
+  const more = [...root.querySelectorAll("button")].find((b) => b.textContent === "Search 1 more");
+  await act(async () => more?.click());
+  const search = root.querySelectorAll("input")[1] as HTMLInputElement;
+  await type(search, "security");
+  expect(root.textContent).toContain("Security decisions");
+  await type(search, "fireflies");
+  expect(root.textContent).toContain("Nothing else yet");
+});
+
+it("tells a publisher to name one use case", () => {
+  expect(
+    previewCollection(JSON.stringify({ ...listing, listing: { categories: ["Engineering"] } })),
+  ).toMatch(/use case/);
+  expect(
+    previewCollection(JSON.stringify({ ...listing, listing: { categories: ["Meetings"] } })),
+  ).toMatchObject({ useCase: "Meetings" });
 });
 
 it("shows what a collection keeps, how its app fills it and the policies its agents follow", () => {

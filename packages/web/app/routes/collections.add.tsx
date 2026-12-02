@@ -24,7 +24,7 @@ export async function loader({ request }: { request: Request }) {
   return {
     marketplaceUnavailable,
     collections: releases.map((release) =>
-      catalogCollection(release.collection, { support: release.listing.support }),
+      catalogCollection(release.collection, release.listing),
     ),
   };
 }

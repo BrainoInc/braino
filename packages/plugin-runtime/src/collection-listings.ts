@@ -43,6 +43,34 @@ export interface CollectionListing {
   };
 }
 
+/**
+ * What a collection is for. Every collection's listing names exactly one as
+ * its category, and Add a collection lists collections under them, so someone
+ * picks what they need first and then the app that fills it.
+ */
+export const COLLECTION_USE_CASES = [
+  "Team communication",
+  "Version control",
+  "Issue tracking",
+  "Meetings",
+  "Docs and notes",
+  "Decisions",
+  "Product ideas",
+  "Testing",
+  "How your team works",
+  "Agents",
+] as const;
+
+export type CollectionUseCase = (typeof COLLECTION_USE_CASES)[number];
+
+/** The use case a collection listing's categories name, if they name exactly one. */
+export function collectionUseCase(categories: readonly string[]): CollectionUseCase | undefined {
+  const [only] = categories;
+  return categories.length === 1 && COLLECTION_USE_CASES.includes(only as CollectionUseCase)
+    ? (only as CollectionUseCase)
+    : undefined;
+}
+
 /** What a source plugin says one document is, so the core can store it as a typed record. */
 export interface ConnectorRecord {
   /** The plugin's name for this kind of item, e.g. "meeting" or "action_item". */

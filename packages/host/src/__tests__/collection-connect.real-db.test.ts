@@ -20,7 +20,7 @@ const manifest = parsePluginManifest({
 });
 const page = {
   support: "community",
-  categories: ["Project Management"],
+  categories: ["Issue tracking"],
   sourceUrl: "https://github.com/kestrel/roadmap",
   documentationUrl: "https://github.com/kestrel/roadmap#readme",
 };

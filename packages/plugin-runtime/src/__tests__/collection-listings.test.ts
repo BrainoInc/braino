@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCollectionListing, parseConnectorRecord } from "../index.js";
+import { collectionUseCase, parseCollectionListing, parseConnectorRecord } from "../index.js";
 
 const meetings = {
   id: "braino.meetings",
@@ -101,5 +101,18 @@ describe("parseConnectorRecord", () => {
     ],
   ])("refuses %j", (record, message) => {
     expect(() => parseConnectorRecord(record)).toThrow(message);
+  });
+});
+
+describe("collectionUseCase", () => {
+  it("is the one use case a listing's categories name", () => {
+    expect(collectionUseCase(["Meetings"])).toBe("Meetings");
+    expect(collectionUseCase(["Version control"])).toBe("Version control");
+  });
+
+  it("is nothing for a category that isn't a use case, or for more than one", () => {
+    expect(collectionUseCase(["Engineering"])).toBeUndefined();
+    expect(collectionUseCase([])).toBeUndefined();
+    expect(collectionUseCase(["Meetings", "Decisions"])).toBeUndefined();
   });
 });
