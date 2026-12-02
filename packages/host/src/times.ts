@@ -3,9 +3,11 @@ import type {
   ChatCompleteCapability,
   EmailMessage,
   EmailSendResponse,
+  TeamChatBlock,
   TeamChatMessage,
   TeamChatSendResponse,
 } from "@braino/plugin-runtime";
+import { sealIntegrationSecret } from "@braino/shared/integration-secret";
 
 export const DEFAULT_TIMES_TIME_ZONE = "America/Los_Angeles";
 export const TIMES_STORY_LIMIT = 15;
@@ -52,8 +54,26 @@ export interface TimesEditionNumbers {
   queries: number;
   writes: number;
   imports: number;
+  searchedTokens: number;
   agentPullRequests: number;
   viaBraino: number;
+  decisions: number;
+  supersedingDecisions: number;
+  topQueryers: TimesActorCount[];
+  topContributors: TimesActorCount[];
+  topIntegrations: TimesIntegrationCount[];
+}
+
+export interface TimesActorCount {
+  username: string;
+  name: string | null;
+  via: string | null;
+  count: number;
+}
+
+export interface TimesIntegrationCount {
+  name: string;
+  count: number;
 }
 
 export type TimesEditionRead =
@@ -475,11 +495,46 @@ function timesUrl(baseUrl: string, day: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/times/${day}`;
 }
 
+export function timesMastheadUrl(baseUrl: string, title: string, encryptionKey: string): string {
+  const token = sealIntegrationSecret(JSON.stringify(["masthead", title]), encryptionKey);
+  return `${baseUrl.replace(/\/+$/, "")}/masthead.png?${new URLSearchParams({ t: token })}`;
+}
+
+function count(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
+function formatTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}K`;
+  return count(value);
+}
+
+function editionDate(edition: TimesEdition, timeZone = "UTC"): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(edition.publishedAt));
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function actorName(actor: TimesActorCount | TimesByline): string {
+  const person = actor.name?.trim() || `@${actor.username}`;
+  return `${person}${actor.via ? ` via ${actor.via}` : ""}`;
+}
+
 function metricsLine(numbers: TimesEditionNumbers): string {
   const stats = [
     `${numbers.queries} ${numbers.queries === 1 ? "query" : "queries"}`,
     `${numbers.writes} ${numbers.writes === 1 ? "write" : "writes"}`,
     `${numbers.imports} ${numbers.imports === 1 ? "import" : "imports"}`,
+    `${formatTokens(numbers.searchedTokens)} tokens searched`,
   ];
   if (numbers.agentPullRequests > 0) {
     stats.push(
@@ -490,32 +545,94 @@ function metricsLine(numbers: TimesEditionNumbers): string {
   return `${stats.join(" · ")} the day before`;
 }
 
-function editionMessage(
+function editorialLine(numbers: TimesEditionNumbers): string {
+  const decisions =
+    numbers.decisions === 0
+      ? "no new decisions"
+      : `${count(numbers.decisions)} ${numbers.decisions === 1 ? "decision" : "decisions"}${
+          numbers.supersedingDecisions === 0
+            ? ""
+            : numbers.decisions === 1
+              ? " (superseding an earlier one)"
+              : ` (${count(numbers.supersedingDecisions)} superseding ${
+                  numbers.supersedingDecisions === 1 ? "an earlier one" : "earlier ones"
+                })`
+        }`;
+  const queries =
+    numbers.queries === 0
+      ? "no queries"
+      : `${count(numbers.queries)} ${numbers.queries === 1 ? "query" : "queries"}${
+          numbers.searchedTokens > 0
+            ? `, searching ${formatTokens(numbers.searchedTokens)} tokens`
+            : ""
+        }`;
+  return `Yesterday: ${decisions} and ${queries}.`;
+}
+
+function markdownLink(label: string, url: string): string {
+  return `[${label.replaceAll("[", "(").replaceAll("]", ")")}](<${url}>)`;
+}
+
+/** Provider-neutral rich team-chat edition. The Slack plugin translates these
+ * blocks to Block Kit; another team-chat plugin can map the same contract to
+ * its own native cards. */
+export function renderTimesTeamChat(
   edition: TimesEdition,
   baseUrl: string,
   numbers: TimesEditionNumbers,
-): string {
-  const stories = edition.stories.length
-    ? edition.stories
-        .map((story) => {
-          const byline = story.by
-            ? `By ${story.by.name?.trim() || `@${story.by.username}`}${story.by.via ? ` via ${story.by.via}` : ""}`
-            : "";
-          return [`• ${story.headline}`, byline, story.takeaway, story.url]
-            .filter(Boolean)
-            .join("\n");
-        })
-        .join("\n\n")
-    : "";
-  return [
-    edition.title,
-    `Daily edition · ${edition.day}`,
-    stories,
-    metricsLine(numbers),
-    timesUrl(baseUrl, edition.day),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  timeZone = "UTC",
+): { text: string; blocks: TeamChatBlock[] } {
+  const base = baseUrl.replace(/\/+$/, "");
+  const front = edition.stories.slice(0, 3);
+  const briefs = edition.stories.slice(3, 8);
+  const story = (item: TimesStory, brief = false): TeamChatBlock => ({
+    type: "section",
+    format: "markdown",
+    text: [
+      `**${markdownLink(item.headline, item.url)}**`,
+      ...(!brief && item.takeaway ? [item.takeaway] : []),
+      ...(item.by ? [`_By ${actorName(item.by)}_`] : []),
+      `_${capitalize(item.nodeType)} · ${markdownLink(item.collectionHandle, `${base}/${item.collectionHandle}`)}_`,
+    ].join("\n"),
+  });
+  const people = (heading: string, rows: TimesActorCount[]): TeamChatBlock => ({
+    type: "section",
+    format: "markdown",
+    text: [
+      `**${heading}**`,
+      ...(rows.length
+        ? rows.slice(0, 10).map((row) => `• ${actorName(row)}: ${count(row.count)}`)
+        : ["None yesterday."]),
+    ].join("\n"),
+  });
+  const blocks: TeamChatBlock[] = [
+    { type: "header", text: edition.title },
+    {
+      type: "context",
+      format: "markdown",
+      text: `Daily edition · ${editionDate(edition, timeZone)} · ${markdownLink("Open on the web", timesUrl(base, edition.day))}`,
+    },
+    { type: "section", format: "plain", text: editorialLine(numbers) },
+    ...front.map((item) => story(item)),
+    ...(briefs.length
+      ? [
+          { type: "section", format: "markdown", text: "**In brief**" } as TeamChatBlock,
+          ...briefs.map((item) => story(item, true)),
+        ]
+      : []),
+    { type: "divider" },
+    {
+      type: "context",
+      format: "markdown",
+      text: `Yesterday: ${metricsLine(numbers).replace(/ the day before$/, "")}`,
+    },
+    people("Top queryers", numbers.topQueryers),
+    people("Top contributors", numbers.topContributors),
+  ];
+  return {
+    text: `${edition.title}, daily edition: ${editorialLine(numbers)}`,
+    blocks,
+  };
 }
 
 function htmlText(value: string): string {
@@ -527,32 +644,113 @@ function htmlText(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function editionHtml(edition: TimesEdition, baseUrl: string, numbers: TimesEditionNumbers): string {
-  const [lead, ...rest] = edition.stories;
-  const story = (item: TimesStory, prominent: boolean) => {
+const EMAIL_BACKGROUND = "#f3f2ee";
+const EMAIL_FOREGROUND = "#171612";
+const EMAIL_MUTED = "#5c5b56";
+const EMAIL_PRIMARY = "#9c44a5";
+const EMAIL_SERIF = "Merriweather,Georgia,'Times New Roman',serif";
+const EMAIL_RULE = `1px solid ${EMAIL_FOREGROUND}`;
+const EMAIL_SMALL_CAPS =
+  "font-size:11px;line-height:1.4;letter-spacing:1px;text-transform:uppercase";
+
+/** The same newspaper presentation Hosted Braino established: masthead,
+ * dateline, lead and secondary stories, briefs, numbers and ranked people.
+ * It is deliberately inline-styled so Gmail and Outlook preserve it. */
+export function renderTimesEmail(
+  edition: TimesEdition,
+  baseUrl: string,
+  numbers: TimesEditionNumbers,
+  timeZone = "UTC",
+  mastheadUrl?: string,
+): { subject: string; text: string; html: string } {
+  const [lead, ...rest] = edition.stories.slice(0, 3);
+  const briefs = edition.stories.slice(3, 8);
+  const date = editionDate(edition, timeZone);
+  const base = baseUrl.replace(/\/+$/, "");
+  const story = (item: TimesStory, size?: "lead" | "brief") => {
     const byline = item.by
-      ? `<p style="margin:4px 0;color:#666;font-size:12px">By ${htmlText(item.by.name?.trim() || `@${item.by.username}`)}${item.by.via ? ` via ${htmlText(item.by.via)}` : ""}</p>`
+      ? `<p class="muted" style="margin:4px 0 0;font-size:13px;color:${EMAIL_MUTED}">By ${htmlText(actorName(item.by))}</p>`
       : "";
-    return `<article style="padding:16px 0;border-top:1px solid #d8d5cf">
-      <p style="margin:0 0 6px;color:#666;font-size:11px;text-transform:uppercase;letter-spacing:.08em">${htmlText(item.nodeType)} · ${htmlText(item.collectionHandle)}</p>
-      <h2 style="margin:0;font-family:Georgia,serif;font-size:${prominent ? "28px" : "20px"};line-height:1.15"><a href="${htmlText(item.url)}" style="color:#171613;text-decoration:none">${htmlText(item.headline)}</a></h2>
+    const ruled = size === undefined;
+    const font = size === "lead" ? 26 : size === "brief" ? 15 : 19;
+    const below = size === "brief" ? 14 : 20;
+    return `<div${ruled ? ' class="rule"' : ""} style="margin:0 0 ${below}px${ruled ? `;padding-top:12px;border-top:${EMAIL_RULE}` : ""}">
+      <p class="muted" style="margin:0 0 6px;${EMAIL_SMALL_CAPS};color:${EMAIL_MUTED}">${htmlText(capitalize(item.nodeType))} · <a href="${htmlText(`${base}/${item.collectionHandle}`)}" class="primary" style="color:${EMAIL_PRIMARY};text-decoration:none">${htmlText(item.collectionHandle)}</a></p>
+      <p style="margin:0;font-size:${font}px;line-height:1.25;font-weight:700"><a href="${htmlText(item.url)}" class="foreground" style="color:${EMAIL_FOREGROUND};text-decoration:none">${htmlText(item.headline)}</a></p>
       ${byline}
-      ${prominent && item.takeaway ? `<p style="margin:8px 0 0;font-size:14px;line-height:1.5">${htmlText(item.takeaway)}</p>` : ""}
-    </article>`;
+      ${size !== "brief" && item.takeaway ? `<p style="margin:8px 0 0">${htmlText(item.takeaway)}</p>` : ""}
+    </div>`;
   };
-  const editionUrl = timesUrl(baseUrl, edition.day);
-  return `<!doctype html><html><body style="margin:0;background:#f6f4ef;color:#171613;font-family:Arial,sans-serif">
-    <main style="max-width:680px;margin:0 auto;padding:32px 24px">
-      <header style="padding-bottom:16px;border-bottom:3px solid #171613;text-align:center">
-        <h1 style="margin:0;font-family:Georgia,serif;font-size:42px;line-height:1">${htmlText(edition.title)}</h1>
-        <p style="margin:10px 0 0;color:#666;font-size:11px;text-transform:uppercase;letter-spacing:.08em">Daily edition · ${htmlText(edition.day)}</p>
-      </header>
-      ${lead ? story(lead, true) : '<p style="padding:32px 0;text-align:center;font-family:Georgia,serif;font-size:20px">Nothing on the front page that day.</p>'}
-      ${rest.map((item, index) => story(item, index < 2)).join("")}
-      <p style="padding-top:12px;border-top:1px solid #d8d5cf;color:#666;font-size:12px">${htmlText(metricsLine(numbers))}</p>
-      <p style="text-align:center"><a href="${htmlText(editionUrl)}" style="color:#a93fb7">Read ${htmlText(edition.title)}</a></p>
-    </main>
-  </body></html>`;
+  const heading = (text: string) =>
+    `<p class="rule" style="margin:24px 0 8px;padding-top:8px;border-top:${EMAIL_RULE};${EMAIL_SMALL_CAPS};font-weight:700">${htmlText(text)}</p>`;
+  const actorList = (rows: TimesActorCount[]) =>
+    rows.length
+      ? `<ul style="margin:0 0 16px;padding-left:20px">${rows
+          .slice(0, 10)
+          .map((row) => `<li>${htmlText(actorName(row))}: ${count(row.count)}</li>`)
+          .join("")}</ul>`
+      : '<p style="margin:0 0 16px">None yesterday.</p>';
+  const integrationList = numbers.topIntegrations.length
+    ? `<ul style="margin:0 0 16px;padding-left:20px">${numbers.topIntegrations
+        .slice(0, 10)
+        .map((row) => `<li>${htmlText(row.name)}: ${count(row.count)}</li>`)
+        .join("")}</ul>`
+    : '<p style="margin:0 0 16px">None yesterday.</p>';
+  const stats = [
+    [count(numbers.queries), numbers.queries === 1 ? "query" : "queries"],
+    [count(numbers.writes), numbers.writes === 1 ? "write" : "writes"],
+    [count(numbers.imports), numbers.imports === 1 ? "import" : "imports"],
+    [formatTokens(numbers.searchedTokens), "tokens searched"],
+  ];
+  const statsHtml = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px"><tr>${stats
+    .map(
+      ([value, label]) =>
+        `<td style="padding:0 24px 0 0;vertical-align:top"><div style="font-size:24px;font-weight:700;line-height:1.2">${value}</div><div class="muted" style="color:${EMAIL_MUTED}">${label}</div></td>`,
+    )
+    .join("")}</tr></table>`;
+  const editionUrl = timesUrl(base, edition.day);
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head>
+<body class="background" style="margin:0;padding:0;background-color:${EMAIL_BACKGROUND}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${EMAIL_BACKGROUND}"><tr><td style="padding:40px 16px">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:600px;margin:0 auto;border-radius:12px;box-shadow:inset 1px 1px 0 rgba(23,22,18,.2),inset 2px 2px 0 #fff,inset -1px -1px 0 #fff,inset -2px -2px 0 rgba(23,22,18,.13)"><tr><td class="foreground" style="padding:32px 28px;font-family:${EMAIL_SERIF};font-size:15px;line-height:1.6;color:${EMAIL_FOREGROUND}">
+<p style="margin:0 0 24px"><a href="${htmlText(base)}"><img src="${htmlText(`${base}/logo.png`)}" alt="Braino" width="120" height="30" border="0" style="display:block;width:120px;height:30px;color:${EMAIL_PRIMARY}"></a></p>
+${
+  mastheadUrl
+    ? `<img src="${htmlText(mastheadUrl)}" alt="${htmlText(edition.title)}" width="544" class="masthead" style="display:block;width:100%;max-width:544px;height:auto;margin:0 auto 8px;border:0;font-size:32px;font-weight:700;text-align:center;color:${EMAIL_FOREGROUND}">`
+    : `<h1 style="margin:0 0 8px;text-align:center;font-family:${EMAIL_SERIF};font-size:42px;line-height:1.1">${htmlText(edition.title)}</h1>`
+}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border-top:${EMAIL_RULE};border-bottom:3px double ${EMAIL_FOREGROUND}"><tr><td style="padding:6px 0;${EMAIL_SMALL_CAPS};text-align:left">Daily edition</td><td style="padding:6px 0;${EMAIL_SMALL_CAPS};text-align:center">${htmlText(date)}</td><td style="padding:6px 0;${EMAIL_SMALL_CAPS};text-align:right">Braino</td></tr></table>
+<p style="margin:0 0 20px">${htmlText(editorialLine(numbers))}</p>
+${lead ? story(lead, "lead") : '<p style="margin:32px 0;text-align:center;font-size:20px">Nothing on the front page that day.</p>'}
+${rest.map((item) => story(item)).join("")}
+${briefs.length ? `${heading("In brief")}${briefs.map((item) => story(item, "brief")).join("")}` : ""}
+${heading("Yesterday in this workspace")}${statsHtml}
+${heading("Top queryers")}${actorList(numbers.topQueryers)}
+${heading("Top contributors")}${actorList(numbers.topContributors)}
+${heading("Top integrations")}${integrationList}
+<p style="margin:24px 0 16px"><a href="${htmlText(editionUrl)}" style="display:inline-block;padding:10px 16px;border-radius:6px;background-color:${EMAIL_PRIMARY};color:#fff;text-decoration:none;font-weight:700;box-shadow:5px 5px 12px rgba(23,22,18,.11),-5px -5px 12px #fff">Read it on the web</a></p>
+<p class="muted" style="margin:32px 0 0;font-size:12px;color:${EMAIL_MUTED}">${htmlText(edition.title)} is printed by Braino.</p>
+</td></tr></table></td></tr></table></body></html>`;
+  const storyText = (item: TimesStory, brief = false) =>
+    [
+      item.headline,
+      ...(item.by ? [`By ${actorName(item.by)}`] : []),
+      ...(!brief && item.takeaway ? [item.takeaway] : []),
+      `${capitalize(item.nodeType)} · ${item.collectionHandle}: ${item.url}`,
+    ].join("\n");
+  const text = [
+    `${edition.title}\nDaily edition · ${date}`,
+    editorialLine(numbers),
+    ...edition.stories.slice(0, 3).map((item) => storyText(item)),
+    ...(briefs.length ? ["In brief", ...briefs.map((item) => storyText(item, true))] : []),
+    `Yesterday in this workspace\n${metricsLine(numbers).replace(/ the day before$/, "")}`,
+    `Top queryers\n${numbers.topQueryers.length ? numbers.topQueryers.map((row) => `- ${actorName(row)}: ${count(row.count)}`).join("\n") : "None yesterday."}`,
+    `Top contributors\n${numbers.topContributors.length ? numbers.topContributors.map((row) => `- ${actorName(row)}: ${count(row.count)}`).join("\n") : "None yesterday."}`,
+    `Top integrations\n${numbers.topIntegrations.length ? numbers.topIntegrations.map((row) => `- ${row.name}: ${count(row.count)}`).join("\n") : "None yesterday."}`,
+    `Read it on the web: ${editionUrl}`,
+  ].join("\n\n");
+  return { subject: `${edition.title} · ${date}`, text: `${text}\n`, html };
 }
 
 async function claimDelivery(
@@ -624,6 +822,7 @@ export async function deliverDueTimesEdition(
     baseUrl: string;
     email: TimesEmailTransport | null;
     teamChat: TimesTeamChatTransport | null;
+    encryptionKey?: string;
   },
 ): Promise<{ delivered: number; failed: number }> {
   const workspace = await client.query<{ name: string; times_timezone: string }>(
@@ -653,8 +852,21 @@ export async function deliverDueTimesEdition(
     timeZone: workspaceRow.times_timezone,
     member: true,
   });
-  const message = editionMessage(edition, input.baseUrl, numbers);
-  const html = editionHtml(edition, input.baseUrl, numbers);
+  const emailMessage = renderTimesEmail(
+    edition,
+    input.baseUrl,
+    numbers,
+    workspaceRow.times_timezone,
+    input.encryptionKey
+      ? timesMastheadUrl(input.baseUrl, edition.title, input.encryptionKey)
+      : undefined,
+  );
+  const teamChatMessage = renderTimesTeamChat(
+    edition,
+    input.baseUrl,
+    numbers,
+    workspaceRow.times_timezone,
+  );
   let delivered = 0;
   let failed = 0;
 
@@ -683,9 +895,7 @@ export async function deliverDueTimesEdition(
       try {
         const receipt = await input.email.send({
           to: [member.email],
-          subject: `${edition.title} · ${edition.day}`,
-          text: message,
-          html,
+          ...emailMessage,
         });
         await finishDelivery(client, {
           workspaceId: input.workspaceId,
@@ -746,7 +956,7 @@ export async function deliverDueTimesEdition(
         try {
           const receipt = await input.teamChat.send({
             target: { kind: "channel", id: target },
-            text: message,
+            ...teamChatMessage,
           });
           await finishDelivery(client, {
             workspaceId: input.workspaceId,
@@ -828,12 +1038,137 @@ async function loadTimesNumbers(
       [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
     )
   ).rows[0];
+  const queryActors = await client.query<{
+    username: string | null;
+    name: string | null;
+    source: string;
+    metadata: Record<string, unknown> | null;
+    count: number;
+  }>(
+    `WITH allowed AS (
+       SELECT id FROM collections
+        WHERE workspace_id = $1 AND visibility = 'public' AND deleted_at IS NULL
+     )
+     SELECT u.username, u.name, q.source, q.metadata, count(*)::int AS count
+       FROM query_events q
+       JOIN users u ON u.id = q.actor
+      WHERE q.workspace_id = $1 AND q.at >= $2 AND q.at < $3
+        AND ($4::boolean OR q.collection_id IN (SELECT id FROM allowed))
+      GROUP BY u.username, u.name, q.source, q.metadata`,
+    [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+  );
+  const writeActors = await client.query<{
+    username: string | null;
+    name: string | null;
+    source: string;
+    metadata: Record<string, unknown> | null;
+    count: number;
+  }>(
+    `SELECT u.username, u.name, cs.source, cs.metadata, count(*)::int AS count
+       FROM changesets cs
+       JOIN collections c ON c.id = cs.collection_id
+       JOIN users u ON u.id = cs.actor
+      WHERE c.workspace_id = $1 AND cs.recorded_at >= $2 AND cs.recorded_at < $3
+        AND cs.source <> 'import'
+        AND ($4::boolean OR (c.visibility = 'public' AND c.deleted_at IS NULL))
+        AND NOT EXISTS (
+          SELECT 1 FROM node_versions v
+           WHERE v.tx_id = cs.tx_id AND v.entity_type = 'policy'
+        )
+      GROUP BY u.username, u.name, cs.source, cs.metadata`,
+    [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+  );
+  const actors = (
+    rows: {
+      username: string | null;
+      name: string | null;
+      source: string;
+      metadata: Record<string, unknown> | null;
+      count: number;
+    }[],
+  ): TimesActorCount[] => {
+    const merged = new Map<string, TimesActorCount>();
+    for (const row of rows) {
+      if (!row.username) continue;
+      const via = agentName(row.source, row.metadata);
+      const key = `${row.username}\u0000${via ?? ""}`;
+      const current = merged.get(key);
+      if (current) current.count += Number(row.count);
+      else
+        merged.set(key, {
+          username: row.username,
+          name: row.name,
+          via,
+          count: Number(row.count),
+        });
+    }
+    return [...merged.values()]
+      .sort(
+        (left, right) => right.count - left.count || left.username.localeCompare(right.username),
+      )
+      .slice(0, 10);
+  };
+  const searched = (
+    await client.query<{ tokens: number }>(
+      `SELECT coalesce(sum(
+          CASE WHEN coalesce(metadata->>'searched_tokens', '') ~ '^[0-9]+$'
+               THEN (metadata->>'searched_tokens')::bigint ELSE 0 END
+        ), 0)::float8 AS tokens
+         FROM query_events q
+        WHERE q.workspace_id = $1 AND q.at >= $2 AND q.at < $3
+          AND ($4::boolean OR q.collection_id IN (
+            SELECT id FROM collections
+             WHERE workspace_id = $1 AND visibility = 'public' AND deleted_at IS NULL
+          ))`,
+      [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+    )
+  ).rows[0];
+  const integrations = await client.query<{ integration: string; count: number }>(
+    `SELECT i.integration, count(*)::int AS count
+       FROM imported_items i
+       JOIN collections c ON c.id = i.collection_id
+      WHERE c.workspace_id = $1 AND i.at >= $2 AND i.at < $3
+        AND ($4::boolean OR (c.visibility = 'public' AND c.deleted_at IS NULL))
+      GROUP BY i.integration
+      ORDER BY count(*) DESC, i.integration
+      LIMIT 10`,
+    [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+  );
+  const decisions = (
+    await client.query<{ added: number; superseding: number }>(
+      `SELECT count(*)::int AS added,
+              count(*) FILTER (WHERE EXISTS (
+                SELECT 1 FROM edges e
+                 WHERE e.from_id = n.id AND e.edge_type = 'replaces'
+                   AND e.lifecycle <> 'retired'
+              ))::int AS superseding
+         FROM nodes n
+         JOIN collections c ON c.id = n.collection_id
+        WHERE c.workspace_id = $1 AND n.node_type = 'decision'
+          AND n.lifecycle <> 'retired' AND n.created_at >= $2 AND n.created_at < $3
+          AND ($4::boolean OR (c.visibility = 'public' AND c.deleted_at IS NULL))`,
+      [input.workspaceId, start.toISOString(), input.publishedAt.toISOString(), input.member],
+    )
+  ).rows[0];
+  const integrationName = (value: string) =>
+    ({ github: "GitHub", slack: "Slack", notion: "Notion", "google-drive": "Google Drive" })[
+      value
+    ] ?? capitalize(value.replaceAll("-", " "));
   return {
     queries: Number(usage?.queries ?? 0),
     writes: Number(usage?.writes ?? 0),
     imports: Number(usage?.imports ?? 0),
+    searchedTokens: Number(searched?.tokens ?? 0),
     agentPullRequests: Number(pullRequests?.agent ?? 0),
     viaBraino: Number(pullRequests?.via_braino ?? 0),
+    decisions: Number(decisions?.added ?? 0),
+    supersedingDecisions: Number(decisions?.superseding ?? 0),
+    topQueryers: actors(queryActors.rows),
+    topContributors: actors(writeActors.rows),
+    topIntegrations: integrations.rows.map((row) => ({
+      name: integrationName(row.integration),
+      count: Number(row.count),
+    })),
   };
 }
 
