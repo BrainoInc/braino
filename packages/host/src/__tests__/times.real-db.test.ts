@@ -152,7 +152,7 @@ describe("Braino Times", () => {
     });
   });
 
-  it("keeps the deterministic front page when the chat plugin fails", async () => {
+  it("refuses to publish a degraded front page when the selected chat plugin fails", async () => {
     const candidates = [
       {
         id: "rule_1",
@@ -172,9 +172,70 @@ describe("Braino Times", () => {
       rankTimesCandidatesWithChat(candidates, {
         complete: vi.fn().mockRejectedValue(new Error("provider unavailable")),
       }),
-    ).resolves.toEqual([
-      expect.objectContaining({ id: "rule_1", headline: "One implementation everywhere" }),
-    ]);
+    ).rejects.toThrow("provider unavailable");
+  });
+
+  it("refuses an incomplete ranking instead of filling it with raw record prose", async () => {
+    const candidates = [
+      {
+        id: "rule_1",
+        collectionId: "collection_1",
+        collectionHandle: "product",
+        nodeType: "rule",
+        prose: "One implementation everywhere",
+        createdAt: "2026-11-12T06:00:00.000Z",
+        links: 0,
+        served: 0,
+        replaces: false,
+        by: null,
+      },
+    ];
+
+    await expect(
+      rankTimesCandidatesWithChat(candidates, {
+        complete: vi.fn().mockResolvedValue({
+          model: "test",
+          content: JSON.stringify({ items: [] }),
+        }),
+      }),
+    ).rejects.toThrow("The Times model returned an invalid ranking.");
+  });
+
+  it("removes a failed edition claim so the selected model can retry the same day", async () => {
+    const initialized = await initializedWorkspace();
+    const collection = await db.query<{ id: string }>(
+      "SELECT id FROM collections WHERE workspace_id = $1 ORDER BY id LIMIT 1",
+      [initialized.workspace.id],
+    );
+    await db.query(
+      `INSERT INTO nodes
+         (id, collection_id, node_type, lifecycle, prose, created_at, updated_at)
+       VALUES ('decision_retry', $1, 'decision', 'active', 'Retry the real model.',
+               '2026-11-12T07:00:00.000Z', '2026-11-12T07:00:00.000Z')`,
+      [collection.rows[0]?.id],
+    );
+    const input = {
+      workspaceId: initialized.workspace.id,
+      at: new Date("2026-11-12T08:05:00.000Z"),
+      baseUrl: "https://braino.example",
+    };
+
+    await expect(
+      publishTimesEdition(client(), {
+        ...input,
+        chat: { complete: vi.fn().mockRejectedValue(new Error("provider unavailable")) },
+      }),
+    ).rejects.toThrow("provider unavailable");
+    await expect(
+      db.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM times_editions WHERE workspace_id = $1",
+        [initialized.workspace.id],
+      ),
+    ).resolves.toMatchObject({ rows: [{ count: "0" }] });
+
+    await expect(publishTimesEdition(client(), { ...input, chat: null })).resolves.toMatchObject({
+      day: "2026-11-12",
+    });
   });
 
   it("publishes once per local day and keeps member and public editions scoped", async () => {

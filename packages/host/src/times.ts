@@ -232,20 +232,31 @@ export function rankTimesCandidates(
   return mergeTimesRanking(shortlistTimesCandidates(candidates), null, baseUrl, storyUrl);
 }
 
-function parseTimesPicks(content: string): TimesPick[] | null {
+function parseTimesPicks(content: string, candidates: TimesCandidate[]): TimesPick[] | null {
   try {
     const parsed = JSON.parse(content) as { items?: unknown };
     if (!Array.isArray(parsed.items)) return null;
-    return parsed.items.every(
-      (item) =>
-        item !== null &&
-        typeof item === "object" &&
-        typeof (item as TimesPick).id === "string" &&
-        typeof (item as TimesPick).headline === "string" &&
-        typeof (item as TimesPick).takeaway === "string",
-    )
-      ? (parsed.items as TimesPick[])
-      : null;
+    if (parsed.items.length !== candidates.length) return null;
+    const candidateIds = new Set(candidates.map((candidate) => candidate.id));
+    const pickedIds = new Set<string>();
+    const picks: TimesPick[] = [];
+    for (const item of parsed.items) {
+      if (item === null || typeof item !== "object") return null;
+      const pick = item as TimesPick;
+      if (
+        typeof pick.id !== "string" ||
+        !candidateIds.has(pick.id) ||
+        pickedIds.has(pick.id) ||
+        typeof pick.headline !== "string" ||
+        pick.headline.trim().length === 0 ||
+        typeof pick.takeaway !== "string" ||
+        pick.takeaway.trim().length === 0
+      )
+        return null;
+      pickedIds.add(pick.id);
+      picks.push(pick);
+    }
+    return picks;
   } catch {
     return null;
   }
@@ -261,22 +272,16 @@ export async function rankTimesCandidatesWithChat(
   const shortlist = shortlistTimesCandidates(candidates);
   if (shortlist.length === 0) return [];
   if (!chat) return mergeTimesRanking(shortlist, null, baseUrl, storyUrl);
-  try {
-    const response = await chat.complete({
-      messages: [
-        { role: "system", content: TIMES_RANKING_SYSTEM },
-        { role: "user", content: timesRankingPrompt(shortlist, periodLabel) },
-      ],
-      responseSchema: TIMES_RANKING_SCHEMA,
-    });
-    return mergeTimesRanking(shortlist, parseTimesPicks(response.content), baseUrl, storyUrl);
-  } catch (error) {
-    console.warn(
-      "[times] ranking failed; using deterministic order:",
-      error instanceof Error ? error.message : error,
-    );
-    return mergeTimesRanking(shortlist, null, baseUrl, storyUrl);
-  }
+  const response = await chat.complete({
+    messages: [
+      { role: "system", content: TIMES_RANKING_SYSTEM },
+      { role: "user", content: timesRankingPrompt(shortlist, periodLabel) },
+    ],
+    responseSchema: TIMES_RANKING_SCHEMA,
+  });
+  const picks = parseTimesPicks(response.content, shortlist);
+  if (!picks) throw new Error("The Times model returned an invalid ranking.");
+  return mergeTimesRanking(shortlist, picks, baseUrl, storyUrl);
 }
 
 function agentName(
