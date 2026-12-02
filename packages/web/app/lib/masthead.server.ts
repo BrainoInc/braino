@@ -22,7 +22,7 @@
 // keep it, and an email keeps the name its workspace had when it went out.
 
 import { openIntegrationSecret, sealIntegrationSecret } from "@braino/shared/integration-secret";
-import { type PathCommand, parse } from "opentype.js";
+import opentype, { type PathCommand } from "opentype.js";
 import { CHOMSKY_OTF_BASE64 } from "~/fonts/chomsky";
 import { encodePng } from "./png.server";
 
@@ -36,11 +36,13 @@ const EDGE = 3;
 const INK = [0x17, 0x16, 0x12]; // --color-foreground
 const PAPER = [0xf3, 0xf2, 0xee]; // --color-background
 
-let chomsky: ReturnType<typeof parse> | undefined;
+let chomsky: ReturnType<typeof opentype.parse> | undefined;
 function font() {
   if (!chomsky) {
     const bytes = Buffer.from(CHOMSKY_OTF_BASE64, "base64");
-    chomsky = parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    chomsky = opentype.parse(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    );
   }
   return chomsky;
 }
