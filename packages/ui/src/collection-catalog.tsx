@@ -95,6 +95,7 @@ export function CollectionLogo({
         style={{ backgroundColor: logo.color }}
       >
         <svg viewBox="0 0 24 24" className={classes("fill-white", large ? "size-8" : "size-6")}>
+          <title>{logo.name}</title>
           <path d={logo.path} />
         </svg>
       </span>
