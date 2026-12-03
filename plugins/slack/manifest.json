@@ -2,7 +2,7 @@
   "protocolVersion": 2,
   "id": "braino.slack",
   "name": "Señor Braino for Slack",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "capabilities": {
     "event.receive": 1,
     "team_chat.connect": 1,
