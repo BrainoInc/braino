@@ -97,6 +97,37 @@ enum SendBlock {
     Divider,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectInput {
+    #[serde(default)]
+    introduction_channel: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SlackChannel {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SlackCursor {
+    #[serde(default)]
+    next_cursor: String,
+}
+
+#[derive(Deserialize)]
+struct SlackChannelPage {
+    #[serde(default)]
+    channels: Vec<SlackChannel>,
+    response_metadata: Option<SlackCursor>,
+}
+
+#[derive(Deserialize)]
+struct SlackChannelResponse {
+    channel: SlackChannel,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConnectOutput {
@@ -172,10 +203,73 @@ fn gateway_request(path: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(response.body)
 }
 
-fn connect() -> Result<String, String> {
-    let response: ConnectOutput =
+/** One Slack Web API call through the gateway, which holds the token. */
+fn slack_request(method: &str, body: serde_json::Value) -> Result<Vec<u8>, String> {
+    let request = serde_json::to_vec(&serde_json::json!({
+        "action": "request",
+        "method": method,
+        "body": body,
+    }))
+    .map_err(|_| "Slack request could not be encoded".to_string())?;
+    gateway_request("slack", request)
+}
+
+/** The team's public channel named `name`, created when it has none, and
+ * joined so Señor Braino can speak there unasked. */
+fn own_channel(name: &str) -> Result<ChannelOutput, String> {
+    let mut cursor = String::new();
+    let found = loop {
+        let body = if cursor.is_empty() {
+            serde_json::json!({ "types": "public_channel", "exclude_archived": true, "limit": 1000 })
+        } else {
+            serde_json::json!({
+                "types": "public_channel",
+                "exclude_archived": true,
+                "limit": 1000,
+                "cursor": cursor,
+            })
+        };
+        let page: SlackChannelPage =
+            serde_json::from_slice(&slack_request("conversations.list", body)?)
+                .map_err(|_| "Slack channel list is invalid".to_string())?;
+        if let Some(channel) = page.channels.into_iter().find(|c| c.name == name) {
+            break Some(channel);
+        }
+        cursor = page
+            .response_metadata
+            .map(|metadata| metadata.next_cursor)
+            .unwrap_or_default();
+        if cursor.is_empty() {
+            break None;
+        }
+    };
+    let channel = match found {
+        Some(channel) => channel,
+        None => {
+            let body = serde_json::json!({ "name": name });
+            let created: SlackChannelResponse =
+                serde_json::from_slice(&slack_request("conversations.create", body)?)
+                    .map_err(|_| "Slack channel creation response is invalid".to_string())?;
+            created.channel
+        }
+    };
+    slack_request(
+        "conversations.join",
+        serde_json::json!({ "channel": channel.id }),
+    )?;
+    Ok(ChannelOutput {
+        id: channel.id,
+        name: channel.name,
+    })
+}
+
+fn connect(input: ConnectInput) -> Result<String, String> {
+    let mut response: ConnectOutput =
         serde_json::from_slice(&gateway_request("connect", b"{}".to_vec())?)
             .map_err(|_| "gateway connection response is invalid".to_string())?;
+    if let Some(name) = input.introduction_channel {
+        response.channels = alloc::vec![own_channel(&name)?];
+    }
     serde_json::to_string(&response)
         .map_err(|_| "gateway connection could not be encoded".to_string())
 }
@@ -360,7 +454,10 @@ struct SlackPlugin;
 impl Guest for SlackPlugin {
     fn invoke(capability: String, input_json: String) -> Result<String, String> {
         match capability.as_str() {
-            "team_chat.connect" => connect(),
+            "team_chat.connect" => connect(
+                serde_json::from_str(&input_json)
+                    .map_err(|_| "team chat connect input is invalid".to_string())?,
+            ),
             "event.receive" => receive(
                 serde_json::from_str(&input_json)
                     .map_err(|_| "event input is invalid".to_string())?,

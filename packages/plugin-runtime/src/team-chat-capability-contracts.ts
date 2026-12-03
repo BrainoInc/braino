@@ -11,6 +11,8 @@ export type TeamChatCapabilityName = keyof typeof TEAM_CHAT_CAPABILITY_CONTRACT_
 
 export interface TeamChatConnectRequest {
   installer?: { email?: string };
+  /** The public channel Señor Braino makes his own: the plugin finds it by
+   *  name or creates it, joins it, and returns it in `channels`. */
   introductionChannel?: string;
 }
 

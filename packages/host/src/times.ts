@@ -4,6 +4,8 @@ import type {
   EmailMessage,
   EmailSendResponse,
   TeamChatBlock,
+  TeamChatConnectRequest,
+  TeamChatConnectResponse,
   TeamChatMessage,
   TeamChatSendResponse,
 } from "@braino/plugin-runtime";
@@ -86,9 +88,14 @@ export interface TimesEmailTransport {
 }
 
 export interface TimesTeamChatTransport {
-  installation: { installationId: string };
+  connect(input: TeamChatConnectRequest): Promise<TeamChatConnectResponse>;
   send(input: TeamChatMessage): Promise<TeamChatSendResponse>;
 }
+
+/** The team-chat channel the paper goes to, Señor Braino's own, as on hosted
+ *  Braino (Alexander, 2026-11-05: "Make sure that the name of that channel by
+ *  default is #braino"). The plugin finds or creates it and joins it. */
+export const TIMES_TEAM_CHAT_CHANNEL = "braino";
 
 const TYPE_POINTS: Record<string, number> = { rule: 3, decision: 2 };
 const TIMES_PROSE_CHARS = 1_200;
@@ -569,8 +576,10 @@ function editorialLine(numbers: TimesEditionNumbers): string {
   return `Yesterday: ${decisions} and ${queries}.`;
 }
 
+/** A CommonMark link with a plain destination, the form team-chat plugins
+ *  translate (Braino's addresses hold no spaces or parentheses). */
 function markdownLink(label: string, url: string): string {
-  return `[${label.replaceAll("[", "(").replaceAll("]", ")")}](<${url}>)`;
+  return `[${label.replaceAll("[", "(").replaceAll("]", ")")}](${url})`;
 }
 
 /** Provider-neutral rich team-chat edition. The Slack plugin translates these
@@ -932,65 +941,45 @@ export async function deliverDueTimesEdition(
     }
   }
 
-  if (input.teamChat) {
-    const setting = await client.query<{ default_channel_id: string | null; digest: string }>(
-      `SELECT default_channel_id, digest
-         FROM group_chat_installations
-        WHERE provider = 'slack' AND braino_workspace_id = $1
-        ORDER BY updated_at DESC LIMIT 1`,
-      [input.workspaceId],
-    );
-    const configured = setting.rows[0];
-    let target = configured?.default_channel_id ?? null;
-    if (!target) {
-      const direct = await client.query<{ channel_id: string }>(
-        `SELECT data->>'channelId' AS channel_id
-           FROM plugin_event_deliveries
-          WHERE workspace_id = $1 AND installation_id = $2
-            AND kind = 'team_chat.message' AND data->>'direct' = 'true'
-            AND coalesce(data->>'channelId', '') <> ''
-          ORDER BY occurred_at DESC, created_at DESC LIMIT 1`,
-        [input.workspaceId, input.teamChat.installation.installationId],
-      );
-      target = direct.rows[0]?.channel_id ?? null;
-    }
-    const digest = configured?.digest ?? "daily";
-    if (target && cadenceDue(digest, input.at, workspaceRow.times_timezone)) {
-      if (
-        await claimDelivery(client, {
-          workspaceId: input.workspaceId,
-          day,
-          transport: "team_chat",
-          recipient: target,
-          at: input.at,
-        })
-      ) {
-        try {
-          const receipt = await input.teamChat.send({
-            target: { kind: "channel", id: target },
-            ...teamChatMessage,
-          });
-          await finishDelivery(client, {
-            workspaceId: input.workspaceId,
-            day,
-            transport: "team_chat",
-            recipient: target,
-            at: input.at,
-            externalId: receipt.externalId,
-          });
-          delivered += 1;
-        } catch {
-          await finishDelivery(client, {
-            workspaceId: input.workspaceId,
-            day,
-            transport: "team_chat",
-            recipient: target,
-            at: input.at,
-            failed: true,
-          });
-          failed += 1;
-        }
-      }
+  if (
+    input.teamChat &&
+    (await claimDelivery(client, {
+      workspaceId: input.workspaceId,
+      day,
+      transport: "team_chat",
+      recipient: TIMES_TEAM_CHAT_CHANNEL,
+      at: input.at,
+    }))
+  ) {
+    try {
+      const { channels } = await input.teamChat.connect({
+        introductionChannel: TIMES_TEAM_CHAT_CHANNEL,
+      });
+      const channel = channels.find((c) => c.name === TIMES_TEAM_CHAT_CHANNEL);
+      if (!channel) throw new Error(`The team chat has no #${TIMES_TEAM_CHAT_CHANNEL} channel.`);
+      const receipt = await input.teamChat.send({
+        target: { kind: "channel", id: channel.id },
+        ...teamChatMessage,
+      });
+      await finishDelivery(client, {
+        workspaceId: input.workspaceId,
+        day,
+        transport: "team_chat",
+        recipient: TIMES_TEAM_CHAT_CHANNEL,
+        at: input.at,
+        externalId: receipt.externalId,
+      });
+      delivered += 1;
+    } catch {
+      await finishDelivery(client, {
+        workspaceId: input.workspaceId,
+        day,
+        transport: "team_chat",
+        recipient: TIMES_TEAM_CHAT_CHANNEL,
+        at: input.at,
+        failed: true,
+      });
+      failed += 1;
     }
   }
 
