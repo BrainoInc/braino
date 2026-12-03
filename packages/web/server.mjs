@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withClient } from "@braino/db";
+import { refreshBundledPluginInstallations } from "@braino/host";
 import { createRequestHandler } from "@react-router/express";
 import express from "express";
 
@@ -32,6 +33,15 @@ async function run() {
   const build = await import("./build/server/index.js");
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST;
+  // Before serving, so the scheduler (which waits for this app to be healthy)
+  // never invokes a plugin build older than this image's.
+  try {
+    const moved = await withClient((client) => refreshBundledPluginInstallations(client));
+    if (moved > 0)
+      console.log(`[braino] moved ${moved} plugin installations to this image's build`);
+  } catch (error) {
+    console.error("[braino] refreshing bundled plugin installations failed", error);
+  }
   const server = createApp(build).listen(port, host, () => {
     console.log(`[braino] http://${host || "localhost"}:${port}`);
   });
