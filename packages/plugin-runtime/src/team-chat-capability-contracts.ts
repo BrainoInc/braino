@@ -11,6 +11,8 @@ export type TeamChatCapabilityName = keyof typeof TEAM_CHAT_CAPABILITY_CONTRACT_
 
 export interface TeamChatConnectRequest {
   installer?: { email?: string };
+  /** The public channel Señor Braino makes his own: the plugin finds it by
+   *  name or creates it, joins it, and returns it in `channels`. */
   introductionChannel?: string;
 }
 
@@ -45,10 +47,21 @@ export interface TeamChatTarget {
   id: string;
 }
 
+/** Provider-neutral rich-message blocks. Plugins translate the small common
+ * vocabulary to their provider's native presentation model (for example,
+ * Slack Block Kit or Teams Adaptive Cards). `markdown` is CommonMark's inline
+ * subset; `plain` is presented literally. `text` remains the mandatory
+ * accessible/fallback representation of every message. */
+export type TeamChatBlock =
+  | { type: "header"; text: string }
+  | { type: "context" | "section"; text: string; format: "plain" | "markdown" }
+  | { type: "divider" };
+
 export interface TeamChatMessage {
   target: TeamChatTarget;
   text: string;
   threadId?: string;
+  blocks?: readonly TeamChatBlock[];
 }
 
 export interface TeamChatSendResponse {
@@ -158,17 +171,48 @@ function parseEventInput(value: unknown): PluginEventRequest {
 
 function parseSendInput(value: unknown): TeamChatMessage {
   const input = object(value, "Team chat send input", "input");
-  exactKeys(input, ["target", "text", "threadId"], "Team chat send input", "input");
+  exactKeys(input, ["target", "text", "threadId", "blocks"], "Team chat send input", "input");
   const rawTarget = object(input.target, "Team chat target", "input");
   exactKeys(rawTarget, ["kind", "id"], "Team chat target", "input");
   if (rawTarget.kind !== "channel" && rawTarget.kind !== "user") {
     throw new PluginContractError("Team chat target kind is invalid.", "input");
   }
   const threadId = optionalText(input.threadId, "Team chat threadId", "input");
+  let blocks: TeamChatBlock[] | undefined;
+  if (input.blocks !== undefined) {
+    if (!Array.isArray(input.blocks) || input.blocks.length === 0 || input.blocks.length > 50) {
+      throw new PluginContractError("Team chat blocks are invalid.", "input");
+    }
+    blocks = input.blocks.map((value, index) => {
+      const block = object(value, `Team chat block ${index}`, "input");
+      const type = block.type;
+      if (type === "divider") {
+        exactKeys(block, ["type"], `Team chat block ${index}`, "input");
+        return { type };
+      }
+      if (type === "header") {
+        exactKeys(block, ["type", "text"], `Team chat block ${index}`, "input");
+        return { type, text: text(block.text, `Team chat block ${index} text`, "input") };
+      }
+      if (type !== "context" && type !== "section") {
+        throw new PluginContractError(`Team chat block type ${String(type)} is invalid.`, "input");
+      }
+      exactKeys(block, ["type", "text", "format"], `Team chat block ${index}`, "input");
+      if (block.format !== "plain" && block.format !== "markdown") {
+        throw new PluginContractError(`Team chat block ${index} format is invalid.`, "input");
+      }
+      return {
+        type,
+        text: text(block.text, `Team chat block ${index} text`, "input"),
+        format: block.format,
+      };
+    });
+  }
   return {
     target: { kind: rawTarget.kind, id: text(rawTarget.id, "Team chat target id", "input") },
     text: text(input.text, "Team chat message text", "input"),
     ...(threadId ? { threadId } : {}),
+    ...(blocks ? { blocks } : {}),
   };
 }
 

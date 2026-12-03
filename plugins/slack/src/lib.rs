@@ -71,19 +71,61 @@ struct EventInput {
     received_at: i64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendInput {
     target: SendTarget,
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread_id: Option<String>,
+    #[serde(default)]
+    blocks: Vec<SendBlock>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct SendTarget {
     kind: String,
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum SendBlock {
+    Header { text: String },
+    Context { text: String, format: String },
+    Section { text: String, format: String },
+    Divider,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectInput {
+    #[serde(default)]
+    introduction_channel: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SlackChannel {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SlackCursor {
+    #[serde(default)]
+    next_cursor: String,
+}
+
+#[derive(Deserialize)]
+struct SlackChannelPage {
+    #[serde(default)]
+    channels: Vec<SlackChannel>,
+    response_metadata: Option<SlackCursor>,
+}
+
+#[derive(Deserialize)]
+struct SlackChannelResponse {
+    channel: SlackChannel,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -161,10 +203,73 @@ fn gateway_request(path: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(response.body)
 }
 
-fn connect() -> Result<String, String> {
-    let response: ConnectOutput =
+/** One Slack Web API call through the gateway, which holds the token. */
+fn slack_request(method: &str, body: serde_json::Value) -> Result<Vec<u8>, String> {
+    let request = serde_json::to_vec(&serde_json::json!({
+        "action": "request",
+        "method": method,
+        "body": body,
+    }))
+    .map_err(|_| "Slack request could not be encoded".to_string())?;
+    gateway_request("slack", request)
+}
+
+/** The team's public channel named `name`, created when it has none, and
+ * joined so Señor Braino can speak there unasked. */
+fn own_channel(name: &str) -> Result<ChannelOutput, String> {
+    let mut cursor = String::new();
+    let found = loop {
+        let body = if cursor.is_empty() {
+            serde_json::json!({ "types": "public_channel", "exclude_archived": true, "limit": 1000 })
+        } else {
+            serde_json::json!({
+                "types": "public_channel",
+                "exclude_archived": true,
+                "limit": 1000,
+                "cursor": cursor,
+            })
+        };
+        let page: SlackChannelPage =
+            serde_json::from_slice(&slack_request("conversations.list", body)?)
+                .map_err(|_| "Slack channel list is invalid".to_string())?;
+        if let Some(channel) = page.channels.into_iter().find(|c| c.name == name) {
+            break Some(channel);
+        }
+        cursor = page
+            .response_metadata
+            .map(|metadata| metadata.next_cursor)
+            .unwrap_or_default();
+        if cursor.is_empty() {
+            break None;
+        }
+    };
+    let channel = match found {
+        Some(channel) => channel,
+        None => {
+            let body = serde_json::json!({ "name": name });
+            let created: SlackChannelResponse =
+                serde_json::from_slice(&slack_request("conversations.create", body)?)
+                    .map_err(|_| "Slack channel creation response is invalid".to_string())?;
+            created.channel
+        }
+    };
+    slack_request(
+        "conversations.join",
+        serde_json::json!({ "channel": channel.id }),
+    )?;
+    Ok(ChannelOutput {
+        id: channel.id,
+        name: channel.name,
+    })
+}
+
+fn connect(input: ConnectInput) -> Result<String, String> {
+    let mut response: ConnectOutput =
         serde_json::from_slice(&gateway_request("connect", b"{}".to_vec())?)
             .map_err(|_| "gateway connection response is invalid".to_string())?;
+    if let Some(name) = input.introduction_channel {
+        response.channels = alloc::vec![own_channel(&name)?];
+    }
     serde_json::to_string(&response)
         .map_err(|_| "gateway connection could not be encoded".to_string())
 }
@@ -206,6 +311,94 @@ fn receive(input: EventInput) -> Result<String, String> {
         .map_err(|_| "gateway events could not be encoded".to_string())
 }
 
+fn slack_text(value: &str) -> String {
+    let mut escaped = String::new();
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
+/** Translate the contract's small CommonMark subset to Slack mrkdwn. Braino
+ * emits links and bold text; everything else remains literal, escaped text. */
+fn slack_markdown(value: &str) -> String {
+    let mut rendered = String::new();
+    let mut rest = value;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("**") {
+            rendered.push('*');
+            rest = after;
+            continue;
+        }
+        if let Some(after_open) = rest.strip_prefix('[') {
+            if let Some(label_end) = after_open.find("](") {
+                let after_label = &after_open[label_end + 2..];
+                if let Some(url_end) = after_label.find(')') {
+                    let label = &after_open[..label_end];
+                    let url = &after_label[..url_end];
+                    rendered.push('<');
+                    rendered.push_str(
+                        &url.replace('|', "%7C")
+                            .replace('<', "%3C")
+                            .replace('>', "%3E"),
+                    );
+                    rendered.push('|');
+                    rendered.push_str(&slack_text(label));
+                    rendered.push('>');
+                    rest = &after_label[url_end + 1..];
+                    continue;
+                }
+            }
+        }
+        let character = rest.chars().next().expect("non-empty text has a character");
+        match character {
+            '&' => rendered.push_str("&amp;"),
+            '<' => rendered.push_str("&lt;"),
+            '>' => rendered.push_str("&gt;"),
+            _ => rendered.push(character),
+        }
+        rest = &rest[character.len_utf8()..];
+    }
+    rendered
+}
+
+fn formatted_text(text: &str, format: &str) -> Result<serde_json::Value, String> {
+    match format {
+        "plain" => Ok(serde_json::json!({ "type": "plain_text", "text": text })),
+        "markdown" => Ok(serde_json::json!({
+            "type": "mrkdwn",
+            "text": slack_markdown(text),
+        })),
+        _ => Err("team chat block format is invalid".to_string()),
+    }
+}
+
+fn slack_blocks(blocks: &[SendBlock]) -> Result<Vec<serde_json::Value>, String> {
+    blocks
+        .iter()
+        .map(|block| match block {
+            SendBlock::Header { text } => Ok(serde_json::json!({
+                "type": "header",
+                "text": { "type": "plain_text", "text": text },
+            })),
+            SendBlock::Context { text, format } => Ok(serde_json::json!({
+                "type": "context",
+                "elements": [formatted_text(text, format)?],
+            })),
+            SendBlock::Section { text, format } => Ok(serde_json::json!({
+                "type": "section",
+                "text": formatted_text(text, format)?,
+            })),
+            SendBlock::Divider => Ok(serde_json::json!({ "type": "divider" })),
+        })
+        .collect()
+}
+
 fn send(input: SendInput) -> Result<String, String> {
     if input.target.kind != "channel" && input.target.kind != "user" {
         return Err("team chat target is invalid".to_string());
@@ -213,8 +406,13 @@ fn send(input: SendInput) -> Result<String, String> {
     if input.target.id.trim().is_empty() || input.text.trim().is_empty() {
         return Err("team chat message is invalid".to_string());
     }
-    let body = serde_json::to_vec(&input)
-        .map_err(|_| "team chat message could not be encoded".to_string())?;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "target": { "kind": input.target.kind, "id": input.target.id },
+        "text": input.text,
+        "threadId": input.thread_id,
+        "blocks": slack_blocks(&input.blocks)?,
+    }))
+    .map_err(|_| "team chat message could not be encoded".to_string())?;
     let response: SendOutput = serde_json::from_slice(&gateway_request("send", body)?)
         .map_err(|_| "gateway send response is invalid".to_string())?;
     serde_json::to_string(&response)
@@ -256,7 +454,10 @@ struct SlackPlugin;
 impl Guest for SlackPlugin {
     fn invoke(capability: String, input_json: String) -> Result<String, String> {
         match capability.as_str() {
-            "team_chat.connect" => connect(),
+            "team_chat.connect" => connect(
+                serde_json::from_str(&input_json)
+                    .map_err(|_| "team chat connect input is invalid".to_string())?,
+            ),
             "event.receive" => receive(
                 serde_json::from_str(&input_json)
                     .map_err(|_| "event input is invalid".to_string())?,

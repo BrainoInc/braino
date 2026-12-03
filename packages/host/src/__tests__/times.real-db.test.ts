@@ -2,7 +2,6 @@ import type { PoolClient } from "@braino/db";
 import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
-import { installPlugin } from "../plugin-installations.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 import {
   deliverDueTimesEdition,
@@ -13,6 +12,8 @@ import {
   publishTimesEdition,
   rankTimesCandidates,
   rankTimesCandidatesWithChat,
+  renderTimesEmail,
+  renderTimesTeamChat,
   timesPeriodStart,
 } from "../times.js";
 
@@ -51,6 +52,70 @@ describe("Braino Times", () => {
     expect(
       timesPeriodStart(new Date("2026-11-02T08:05:00.000Z"), "America/Los_Angeles").toISOString(),
     ).toBe("2026-11-01T07:05:00.000Z");
+  });
+
+  it("renders the hosted newspaper layout for email and team chat", () => {
+    const edition = {
+      day: "2026-11-12",
+      title: "The Acme Times",
+      publishedAt: "2026-11-12T08:05:00.000Z",
+      stories: Array.from({ length: 5 }, (_, index) => ({
+        id: `decision_${index}`,
+        collectionId: "collection_product",
+        collectionHandle: "product-decisions",
+        nodeType: "decision",
+        headline: `Story ${index + 1}`,
+        takeaway: `What the team learned in story ${index + 1}.`,
+        url: `https://braino.example/product-decisions/decision_${index}`,
+        by: { username: "alex", name: "Alex", via: "Claude Code" },
+      })),
+    };
+    const numbers = {
+      queries: 20,
+      writes: 6,
+      imports: 39,
+      searchedTokens: 12_400,
+      agentPullRequests: 2,
+      viaBraino: 2,
+      decisions: 5,
+      supersedingDecisions: 1,
+      topQueryers: [{ username: "alex", name: "Alex", via: "Claude Code", count: 12 }],
+      topContributors: [{ username: "alex", name: "Alex", via: "MCP", count: 6 }],
+      topIntegrations: [{ name: "GitHub", count: 39 }],
+    };
+
+    const email = renderTimesEmail(edition, "https://braino.example", numbers);
+    expect(email.subject).toBe("The Acme Times · Thursday, November 12, 2026");
+    expect(email.html).toContain("max-width:600px");
+    expect(email.html).toContain("Daily edition");
+    expect(email.html).toContain("font-size:26px");
+    expect(email.html).toContain("In brief");
+    expect(email.html).toContain("Top queryers");
+    expect(email.html).toContain("Read it on the web");
+
+    const teamChat = renderTimesTeamChat(edition, "https://braino.example", numbers);
+    expect(teamChat.blocks[0]).toEqual({ type: "header", text: "The Acme Times" });
+    expect(teamChat.blocks).toContainEqual({ type: "divider" });
+    expect(teamChat.blocks).toContainEqual(
+      expect.objectContaining({ type: "section", text: expect.stringContaining("**In brief**") }),
+    );
+    // Links are CommonMark's plain [label](url), the form team-chat plugins
+    // translate: a bracketed destination reached Slack as a broken address.
+    expect(teamChat.blocks).toContainEqual(
+      expect.objectContaining({
+        type: "section",
+        text: expect.stringContaining(
+          "**[Story 1](https://braino.example/product-decisions/decision_0)**",
+        ),
+      }),
+    );
+    expect(JSON.stringify(teamChat.blocks)).not.toContain("](<");
+    expect(teamChat.blocks).toContainEqual(
+      expect.objectContaining({
+        type: "context",
+        text: expect.stringContaining("20 queries · 6 writes · 39 imports"),
+      }),
+    );
   });
 
   it("ranks important records deterministically without a model", () => {
@@ -380,33 +445,6 @@ describe("Braino Times", () => {
         WHERE id = $1`,
       [initialized.workspace.id],
     );
-    const plugin = await installPlugin(client(), {
-      workspaceId: initialized.workspace.id,
-      userId: initialized.owner.id,
-      manifest: {
-        protocolVersion: 2,
-        id: "braino.slack",
-        name: "Slack",
-        version: "1.0.0",
-        capabilities: {
-          "event.receive": 1,
-          "team_chat.connect": 1,
-          "team_chat.send": 1,
-        },
-        permissions: { network: [] },
-      },
-      component: new TextEncoder().encode("slack component"),
-    });
-    await db.query(
-      `INSERT INTO plugin_event_deliveries
-         (id, workspace_id, installation_id, actor_user_id, external_id, kind,
-          occurred_at, processed_at, data)
-       VALUES
-         ('plugin_event_dm', $1, $2, $3, 'slack_event_1', 'team_chat.message',
-          '2026-11-11T23:00:00.000Z', '2026-11-11T23:00:01.000Z',
-          '{"channelId":"D_OWNER","senderId":"U_OWNER","text":"Hello","messageId":"1","direct":true}')`,
-      [initialized.workspace.id, plugin.id, initialized.owner.id],
-    );
     const at = new Date("2026-11-12T00:05:00.000Z");
     await publishTimesEdition(client(), {
       workspaceId: initialized.workspace.id,
@@ -416,13 +454,20 @@ describe("Braino Times", () => {
     });
     const emailSend = vi.fn().mockResolvedValue({ externalId: "email_1" });
     const teamChatSend = vi.fn().mockResolvedValue({ externalId: "message_1" });
+    const teamChatConnect = vi.fn().mockResolvedValue({
+      externalWorkspaceId: "T1",
+      workspaceName: "Acme",
+      botUserId: "U_BOT",
+      channels: [{ id: "C_BRAINO", name: "braino" }],
+    });
     const input = {
       workspaceId: initialized.workspace.id,
       at,
       baseUrl: "https://braino.example",
       chat: null,
+      encryptionKey: "times-test-key-with-more-than-thirty-two-characters",
       email: { send: emailSend },
-      teamChat: { installation: { installationId: plugin.id }, send: teamChatSend },
+      teamChat: { connect: teamChatConnect, send: teamChatSend },
     };
 
     await expect(deliverDueTimesEdition(client(), input)).resolves.toEqual({
@@ -437,14 +482,23 @@ describe("Braino Times", () => {
     expect(emailSend).toHaveBeenCalledTimes(1);
     expect(emailSend).toHaveBeenCalledWith({
       to: ["owner@example.com"],
-      subject: "The Acme Times · 2026-11-12",
+      subject: "The Acme Times · Thursday, November 12, 2026",
       text: expect.stringContaining("https://braino.example/times/2026-11-12"),
-      html: expect.stringContaining("The Acme Times"),
+      html: expect.stringMatching(
+        /supported-color-schemes.*prefers-color-scheme:dark.*class="groove".*masthead\.png\?t=.*class="key"/s,
+      ),
     });
+    // The paper goes to #braino, Señor Braino's channel, as on hosted Braino.
+    expect(teamChatConnect).toHaveBeenCalledWith({ introductionChannel: "braino" });
     expect(teamChatSend).toHaveBeenCalledTimes(1);
     expect(teamChatSend).toHaveBeenCalledWith({
-      target: { kind: "channel", id: "D_OWNER" },
+      target: { kind: "channel", id: "C_BRAINO" },
       text: expect.stringContaining("The Acme Times"),
+      blocks: expect.arrayContaining([
+        { type: "header", text: "The Acme Times" },
+        expect.objectContaining({ type: "context", format: "markdown" }),
+        { type: "divider" },
+      ]),
     });
     const deliveries = await db.query<{
       transport: string;
@@ -457,7 +511,7 @@ describe("Braino Times", () => {
     );
     expect(deliveries.rows).toEqual([
       { transport: "email", recipient: initialized.owner.id, external_id: "email_1" },
-      { transport: "team_chat", recipient: "D_OWNER", external_id: "message_1" },
+      { transport: "team_chat", recipient: "braino", external_id: "message_1" },
     ]);
   });
 
