@@ -6,5 +6,7 @@ export default defineConfig({
   test: {
     include: ["app/**/*.test.ts", "app/**/__tests__/**/*.test.ts"],
     globals: false,
+    globalSetup: ["../db/src/__tests__/schema-snapshot.global-setup.ts"],
+    testTimeout: 30_000,
   },
 });

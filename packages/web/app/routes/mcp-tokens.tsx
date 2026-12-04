@@ -2,6 +2,7 @@ import { withClient } from "@braino/db";
 import {
   createMcpToken,
   getSingleWorkspaceState,
+  isPersonalWorkspace,
   listMcpTokens,
   revokeMcpToken,
 } from "@braino/host";
@@ -39,12 +40,16 @@ export async function loader({ request }: { request: Request }) {
   if (!user) throw redirect("/");
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) throw redirect("/");
-  const tokens = await withClient((client) =>
-    listMcpTokens(client, { workspaceId: state.workspace.id, userId: user.id }),
-  );
+  const [tokens, personal] = await withClient(async (client) => [
+    await listMcpTokens(client, { workspaceId: state.workspace.id, userId: user.id }),
+    await isPersonalWorkspace(client, state.workspace.id),
+  ]);
   const instance = publicOrigin(request);
   return {
     workspace: state.workspace,
+    // The one command that connects every coding agent (the braino package).
+    command: `npx braino connect ${state.workspace.handle} --host ${instance}`,
+    team: !personal,
     tokens,
     endpoint: mcpResource(request),
     oauth: {
@@ -140,6 +145,37 @@ export default function McpTokensPage() {
           )}
         </p>
       </PageHeader>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("Connect your coding agents")}</CardTitle>
+          <CardDescription>
+            {data.team
+              ? t(
+                  "One command adds Braino, with its hooks, to every coding agent in the project you run it in: Claude Code, Codex, Cursor, VS Code and Gemini CLI.",
+                )
+              : t(
+                  "One command adds Braino, with its hooks, to every coding agent on your computer, for every project: Claude Code, Codex, Cursor, VS Code and Gemini CLI.",
+                )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <input
+            readOnly
+            value={data.command}
+            aria-label={t("Command")}
+            onFocus={(event) => event.currentTarget.select()}
+            className="w-full rounded-md px-3 py-2 font-mono text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            {data.team
+              ? t(
+                  "It opens your browser once, for you to allow it. Commit the files it adds, so your team's agents have Braino there too.",
+                )
+              : t("It opens your browser once, for you to allow it.")}
+          </p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

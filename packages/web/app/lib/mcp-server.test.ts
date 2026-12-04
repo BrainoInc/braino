@@ -57,7 +57,10 @@ describe("stateless MCP protocol", () => {
         params: { name: "list_workspaces", arguments: {} },
       },
       null,
-      'Bearer resource_metadata="https://knowledge.example/.well-known/oauth-protected-resource/mcp", error="invalid_token", error_description="Sign in to this Braino instance"',
+      {
+        challenge:
+          'Bearer resource_metadata="https://knowledge.example/.well-known/oauth-protected-resource/mcp", error="invalid_token", error_description="Sign in to this Braino instance"',
+      },
     );
     expect(response).toMatchObject({
       result: {

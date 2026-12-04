@@ -1,10 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // The hook is a dependency-free script shared by every supported agent client.
-// @ts-expect-error JavaScript entrypoints intentionally ship without declarations.
-import { main } from "../../../../.braino/hook.mjs";
+import { main } from "../src/hook.mjs";
 
 describe("Open Braino hook transport", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -43,6 +42,7 @@ describe("Open Braino hook transport", () => {
         BRAINO_ORIGIN: "https://meta.braino.dev",
         BRAINO_TOKEN: "braino_at_meta",
         BRAINO_WORKSPACE: "meta-braino",
+        CLAUDE_PROJECT_DIR: cwd,
       },
       cwd,
     );
@@ -54,7 +54,11 @@ describe("Open Braino hook transport", () => {
     });
     const mcp = calls.find((call) => call.url === "https://meta.braino.dev/mcp");
     expect(mcp?.init?.method).toBe("POST");
-    expect(mcp?.init?.headers).toMatchObject({ Authorization: "Bearer braino_at_meta" });
+    // The hook names its agent, so Braino records that it briefed it.
+    expect(mcp?.init?.headers).toMatchObject({
+      Authorization: "Bearer braino_at_meta",
+      "x-braino-agent": "claude-code",
+    });
     expect(JSON.parse(String(mcp?.init?.body))).toMatchObject({
       method: "tools/call",
       params: {
@@ -63,5 +67,13 @@ describe("Open Braino hook transport", () => {
       },
     });
     rmSync(cwd, { recursive: true, force: true });
+  });
+});
+
+describe("this repository's own hook", () => {
+  it("is the hook the braino package ships, as `braino connect` saves it", () => {
+    const shipped = readFileSync(new URL("../src/hook.mjs", import.meta.url), "utf8");
+    const own = readFileSync(new URL("../../../.braino/hook.mjs", import.meta.url), "utf8");
+    expect(own).toBe(shipped);
   });
 });

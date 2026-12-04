@@ -44,6 +44,7 @@ RUN corepack enable && corepack prepare pnpm@10.33.2 --activate
 
 WORKDIR /source
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY packages/cli/package.json packages/cli/package.json
 COPY packages/connector-plugins/package.json packages/connector-plugins/package.json
 COPY packages/db/package.json packages/db/package.json
 COPY packages/host/package.json packages/host/package.json
