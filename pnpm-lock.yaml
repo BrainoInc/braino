@@ -113,6 +113,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@braino/plugin-runtime':
+        specifier: workspace:*
+        version: link:../plugin-runtime
       '@braino/shared':
         specifier: workspace:*
         version: link:../shared

@@ -1,8 +1,10 @@
 import {
+  NODE_PROMOTED_COLUMNS,
   type PoolClient,
   appendAuditEventRow,
   appendNodeVersion,
   createChangeset,
+  createEdge,
   nodeRowFromFields,
   upsertNode,
 } from "@braino/db";
@@ -11,12 +13,21 @@ import {
   type ConnectorDocument,
   ConnectorError,
   type ConnectorFetcher,
+  parseConnectorRecord,
 } from "@braino/plugin-runtime";
-import { generateUlid, makeEntityId } from "@braino/shared";
+import {
+  CATALOG_NODE_TYPES,
+  type CandidateFields,
+  type CatalogNodeType,
+  RELATION_CATALOG,
+  generateUlid,
+  makeEntityId,
+} from "@braino/shared";
 import {
   openIntegrationSecret as openSecret,
   sealIntegrationSecret as sealSecret,
 } from "@braino/shared/integration-secret";
+import { importPolicyCheck } from "./changesets.js";
 import type { ClientScope } from "./client-scope.js";
 import { createCollectionInWorkspace } from "./host.js";
 
@@ -202,6 +213,17 @@ async function collectDocuments(
         "source_invalid",
         502,
       );
+    }
+    if (document.record !== undefined) {
+      try {
+        document.record = parseConnectorRecord(document.record);
+      } catch (error) {
+        throw new ConnectorError(
+          `Connector document ${document.externalId}: ${error instanceof Error ? error.message : "invalid record"}`,
+          "source_invalid",
+          502,
+        );
+      }
     }
     const bytes = documentBytes(document);
     if (bytes > MAX_CONNECTOR_DOCUMENT_BYTES) {
@@ -435,6 +457,33 @@ export async function disconnectConnector(
   );
 }
 
+interface RecordTarget {
+  nodeType: CatalogNodeType;
+  kind?: string;
+}
+
+/**
+ * Which record a document becomes: the grant's map (connection config
+ * `records`, from the collection listing) turns the plugin's record type into a
+ * node type and kind. A document the plugin doesn't type, or whose type the
+ * collection doesn't keep, stays a plain Reference, as every import was before.
+ */
+function recordTarget(connection: ConnectionRow, document: ConnectorDocument): RecordTarget {
+  const records = connection.config.records;
+  const type = document.record?.type;
+  const mapped =
+    type && records && typeof records === "object" && !Array.isArray(records)
+      ? (records as Record<string, unknown>)[type]
+      : undefined;
+  if (!mapped || typeof mapped !== "object") return { nodeType: "reference" };
+  const { nodeType, kind } = mapped as { nodeType?: unknown; kind?: unknown };
+  if (!CATALOG_NODE_TYPES.includes(nodeType as CatalogNodeType)) return { nodeType: "reference" };
+  return {
+    nodeType: nodeType as CatalogNodeType,
+    ...(typeof kind === "string" && kind ? { kind } : {}),
+  };
+}
+
 function documentFields(
   connection: ConnectionRow,
   document: ConnectorDocument,
@@ -449,12 +498,19 @@ function documentFields(
       502,
     );
   }
+  const target = recordTarget(connection, document);
   return {
-    node_type: "reference",
+    node_type: target.nodeType,
+    // Not the `kind` column: that is promoted for a few node types with its own meaning.
+    ...(target.kind ? { record_kind: target.kind } : {}),
+    ...(document.record?.fields ? { record_fields: document.record.fields } : {}),
     collection_id: connection.collection_id,
     lifecycle: "active",
     prose: `${title}\n\n${content}`,
-    locator: url,
+    // Only some node types keep a locator column; the others keep the link as `source_url`.
+    ...(NODE_PROMOTED_COLUMNS[target.nodeType]?.some((p) => p.column === "locator")
+      ? { locator: url }
+      : { source_url: url }),
     connector_provider: connection.provider,
     connector_connection_id: connection.id,
     connector_external_id: document.externalId,
@@ -472,8 +528,10 @@ async function writeDocument(
     document: ConnectorDocument;
     runId: string;
     txId: number | null;
+    /** Why the collection's policies refuse a candidate record; nothing when they allow it. */
+    blocked: (candidate: CandidateFields) => string[];
   },
-): Promise<{ state: "created" | "updated" | "unchanged"; txId: number | null }> {
+): Promise<{ state: "created" | "updated" | "unchanged" | "skipped"; txId: number | null }> {
   const mapped = await client.query<StoredNode & { node_id: string }>(
     `SELECT n.id, n.id AS node_id, n.node_type, n.lifecycle, n.prose, n.kind, n.locator,
             n.extra, n.created_at, n.created_by, n.updated_at, n.updated_by
@@ -483,18 +541,29 @@ async function writeDocument(
       FOR UPDATE`,
     [input.connection.id, input.document.externalId, input.connection.collection_id],
   );
-  const before = mapped.rows[0];
+  const found = mapped.rows[0];
   const desired = documentFields(input.connection, input.document);
-  if (before && sameNode(before, desired)) {
-    await client.query(
+  const nodeType = desired.node_type as CatalogNodeType;
+  const markSeen = () =>
+    client.query(
       `UPDATE connector_documents
           SET seen_run_id = $3, last_seen_at = now()
         WHERE connection_id = $1 AND external_id = $2`,
       [input.connection.id, input.document.externalId, input.runId],
     );
+  // A record whose type changed is a new node: its id carries its type.
+  const before = found && found.node_type === nodeType ? found : undefined;
+  if (before && sameNode(before, desired)) {
+    await markSeen();
     return { state: "unchanged", txId: input.txId };
   }
-  const txId =
+  const id = before?.id ?? makeEntityId(nodeType, generateUlid());
+  if (input.blocked({ ...desired, id } as CandidateFields).length > 0) {
+    // Kept where it was: a record the collection no longer accepts isn't retired by the import.
+    if (found) await markSeen();
+    return { state: "skipped", txId: input.txId };
+  }
+  let txId =
     input.txId ??
     (await createChangeset(client, {
       collectionId: input.connection.collection_id,
@@ -503,10 +572,18 @@ async function writeDocument(
       reason: `Sync ${input.connection.source_name}`,
       metadata: { connector: input.connection.provider, source_id: input.connection.source_id },
     }));
+  if (found && !before) {
+    txId = await retireNode(client, {
+      connection: input.connection,
+      node: found,
+      txId,
+      reason: `Sync ${input.connection.source_name}`,
+    });
+  }
   const timestamp = iso(input.document.updatedAt);
   const fields: Record<string, unknown> = {
     ...desired,
-    id: before?.id ?? makeEntityId("reference", generateUlid()),
+    id,
     created_at: before
       ? iso(before.created_at)
       : iso(input.document.createdAt ?? input.document.updatedAt),
@@ -514,10 +591,10 @@ async function writeDocument(
     updated_at: timestamp,
     updated_by: input.connection.created_by_user_id,
   };
-  await upsertNode(nodeRowFromFields("reference", fields), client);
+  await upsertNode(nodeRowFromFields(nodeType, fields), client);
   await appendNodeVersion(client, {
     entityId: String(fields.id),
-    entityType: "reference",
+    entityType: nodeType,
     op: before ? "update" : "create",
     payload: fields,
     txId,
@@ -530,7 +607,7 @@ async function writeDocument(
       by_user: input.connection.created_by_user_id,
       collection_id: input.connection.collection_id,
       workspace_id: input.connection.workspace_id,
-      entity_type: "reference",
+      entity_type: nodeType,
       entity_id: String(fields.id),
       op: before ? "entity.update" : "entity.create",
       before_json: before ? storedFields(before, input.connection.collection_id) : null,
@@ -549,6 +626,56 @@ async function writeDocument(
   return { state: before ? "updated" : "created", txId };
 }
 
+/** Retire one imported record through the normal immutable-history path. */
+async function retireNode(
+  client: PoolClient,
+  input: { connection: ConnectionRow; node: StoredNode; txId: number | null; reason: string },
+): Promise<number> {
+  const txId =
+    input.txId ??
+    (await createChangeset(client, {
+      collectionId: input.connection.collection_id,
+      actor: input.connection.created_by_user_id,
+      source: "import",
+      reason: `Sync ${input.connection.source_name}`,
+      metadata: { connector: input.connection.provider, source_id: input.connection.source_id },
+    }));
+  const timestamp = new Date().toISOString();
+  const before = storedFields(input.node, input.connection.collection_id);
+  const fields = {
+    ...before,
+    lifecycle: "retired",
+    updated_at: timestamp,
+    updated_by: input.connection.created_by_user_id,
+  };
+  await upsertNode(nodeRowFromFields(input.node.node_type, fields), client);
+  await appendNodeVersion(client, {
+    entityId: input.node.id,
+    entityType: input.node.node_type,
+    op: "retire",
+    payload: fields,
+    txId,
+    actor: input.connection.created_by_user_id,
+  });
+  await appendAuditEventRow(
+    {
+      event_id: `evt_${generateUlid()}`,
+      at: timestamp,
+      by_user: input.connection.created_by_user_id,
+      collection_id: input.connection.collection_id,
+      workspace_id: input.connection.workspace_id,
+      entity_type: input.node.node_type,
+      entity_id: input.node.id,
+      op: "lifecycle.transition",
+      before_json: before,
+      after_json: fields,
+      reason: input.reason,
+    },
+    client,
+  );
+  return txId;
+}
+
 async function retireMissing(
   client: PoolClient,
   input: { connection: ConnectionRow; runId: string; txId: number | null },
@@ -563,48 +690,74 @@ async function retireMissing(
     [input.connection.id, input.runId, input.connection.collection_id],
   );
   let txId = input.txId;
-  for (const before of missing.rows) {
-    txId ??= await createChangeset(client, {
-      collectionId: input.connection.collection_id,
-      actor: input.connection.created_by_user_id,
-      source: "import",
-      reason: `Sync ${input.connection.source_name}`,
-      metadata: { connector: input.connection.provider, source_id: input.connection.source_id },
-    });
-    const timestamp = new Date().toISOString();
-    const fields = {
-      ...storedFields(before, input.connection.collection_id),
-      lifecycle: "retired",
-      updated_at: timestamp,
-      updated_by: input.connection.created_by_user_id,
-    };
-    await upsertNode(nodeRowFromFields("reference", fields), client);
-    await appendNodeVersion(client, {
-      entityId: before.id,
-      entityType: "reference",
-      op: "retire",
-      payload: fields,
+  for (const node of missing.rows) {
+    txId = await retireNode(client, {
+      connection: input.connection,
+      node,
       txId,
-      actor: input.connection.created_by_user_id,
+      reason: `Removed from ${input.connection.source_name}`,
     });
-    await appendAuditEventRow(
-      {
-        event_id: `evt_${generateUlid()}`,
-        at: timestamp,
-        by_user: input.connection.created_by_user_id,
-        collection_id: input.connection.collection_id,
-        workspace_id: input.connection.workspace_id,
-        entity_type: "reference",
-        entity_id: before.id,
-        op: "lifecycle.transition",
-        before_json: storedFields(before, input.connection.collection_id),
-        after_json: fields,
-        reason: `Removed from ${input.connection.source_name}`,
-      },
-      client,
-    );
   }
   return { retired: missing.rows.length, txId };
+}
+
+/**
+ * The relations typed documents name between each other, as edges between
+ * their records. A link to a document this source didn't send, to a retired
+ * record, or that its relation's endpoint types forbid is left out; an edge
+ * that already exists isn't added twice.
+ */
+async function writeLinks(
+  client: PoolClient,
+  input: { connection: ConnectionRow; documents: ConnectorDocument[]; txId: number | null },
+): Promise<number | null> {
+  let txId = input.txId;
+  for (const document of input.documents) {
+    for (const link of document.record?.links ?? []) {
+      const relation = RELATION_CATALOG[link.relation as keyof typeof RELATION_CATALOG];
+      if (!relation) continue;
+      const ends = await client.query<{ external_id: string; id: string; node_type: string }>(
+        `SELECT d.external_id, n.id, n.node_type
+           FROM connector_documents d
+           JOIN nodes n ON n.id = d.node_id AND n.lifecycle <> 'retired'
+          WHERE d.connection_id = $1 AND d.external_id = ANY($2::text[])`,
+        [input.connection.id, [document.externalId, link.to]],
+      );
+      const from = ends.rows.find((row) => row.external_id === document.externalId);
+      const to = ends.rows.find((row) => row.external_id === link.to);
+      if (!from || !to || from.id === to.id) continue;
+      const endpoints = (
+        relation as { endpointTypes?: { from?: readonly string[]; to?: readonly string[] } }
+      ).endpointTypes;
+      if (endpoints?.from && !endpoints.from.includes(from.node_type)) continue;
+      if (endpoints?.to && !endpoints.to.includes(to.node_type)) continue;
+      const exists = await client.query(
+        `SELECT 1 FROM edges
+          WHERE from_id = $1 AND to_id = $2 AND edge_type = $3
+            AND COALESCE(lifecycle, 'active') <> 'retired'
+          LIMIT 1`,
+        [from.id, to.id, link.relation],
+      );
+      if (exists.rows.length > 0) continue;
+      txId ??= await createChangeset(client, {
+        collectionId: input.connection.collection_id,
+        actor: input.connection.created_by_user_id,
+        source: "import",
+        reason: `Sync ${input.connection.source_name}`,
+        metadata: { connector: input.connection.provider, source_id: input.connection.source_id },
+      });
+      await createEdge(client, txId, {
+        collectionId: input.connection.collection_id,
+        edgeType: link.relation,
+        fromId: from.id,
+        fromNodeType: from.node_type,
+        toId: to.id,
+        toNodeType: to.node_type,
+        actor: input.connection.created_by_user_id,
+      });
+    }
+  }
+  return txId;
 }
 
 export async function syncConnectorConnection(
@@ -616,7 +769,13 @@ export async function syncConnectorConnection(
     userId?: string;
     fetcher?: ConnectorFetcher;
   },
-): Promise<{ created: number; updated: number; retired: number; unchanged: number }> {
+): Promise<{
+  created: number;
+  updated: number;
+  retired: number;
+  unchanged: number;
+  skipped: number;
+}> {
   providerHandle(input.adapter.provider);
   return runConnectorSync(
     withClient,
@@ -691,7 +850,7 @@ export async function runConnectorSync(
     const documents = await collectDocuments(documentsFor(connection));
     return await withClient(async (client) => {
       const runId = generateUlid();
-      const counts = { created: 0, updated: 0, retired: 0, unchanged: 0 };
+      const counts = { created: 0, updated: 0, retired: 0, unchanged: 0, skipped: 0 };
       let txId: number | null = null;
       await client.query("BEGIN");
       try {
@@ -711,16 +870,19 @@ export async function runConnectorSync(
             409,
           );
         }
+        const blocked = await importPolicyCheck(client, current.collection_id);
         for (const document of documents) {
           const written = await writeDocument(client, {
             connection: current,
             document,
             runId,
             txId,
+            blocked,
           });
           txId = written.txId;
           counts[written.state] += 1;
         }
+        txId = await writeLinks(client, { connection: current, documents, txId });
         const retired = await retireMissing(client, { connection: current, runId, txId });
         counts.retired = retired.retired;
         await client.query(

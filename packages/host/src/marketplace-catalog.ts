@@ -28,7 +28,7 @@ export interface MarketplaceRelease {
   digest: string;
 }
 
-function publicLink(value: unknown): string | undefined {
+export function publicLink(value: unknown): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return;
   const url = new URL(value);
   return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
@@ -81,8 +81,11 @@ export function listingMetadata(value: unknown): MarketplaceRelease["listing"] {
   };
 }
 
+class MissingDownload extends Error {}
+
 async function download(url: string, maximumBytes: number) {
   const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (response.status === 404) throw new MissingDownload("Marketplace file not published.");
   if (!response.ok || !response.body) throw new Error("Marketplace download unavailable.");
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -116,10 +119,23 @@ export async function downloadMarketplaceComponent(release: MarketplaceRelease) 
   return bytes;
 }
 
-async function fetchCatalog(): Promise<MarketplaceRelease[]> {
-  const envelope = JSON.parse(
-    (await download(`${releaseRoot}/catalog.json`, 4 * 1024 * 1024)).toString(),
-  );
+/**
+ * The entries of one signed file of the reviewed catalog release, after
+ * checking that the marketplace's publish workflow signed exactly these bytes.
+ * `missing: "empty"` reads a file the catalog may not publish yet as no entries.
+ */
+export async function signedCatalogEntries(
+  file: string,
+  options: { maximumBytes: number; missing: "throw" | "empty" },
+): Promise<unknown[]> {
+  let bytes: Buffer;
+  try {
+    bytes = await download(`${releaseRoot}/${file}`, options.maximumBytes);
+  } catch (error) {
+    if (error instanceof MissingDownload && options.missing === "empty") return [];
+    throw error;
+  }
+  const envelope = JSON.parse(bytes.toString());
   if (
     typeof envelope.payload !== "string" ||
     envelope.bundle?.dsseEnvelope ||
@@ -134,6 +150,14 @@ async function fetchCatalog(): Promise<MarketplaceRelease[]> {
   });
   const entries = JSON.parse(payload.toString());
   if (!Array.isArray(entries)) throw new Error("Invalid marketplace catalog.");
+  return entries;
+}
+
+async function fetchCatalog(): Promise<MarketplaceRelease[]> {
+  const entries = (await signedCatalogEntries("catalog.json", {
+    maximumBytes: 4 * 1024 * 1024,
+    missing: "throw",
+  })) as (Record<string, unknown> | null)[];
   const seen = new Set<string>();
   const releases: MarketplaceRelease[] = [];
   for (const entry of entries) {
@@ -141,6 +165,7 @@ async function fetchCatalog(): Promise<MarketplaceRelease[]> {
       !entry ||
       typeof entry.publisher !== "string" ||
       typeof entry.description !== "string" ||
+      typeof entry.digest !== "string" ||
       !/^sha256:[a-f0-9]{64}$/.test(entry.digest)
     ) {
       throw new Error("Invalid marketplace listing.");

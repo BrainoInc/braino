@@ -12,6 +12,8 @@ export default [
   route("plugins/directory", "routes/plugins.directory.tsx"),
   route("plugins/marketplace", "routes/plugins.marketplace.tsx"),
   route("plugins/:pluginId", "routes/plugins.$pluginId.tsx"),
+  route("collections/add", "routes/collections.add.tsx"),
+  route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),
   route("times", "routes/times._index.tsx"),
   route("times/:day", "routes/times.$day.tsx"),
   route("masthead.png", "routes/masthead[.]png.ts"),

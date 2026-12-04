@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { type PoolClient, withClient as defaultClientScope } from "@braino/db";
 import { type PluginManifest, pluginConfigurationChoices } from "@braino/plugin-runtime";
 import type { ClientScope } from "./client-scope.js";
+import { listingRecordMap } from "./collection-adding.js";
+import { collectionCatalog } from "./collection-catalog.js";
 import {
   type MarketplaceRelease,
   downloadMarketplaceComponent,
@@ -23,6 +25,8 @@ import {
   requireWorkspacePluginOwner,
 } from "./plugin-installations.js";
 import type { PluginHostConnection } from "./plugin-invocation.js";
+
+type PullPage = (cursor: string | null) => Promise<unknown>;
 import {
   activateWorkspaceModelPlugin,
   listWorkspaceModelPlugins,
@@ -342,6 +346,7 @@ export async function marketplaceAction(
         ...target,
         digest: installation.artifactDigest,
         manifest: installation.manifest,
+        records: await collectionRecords(client, target.collectionId, installation.manifest.id),
       });
     }
     if (intent !== "sync") invalid("Unknown marketplace action.");
@@ -355,4 +360,113 @@ export async function marketplaceAction(
     host: runtime.host,
     encryptionKey: runtime.encryptionKey,
   });
+}
+
+/**
+ * What imports store each record type as in this collection: the map of the
+ * listing it was added from, when that listing is filled by this plugin.
+ * A collection made any other way keeps every document a Reference.
+ */
+async function collectionRecords(client: PoolClient, collectionId: string, pluginId: string) {
+  const found = await client.query<{ listing_id: string | null }>(
+    "SELECT data->>'listing_id' AS listing_id FROM collections WHERE id = $1",
+    [collectionId],
+  );
+  const listingId = found.rows[0]?.listing_id;
+  if (!listingId) return undefined;
+  const { releases } = await collectionCatalog();
+  const listing = releases.find((release) => release.collection.id === listingId)?.collection;
+  return listing?.fillsFrom?.pluginId === pluginId ? listingRecordMap(listing) : undefined;
+}
+
+/**
+ * Connect the app a marketplace collection fills from, in one step: install
+ * its reviewed source plugin when the workspace hasn't (or has an older
+ * release), save the keys and settings the person gave, let the plugin import
+ * into this collection with the listing's map, and run the first import.
+ * Braino's own collections connect through their native integrations instead.
+ */
+export async function connectCollectionApp(
+  withClient: ClientScope,
+  owner: Owner,
+  input: {
+    collectionId: string;
+    secrets: Record<string, string>;
+    configuration: Record<string, string>;
+  },
+  runtime:
+    | { host: PluginHostConnection; encryptionKey: string }
+    | (PullPage & { encryptionKey: string }),
+) {
+  const listingId = await withClient(async (client) => {
+    const found = await client.query<{ listing_id: string | null }>(
+      `SELECT data->>'listing_id' AS listing_id FROM collections
+        WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL`,
+      [input.collectionId, owner.workspaceId],
+    );
+    return found.rows[0]?.listing_id;
+  });
+  const listing = (await collectionCatalog()).releases.find(
+    (release) => release.collection.id === listingId,
+  )?.collection;
+  const pluginId = listing?.fillsFrom?.pluginId;
+  if (!listing || !pluginId || listing.template)
+    invalid("This collection doesn't fill from a marketplace app.", 409);
+  const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
+  if (!release || marketplaceCapability(release.manifest) !== "source.pull")
+    invalid("The app this collection fills from isn't in the marketplace.", 409);
+  const current = (await withClient((client) => listPluginInstallations(client, owner))).find(
+    (installation) => installation.manifest.id === pluginId,
+  );
+  if (!current || current.artifactDigest !== release.digest) {
+    const component = await downloadMarketplaceComponent(release);
+    await withClient((client) => installReviewed(client, owner, release, component, undefined));
+  }
+  const grant = await withClient(async (client) => {
+    const installation = (await listPluginInstallations(client, owner)).find(
+      (i) => i.manifest.id === pluginId,
+    );
+    if (!installation) invalid("The app couldn't be installed.", 409);
+    await configurePluginInstallation(client, {
+      ...owner,
+      installationId: installation.id,
+      secrets: input.secrets,
+      configuration: input.configuration,
+      encryptionKey: runtime.encryptionKey,
+    });
+    return grantPluginCollection(client, {
+      ...owner,
+      installationId: installation.id,
+      collectionId: input.collectionId,
+      digest: installation.artifactDigest,
+      manifest: installation.manifest,
+      records: listingRecordMap(listing),
+    });
+  });
+  return syncPluginCollection(
+    withClient,
+    grant,
+    typeof runtime === "function"
+      ? runtime
+      : { host: runtime.host, encryptionKey: runtime.encryptionKey },
+  );
+}
+
+/**
+ * What a marketplace collection's app needs before it can connect: the
+ * settings and keys its source plugin asks for. Null for a collection that
+ * doesn't fill from a marketplace app, or whose app isn't listed now.
+ */
+export async function collectionAppNeeds(listing: {
+  template?: string;
+  fillsFrom?: { pluginId: string };
+}) {
+  if (listing.template || !listing.fillsFrom) return null;
+  const pluginId = listing.fillsFrom.pluginId;
+  const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
+  if (!release || marketplaceCapability(release.manifest) !== "source.pull") return null;
+  return {
+    settings: fields(release.manifest.configurationSchema),
+    secrets: fields(release.manifest.secretSchema),
+  };
 }
