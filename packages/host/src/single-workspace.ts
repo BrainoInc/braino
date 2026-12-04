@@ -120,3 +120,20 @@ export async function initializeSingleWorkspace(
     throw error;
   }
 }
+
+/**
+ * Whether a workspace is one person's own rather than a team's
+ * (workspaces.personal_user_id): `braino connect` sets Braino up for every
+ * project of a personal workspace, and for the project it runs in, in files
+ * the team commits, for a team's.
+ */
+export async function isPersonalWorkspace(
+  client: PoolClient,
+  workspaceId: string,
+): Promise<boolean> {
+  const found = await client.query<{ personal: boolean }>(
+    "SELECT personal_user_id IS NOT NULL AS personal FROM workspaces WHERE id = $1",
+    [workspaceId],
+  );
+  return found.rows[0]?.personal ?? false;
+}

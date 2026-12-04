@@ -15,7 +15,11 @@ const PACKAGE_NAMES = [
 const root = resolve(import.meta.dirname, "..");
 const releaseDir = resolve(process.argv[2] ?? resolve(root, "release-packages"));
 const { version } = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-const tarballs = PACKAGE_NAMES.map((name) => resolve(releaseDir, `braino-${name}-${version}.tgz`));
+const tarballs = [
+  ...PACKAGE_NAMES.map((name) => resolve(releaseDir, `braino-${name}-${version}.tgz`)),
+  // `braino connect`, which hosted Braino installs from the release too.
+  resolve(releaseDir, `braino-${version}.tgz`),
+];
 const smokeDir = mkdtempSync(resolve(tmpdir(), "braino-package-smoke-"));
 
 try {
@@ -42,7 +46,7 @@ try {
     [
       "--input-type=module",
       "--eval",
-      `await Promise.all(${JSON.stringify([...PACKAGE_NAMES.map((name) => `@braino/${name}`), "@braino/db/schema", "@braino/db/test-support", "@braino/host/model-plugins", "@braino/shared/i18n"])}.map((name) => import(name)))`,
+      `await Promise.all(${JSON.stringify([...PACKAGE_NAMES.map((name) => `@braino/${name}`), "@braino/db/schema", "@braino/db/test-support", "@braino/host/model-plugins", "@braino/shared/i18n", "braino", "braino/agents", "braino/hook.mjs"])}.map((name) => import(name)))`,
     ],
     { cwd: smokeDir, encoding: "utf8" },
   );

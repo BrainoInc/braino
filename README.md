@@ -101,6 +101,17 @@ tokens, and binds every grant to this exact MCP resource. Its PostgreSQL databas
 is the only token store: credentials, MCP requests, and workspace records never
 pass through Braino production or another installation.
 
+Coding agents connect with one command, shown on the **Agent access** page:
+`npx braino connect <workspace> --host <this instance's origin>`. It signs in
+once through the browser (the OAuth device authorization grant at `/device`),
+then adds Braino's MCP server and hook to Claude Code, Codex, Cursor, VS Code
+and Gemini CLI: in the project it runs in, in files a team commits, or, for a
+personal workspace, in the person's own settings for every project. The hook
+script ships in the same `braino` package and is served at
+`/agents/braino-hook.mjs`. The hook names the agent it briefs; an agent that
+connects over MCP without a briefing in the last day is asked, in the server's
+instructions, to tell its person to set the hook up.
+
 The endpoint serves a stable profile, deterministic briefs and search, record
 reads, feedback, and atomic changesets without requiring a model provider. MCP
 clients that do not support OAuth can instead create a named personal access

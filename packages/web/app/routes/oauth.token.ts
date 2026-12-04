@@ -2,6 +2,7 @@ import { withClient } from "@braino/db";
 import {
   McpOauthError,
   exchangeMcpOauthAuthorizationCode,
+  pollMcpDeviceAuthorization,
   refreshMcpOauthTokens,
 } from "@braino/host";
 import { mcpResource } from "~/lib/public-origin.server";
@@ -10,6 +11,8 @@ import {
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
+
+const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 function value(form: FormData, name: string): string {
   const found = form.get(name);
@@ -36,6 +39,19 @@ export async function action({ request }: { request: Request }) {
     const form = await readBoundedUrlEncodedForm(request, MAX_FORM_BODY_BYTES);
     const grantType = value(form, "grant_type");
     const clientId = value(form, "client_id");
+    // A device's tokens are for this instance's MCP server: the command that
+    // polls names no resource (RFC 8628 has none).
+    if (grantType === DEVICE_CODE_GRANT) {
+      return response(
+        await withClient((client) =>
+          pollMcpDeviceAuthorization(client, {
+            deviceCode: value(form, "device_code"),
+            clientId,
+            resource: mcpResource(request),
+          }),
+        ),
+      );
+    }
     const resource = value(form, "resource");
     if (resource !== mcpResource(request)) {
       throw new McpOauthError("invalid_target", "resource must be this instance's /mcp URL");
