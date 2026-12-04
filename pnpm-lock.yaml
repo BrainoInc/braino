@@ -177,6 +177,9 @@ importers:
       lucide-react:
         specifier: 0.469.0
         version: 0.469.0(react@19.3.1)
+      opentype.js:
+        specifier: 2.0.0
+        version: 2.0.0
       pg:
         specifier: ^8.13.1
         version: 8.23.1
@@ -1746,6 +1749,10 @@ packages:
   on-headers@1.1.0:
     resolution: {integrity: sha512-737ZY3yNnXy37FHkQxPzt4UZ2UWPWiCZWLvFZ4fu5cueciegX0zGPnrlY6bwRg4FdQOe9YU8MkmJwGhoMybl8A==}
     engines: {node: '>= 0.8'}
+
+  opentype.js@2.0.0:
+    resolution: {integrity: sha512-kCyjv6xdDY1W/jLWZ/L3QhhTlKUqDZMQ5+Jdlw12b3dXkKNpYBqqlMMj0YDQPShWFTMwgZI1hG14kN3XUDSg/A==}
+    hasBin: true
 
   p-map@7.1.1:
     resolution: {integrity: sha512-6Lh3jQPLthYujSrlw6ccWXBGZTkoTCz27Hd92g79LH/kjAbgoEu0t442cCCNbegPSJsA0lwDX8z0bcKtkpA32g==}
@@ -3587,6 +3594,8 @@ snapshots:
 
   on-headers@1.1.0:
     optional: true
+
+  opentype.js@2.0.0: {}
 
   p-map@7.1.1: {}
 

@@ -16,6 +16,7 @@ export default [
   route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),
   route("times", "routes/times._index.tsx"),
   route("times/:day", "routes/times.$day.tsx"),
+  route("masthead.png", "routes/masthead[.]png.ts"),
   route("api/v1/senor-braino.json", "routes/api.v1.senor-braino[.]json.ts"),
   route("collaborators", "routes/collaborators.tsx"),
   route("forgot-password", "routes/forgot-password.tsx"),
