@@ -69,6 +69,7 @@ jobs:
           pnpm --filter @braino/index pack --pack-destination "$GITHUB_WORKSPACE/release-packages"
           pnpm --filter @braino/host pack --pack-destination "$GITHUB_WORKSPACE/release-packages"
           pnpm --filter @braino/connector-plugins pack --pack-destination "$GITHUB_WORKSPACE/release-packages"
+          pnpm --filter braino pack --pack-destination "$GITHUB_WORKSPACE/release-packages"
       - name: Verify the release packages install together
         run: node scripts/verify-release-packages.mjs release-packages
 

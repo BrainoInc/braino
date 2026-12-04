@@ -23,15 +23,16 @@
     "@braino/ui": "workspace:*",
     "@react-router/express": "7.18.5",
     "@react-router/node": "7.18.5",
+    "braino": "workspace:*",
     "country-flag-icons": "1.6.20",
     "express": "4.22.3",
+    "isbot": "^5",
     "lucide-react": "0.469.0",
     "opentype.js": "2.0.0",
     "pg": "^8.13.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router": "7.18.5",
-    "isbot": "^5"
+    "react-router": "7.18.5"
   },
   "devDependencies": {
     "@react-router/dev": "7.18.5",

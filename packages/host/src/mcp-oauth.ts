@@ -443,3 +443,192 @@ export async function refreshMcpOauthTokens(
     });
   });
 }
+
+// The device authorization grant (RFC 8628), for a command that can't take a
+// redirect, as `braino connect` (the braino package) signs in: it starts one
+// here, shows its person the short user code, and polls the token endpoint
+// while the person allows it at /device. A device code signs in once.
+
+const DEVICE_CODE_PREFIX = "braino_dc_";
+const DEVICE_CODE_TTL_SECONDS = 15 * 60;
+const DEVICE_POLL_INTERVAL_SECONDS = 5;
+/** No vowels, so a code never spells a word; no letters read as digits. */
+const USER_CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
+
+export type McpDeviceStatus = "pending" | "approved" | "denied" | "expired";
+
+function userCode(): string {
+  const letters = [...randomBytes(8)].map(
+    (byte) => USER_CODE_LETTERS[byte % USER_CODE_LETTERS.length],
+  );
+  return `${letters.slice(0, 4).join("")}-${letters.slice(4).join("")}`;
+}
+
+/** A user code as a person may type it: any case, with or without its dash. */
+function normalUserCode(value: string): string {
+  const letters = value.toUpperCase().replace(/[^A-Z]/g, "");
+  return `${letters.slice(0, 4)}-${letters.slice(4)}`;
+}
+
+export async function startMcpDeviceAuthorization(
+  client: PoolClient,
+  input: { clientId: string },
+): Promise<{ deviceCode: string; userCode: string; expiresIn: number; interval: number }> {
+  const oauthClient = await getMcpOauthClient(client, input.clientId);
+  if (!oauthClient) throw new McpOauthError("invalid_client", "unknown client_id");
+  const deviceCode = opaque(DEVICE_CODE_PREFIX);
+  const code = userCode();
+  await client.query(
+    `INSERT INTO oauth_device_authorizations (device_code, user_code, client_id, scope, expires_at)
+     VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
+    [digest(deviceCode), code, input.clientId, MCP_OAUTH_SCOPE, DEVICE_CODE_TTL_SECONDS],
+  );
+  return {
+    deviceCode,
+    userCode: code,
+    expiresIn: DEVICE_CODE_TTL_SECONDS,
+    interval: DEVICE_POLL_INTERVAL_SECONDS,
+  };
+}
+
+/** What a person sees when they enter a user code: which client asks, and where it stands. */
+export async function getMcpDeviceAuthorization(
+  client: PoolClient,
+  code: string,
+): Promise<{ clientName: string; status: McpDeviceStatus } | null> {
+  const found = await client.query<{
+    client_name: string | null;
+    status: "pending" | "approved" | "denied";
+    expired: boolean;
+  }>(
+    `SELECT c.client_name, d.status, d.expires_at <= now() AS expired
+       FROM oauth_device_authorizations d
+       JOIN oauth_clients c ON c.client_id = d.client_id
+      WHERE d.user_code = $1`,
+    [normalUserCode(code)],
+  );
+  const row = found.rows[0];
+  if (!row) return null;
+  return {
+    clientName: row.client_name ?? "MCP client",
+    status: row.status === "pending" && row.expired ? "expired" : row.status,
+  };
+}
+
+/** The person allows, or refuses, the client that showed them the code, for their workspace. */
+export async function decideMcpDeviceAuthorization(
+  client: PoolClient,
+  input: { userCode: string; userId: string; workspaceId: string; allow: boolean },
+): Promise<void> {
+  const membership = await client.query<{ role: WorkspaceRole }>(
+    "SELECT role FROM workspace_users WHERE workspace_id = $1 AND user_id = $2",
+    [input.workspaceId, input.userId],
+  );
+  const role = membership.rows[0]?.role;
+  if (!role) throw new McpOauthError("access_denied", "workspace membership is required");
+  const decided = await client.query(
+    input.allow
+      ? `UPDATE oauth_device_authorizations
+            SET status = 'approved', user_id = $2,
+                granted_workspace_ids = ARRAY[$3]::text[],
+                granted_workspace_roles = $4::jsonb,
+                granted_workspace_write_types = $5::jsonb
+          WHERE user_code = $1 AND status = 'pending' AND expires_at > now()
+          RETURNING user_code`
+      : `UPDATE oauth_device_authorizations SET status = 'denied', user_id = $2
+          WHERE user_code = $1 AND status = 'pending' AND expires_at > now()
+          RETURNING user_code`,
+    input.allow
+      ? [
+          normalUserCode(input.userCode),
+          input.userId,
+          input.workspaceId,
+          JSON.stringify({ [input.workspaceId]: role }),
+          JSON.stringify({ [input.workspaceId]: role === "reader" ? [] : ["*"] }),
+        ]
+      : [normalUserCode(input.userCode), input.userId],
+  );
+  if (decided.rows.length === 0) {
+    throw new McpOauthError("invalid_grant", "the code is unknown, expired or already used");
+  }
+}
+
+/**
+ * One poll of the token endpoint: the tokens once the person allowed the
+ * client, bound to `resource`; otherwise an McpOauthError whose code is the
+ * RFC 8628 answer (authorization_pending, slow_down, access_denied,
+ * expired_token).
+ */
+export async function pollMcpDeviceAuthorization(
+  client: PoolClient,
+  input: { deviceCode: string; clientId: string; resource: string },
+): Promise<McpOauthTokens> {
+  assertResource(input.resource);
+  // The poll is remembered even when it answers "not yet", so the refusal is
+  // returned from the transaction and thrown once it commits.
+  const answer = await transaction(client, async (): Promise<McpOauthTokens | McpOauthError> => {
+    const found = await client.query<{
+      client_id: string;
+      client_name: string | null;
+      status: "pending" | "approved" | "denied";
+      user_id: string | null;
+      workspace_id: string | null;
+      role: WorkspaceRole | null;
+      expired: boolean;
+      too_soon: boolean;
+    }>(
+      `SELECT d.client_id, c.client_name, d.status, d.user_id,
+              d.granted_workspace_ids[1] AS workspace_id, wu.role,
+              d.expires_at <= now() AS expired,
+              coalesce(d.last_polled_at > now() - make_interval(secs => $2), false) AS too_soon
+         FROM oauth_device_authorizations d
+         JOIN oauth_clients c ON c.client_id = d.client_id
+         LEFT JOIN workspace_users wu
+           ON wu.user_id = d.user_id AND wu.workspace_id = d.granted_workspace_ids[1]
+        WHERE d.device_code = $1
+        FOR UPDATE OF d`,
+      [digest(input.deviceCode), DEVICE_POLL_INTERVAL_SECONDS],
+    );
+    const row = found.rows[0];
+    if (!row || row.client_id !== input.clientId) {
+      return new McpOauthError("invalid_grant", "device_code is unknown or already used");
+    }
+    if (row.expired) return new McpOauthError("expired_token", "the device code expired");
+    if (row.status === "denied") {
+      return new McpOauthError("access_denied", "the person declined this sign-in");
+    }
+    const waiting = row.status === "pending" || !row.user_id || !row.workspace_id || !row.role;
+    if (row.too_soon || waiting) {
+      await client.query(
+        "UPDATE oauth_device_authorizations SET last_polled_at = now() WHERE device_code = $1",
+        [digest(input.deviceCode)],
+      );
+      return row.too_soon
+        ? new McpOauthError("slow_down", "poll less often")
+        : new McpOauthError("authorization_pending", "the person hasn't answered yet");
+    }
+    await client.query("DELETE FROM oauth_device_authorizations WHERE device_code = $1", [
+      digest(input.deviceCode),
+    ]);
+    return insertTokenPair(client, {
+      clientId: row.client_id,
+      clientName: row.client_name ?? "MCP client",
+      userId: row.user_id as string,
+      workspaceId: row.workspace_id as string,
+      role: row.role as WorkspaceRole,
+      resource: input.resource,
+    });
+  });
+  if (answer instanceof McpOauthError) throw answer;
+  return answer;
+}
+
+/**
+ * Revoke an access or refresh token (RFC 7009): whichever it is, and nothing
+ * for a token Braino doesn't know, which the caller can't tell apart.
+ */
+export async function revokeMcpOauthToken(client: PoolClient, token: string): Promise<void> {
+  const id = digest(token);
+  await client.query("UPDATE oauth_access_tokens SET revoked = true WHERE token = $1", [id]);
+  await client.query("UPDATE oauth_refresh_tokens SET revoked = true WHERE token = $1", [id]);
+}

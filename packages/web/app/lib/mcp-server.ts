@@ -4,8 +4,11 @@ import {
   type McpPrincipal,
   applyChangeset,
   createWorkspaceBrief,
+  hookAgent,
   recordBriefFeedback,
+  recordHookBriefing,
   searchWorkspaceRecords,
+  unbriefedHookNote,
 } from "@braino/host";
 
 type RpcId = string | number | null;
@@ -298,10 +301,24 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
   throw new Error(`Unknown tool: ${name}`);
 }
 
+/** What the request around a message says: how to ask for sign-in, this instance's origin, and the hook's agent. */
+export interface McpRequestContext {
+  challenge?: string;
+  /** This instance's public origin; without it, initialize reads nothing from the database. */
+  origin?: string;
+  /** The agent the Braino hook names (x-braino-agent), when the hook calls. */
+  agent?: string | null;
+}
+
 export async function handleMcpMessage(
   message: RpcMessage,
   principal: McpPrincipal | null,
-  authenticationChallenge = 'Bearer error="invalid_token", error_description="Sign in to this Braino instance"',
+  {
+    challenge:
+      authenticationChallenge = 'Bearer error="invalid_token", error_description="Sign in to this Braino instance"',
+    origin,
+    agent,
+  }: McpRequestContext = {},
 ) {
   const id = message.id ?? null;
   if (message.jsonrpc !== "2.0" || typeof message.method !== "string") {
@@ -310,6 +327,17 @@ export async function handleMcpMessage(
   if (message.id === undefined) return null;
   if (message.method === "initialize") {
     const params = object(message.params ?? {});
+    // An agent the Braino hook hasn't briefed lately is asked to tell its person.
+    const note =
+      principal && origin
+        ? await withClient((client) =>
+            unbriefedHookNote(client, {
+              userId: principal.userId,
+              clientName: principal.label ?? "",
+              origin,
+            }),
+          ).catch(() => null)
+        : null;
     return {
       jsonrpc: "2.0",
       id,
@@ -318,6 +346,7 @@ export async function handleMcpMessage(
           typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "Braino", version: process.env.BRAINO_VERSION ?? "local" },
+        ...(note ? { instructions: note } : {}),
       },
     };
   }
@@ -340,6 +369,13 @@ export async function handleMcpMessage(
     try {
       const params = object(message.params);
       const name = string(params.name, "tool name");
+      // The hook briefs over braino_brief, naming its agent: it is briefing.
+      const briefed = name === "braino_brief" ? hookAgent(agent) : null;
+      if (briefed) {
+        await withClient((client) =>
+          recordHookBriefing(client, { userId: principal.userId, agent: briefed }),
+        );
+      }
       const result = await callTool(name, params.arguments, principal);
       return { jsonrpc: "2.0", id, result };
     } catch (error) {

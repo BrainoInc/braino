@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The Braino hook: one script that briefs an agent before it acts, for Claude
-// Code, Codex and Gemini CLI, GitHub Copilot and Cursor. Served at
-// /agents/braino-hook.mjs; a project keeps it at .braino/hook.mjs and names it in
+// Code, Codex and Gemini CLI, GitHub Copilot and Cursor. It ships in the
+// braino package, which `braino connect` is (./connect.mjs), and every Braino
+// serves it at /agents/braino-hook.mjs; a project keeps it at .braino/hook.mjs and names it in
 // its client's hooks (lib/braino-hook-install.ts): Claude Code, Codex and Gemini
 // CLI run `node .braino/hook.mjs`, and their events name themselves; Copilot runs
 // `node .braino/hook.mjs copilot <event>`, since its events don't; Cursor runs
@@ -14,6 +15,9 @@
 //     a resumed or compacted thread keeps its answer); then the workspace's
 //     standing orders, with what changed since the last session started from
 //     this project; on Copilot, a brief about the task it started with.
+//   A model report (Claude Code's SessionStart/PostModelSwitch, Gemini CLI's
+//     BeforeModel): remembered for this session and named on later brief calls,
+//     so Braino can price saved input at the coding model's rate.
 //   A prompt (UserPromptSubmit in Claude Code and Codex, BeforeAgent in
 //     Gemini CLI): the reminder line, then a brief about the prompt.
 //   A file (PreToolUse on Edit, Write or MultiEdit in Claude Code and Codex;
@@ -85,18 +89,19 @@
 // Codex and Gemini CLI, additionalContext (a stop's decision and reason) for
 // Copilot, additional_context (a stop's followup_message) for Cursor. Without a
 // token (the file stays out of git, so a fresh clone has none), or with one
-// Braino refuses (revoked, or a project token from before hook tokens), it tells
-// the agent to get its person's from Braino's braino_hook_token, at session start
-// and after the reminder on a prompt. Anything that fails, including the
+// Braino refuses (revoked, or a project token from before hook tokens), it sends
+// the user to the authenticated hook-token page, at session start and after the
+// reminder on a prompt. Anything that fails, including the
 // deadline, fails open: whatever of the two came; exit 0 either way. No
 // dependencies; Node 18 or later.
 //
 // What leaves the machine: the workspace's handle, when the last session
 // started and which copy of this script runs (its fingerprint), at a
 // session's start; the first 2,000 characters of a prompt, before it; the
-// path of a file, before it changes; the first 2,000 characters of a commit
-// message and the paths it stages, when the gate stops it; each with the
-// token, and nothing else. Without the token, only the workspace's handle and
+// path of a file, before it changes; the coding model id when the client
+// exposes it, and which agent runs the hook (`agentOf`); the first 2,000
+// characters of a commit message and the paths it stages, when the gate
+// stops it; each with the token, and nothing else. Without the token, only the workspace's handle and
 // the fingerprint, for the instructions of a session's start. The commit
 // stamp sends nothing: its line leaves with the commits, by git, when they
 // are pushed.
@@ -109,10 +114,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -129,6 +135,10 @@ const FILE_BRIEF_TTL_MS = 30 * 60_000;
 /** The SessionStart sources that go on with a thread rather than start one. */
 const RESUMED_SOURCES = new Set(["resume", "compact"]);
 const PROMPT_EVENTS = new Set(["UserPromptSubmit", "BeforeAgent"]);
+/** Kept in sync with AGENT_MODEL_HEADER in lib/authoring-source.server.ts. */
+const AGENT_MODEL_HEADER = "x-braino-agent-model";
+/** Kept in sync with HOOK_AGENT_HEADER in @braino/host (hook-briefings.ts). */
+const HOOK_AGENT_HEADER = "x-braino-agent";
 /** The tools whose use changes a file, by the names Copilot and Cursor give them. */
 const EDIT_TOOLS = /edit|write|create|replace|patch/i;
 /** Two runs of one session's start within this long are one start. */
@@ -193,48 +203,120 @@ function readWorkspaceUrl(text) {
   }
 }
 
-/** The project's workspace: the URL in its .braino/workspace. */
-export function readProjectWorkspace(cwd) {
+/**
+ * The project's workspace: the URL in its .braino/workspace, or else in the
+ * person's own (~/.braino/workspace), which `braino connect` saves for a
+ * personal workspace so every project uses it. The project is still the
+ * folder the agent works in, not the home folder.
+ */
+export function readProjectWorkspace(cwd, home = homedir()) {
   const found = findUp(cwd, [join(".braino", "workspace")]);
-  if (!found) return null;
+  const own = join(home, ".braino", "workspace");
+  const path = found && found.dir !== resolve(home) ? found.path : existsSync(own) ? own : null;
+  if (!path) return null;
   let saved = "";
   try {
-    saved = readFileSync(found.path, "utf8");
+    saved = readFileSync(path, "utf8");
   } catch {
     /* read as no URL */
   }
-  return { root: found.dir, ...readWorkspaceUrl(saved) };
+  const root = path === own ? resolve(cwd) : found.dir;
+  return { root, ...readWorkspaceUrl(saved) };
 }
 
-/** The token saved at .braino/hook-tokens.json, for the workspace or the only one. */
-export function readHookToken(cwd, workspace) {
-  const found = findUp(cwd, [join(".braino", "hook-tokens.json")]);
-  if (!found) return null;
+/** The tokens a .braino/hook-tokens.json holds, by workspace handle. */
+function readTokens(path) {
   try {
-    const entries = Object.entries(JSON.parse(readFileSync(found.path, "utf8")));
-    const named = entries.find(([key]) => key === workspace);
-    const [, token] = named ?? (entries.length === 1 ? entries[0] : []);
-    return typeof token === "string" && token ? token : null;
+    return Object.entries(JSON.parse(readFileSync(path, "utf8"))).filter(
+      ([, token]) => typeof token === "string" && token,
+    );
   } catch {
-    return null;
+    return [];
   }
 }
 
+/** The token saved at the project's .braino/hook-tokens.json, for the workspace or the only one. */
+export function readHookToken(cwd, workspace, home = homedir()) {
+  const found = findUp(cwd, [join(".braino", "hook-tokens.json")]);
+  if (!found || found.dir === resolve(home)) return null;
+  const entries = readTokens(found.path);
+  const [, token] =
+    entries.find(([key]) => key === workspace) ?? (entries.length === 1 ? entries[0] : []);
+  return token ?? null;
+}
+
+/**
+ * The token `braino connect` saved for the workspace in the person's own
+ * ~/.braino/hook-tokens.json, once per computer: only the workspace's own,
+ * since it holds one for each workspace they connected.
+ */
+export function readOwnHookToken(workspace, home = homedir()) {
+  if (!workspace) return null;
+  const [, token] =
+    readTokens(join(home, ".braino", "hook-tokens.json")).find(([key]) => key === workspace) ?? [];
+  return token ?? null;
+}
+
 export function resolveConfig(env, cwd) {
-  const project = readProjectWorkspace(cwd);
+  const home = env.BRAINO_HOME || homedir();
+  const project = readProjectWorkspace(cwd, home);
   const workspace = env.BRAINO_WORKSPACE || project?.workspace || null;
   return {
     root: project?.root ?? resolve(cwd),
     origin: (env.BRAINO_ORIGIN || project?.origin || DEFAULT_ORIGIN).replace(/\/+$/, ""),
     workspace,
-    // The saved token first: it is the one braino_hook_token gave the agent.
-    token: readHookToken(cwd, workspace) || env.BRAINO_TOKEN || env.BRAINO_ACCESS || null,
+    // The project's saved token first: the user installs it from Braino's
+    // hook-token page. Then the environment's, which a cloud agent's settings
+    // keep; then the one `braino connect` saved for this computer.
+    token:
+      readHookToken(cwd, workspace, home) ||
+      env.BRAINO_TOKEN ||
+      env.BRAINO_ACCESS ||
+      readOwnHookToken(workspace, home) ||
+      null,
     timeoutMs: Number(env.BRAINO_HOOK_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
     budget: Number(env.BRAINO_BRIEF_BUDGET) || PROMPT_BUDGET,
   };
 }
 
+// Where the person connects this computer: `braino connect`, on the
+// workspace's agents page, makes the computer's token.
+function hookTokenInstallUrl(config) {
+  return config.workspace
+    ? `${config.origin}/workspaces/${encodeURIComponent(config.workspace)}/agent?run=local`
+    : `${config.origin}/agents/connect?run=local`;
+}
+
+function hookTokenInstallMessage(config, reason) {
+  return `${reason}: ask the user to connect this computer at ${hookTokenInstallUrl(config)}; never ask them to paste a token into chat. The hook briefs you from the next prompt on.`;
+}
+
 const text = (value) => (typeof value === "string" ? value : "");
+
+/**
+ * The agent running the hook, so Braino knows which of a person's agents it
+ * briefs (@braino/host hook-briefings.ts): Cursor and Copilot by the word their
+ * settings pass the script; Gemini CLI and Claude Code by the folder each puts
+ * in a hook's environment (Gemini CLI sets Claude Code's too); and Codex, the
+ * other agent whose settings run the script bare, by neither.
+ */
+export function agentOf(client, env) {
+  if (client === "cursor" || client === "copilot") return client;
+  if (env.GEMINI_PROJECT_DIR) return "gemini";
+  if (env.CLAUDE_PROJECT_DIR) return "claude-code";
+  return "codex";
+}
+
+/** A provider model id that is safe to remember and put in one HTTP header. */
+function modelName(value) {
+  const model = text(value).trim();
+  return /^[a-z0-9][a-z0-9._:/@+-]{0,199}$/i.test(model) ? model : null;
+}
+
+/** The model fields exposed by model-aware clients and lifecycle events. */
+function modelIn(raw) {
+  return modelName(raw.to_model ?? raw.llm_request?.model ?? raw.model);
+}
 
 /** The path a tool's arguments name, as an object or a JSON string of one. */
 function pathIn(args) {
@@ -252,7 +334,7 @@ function pathIn(args) {
 
 /**
  * One client's event as the hook acts on it, or null for one it leaves be:
- * `kind` is session, prompt, file, stop, prompt-seen or tool (both Cursor's),
+ * `kind` is model, session, prompt, file, stop, prompt-seen or tool (both Cursor's),
  * with the session (`session`), the turn (`turn`, Cursor's generation),
  * whether a start resumes a thread (`resumed`), the prompt (`prompt`), the
  * file a tool changed or is about to (`path`), and whether a stop is one the
@@ -262,7 +344,11 @@ function pathIn(args) {
 export function readEvent(raw, client = null, named = null) {
   if (!raw || typeof raw !== "object") return null;
   const roots = Array.isArray(raw.workspace_roots) ? raw.workspace_roots : [];
-  const base = { cwd: text(raw.cwd) || text(roots[0]) || null };
+  const model = modelIn(raw);
+  const base = {
+    cwd: text(raw.cwd) || text(roots[0]) || null,
+    ...(model ? { model } : {}),
+  };
   if (client === "copilot") {
     const session = text(raw.sessionId ?? raw.session_id) || null;
     if (named === "sessionStart") {
@@ -321,6 +407,9 @@ export function readEvent(raw, client = null, named = null) {
   if (raw.cursor_version) return null;
   const name = text(raw.hook_event_name);
   const session = text(raw.session_id) || null;
+  if (name === "PostModelSwitch" || name === "BeforeModel") {
+    return model ? { ...base, kind: "model", session } : null;
+  }
   if (name === "SessionStart") {
     return { ...base, kind: "session", session, resumed: RESUMED_SOURCES.has(text(raw.source)) };
   }
@@ -419,6 +508,28 @@ function keptPrompt(event) {
     return kept.turn === event.turn ? text(kept.prompt) : "";
   } catch {
     return "";
+  }
+}
+
+/** Remember and recall the model only within the client session that named it. */
+function rememberModel(event) {
+  if (!event.session || !event.model) return;
+  try {
+    const file = noteFile("model", event.session);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, event.model);
+  } catch {
+    /* later briefs stay token-only */
+  }
+}
+
+function rememberedModel(event) {
+  if (event.model) return event.model;
+  if (!event.session) return null;
+  try {
+    return modelName(readFileSync(noteFile("model", event.session), "utf8"));
+  } catch {
+    return null;
   }
 }
 
@@ -579,7 +690,7 @@ export async function gateCommit(messageFile, env = process.env, cwd = process.c
   if (!config.token || !config.workspace) {
     return {
       pass: false,
-      say: `Braino's commit gate stopped this commit: it shows no Braino brief, and the gate can't brief you without ${config.workspace ? "a token" : "the project's workspace"}. ${config.workspace ? `Call braino_hook_token for ${config.workspace} and save the token as it says, or set BRAINO_TOKEN` : "Save the workspace's URL in .braino/workspace"}, then commit again. To turn the gate off here, delete .git/hooks/commit-msg.`,
+      say: `Braino's commit gate stopped this commit: it shows no Braino brief, and the gate can't brief you without ${config.workspace ? "a token" : "the project's workspace"}. ${config.workspace ? `Ask the user to install one from ${hookTokenInstallUrl(config)}; never ask them to paste it into chat` : "Save the workspace's URL in .braino/workspace"}, then commit again. To turn the gate off here, delete .git/hooks/commit-msg.`,
     };
   }
   const staged = (git(cwd, "diff", "--cached", "--name-only") ?? "")
@@ -600,7 +711,7 @@ export async function gateCommit(messageFile, env = process.env, cwd = process.c
   if (fetched?.refused) {
     return {
       pass: false,
-      say: `Braino's commit gate stopped this commit: Braino refused its token. Call braino_hook_token for ${config.workspace}, save the token as it says, then commit again.`,
+      say: `Braino's commit gate stopped this commit: Braino refused its token. Ask the user to install one from ${hookTokenInstallUrl(config)}; never ask them to paste it into chat, then commit again.`,
     };
   }
   const brief = fetched?.text ?? null;
@@ -791,7 +902,7 @@ const OPEN_BRAINO_INSTRUCTIONS =
  * that contract so the same client script works against hosted and self-hosted
  * Braino instances.
  */
-async function fetchMcpBrief(url, config, token, signal) {
+async function fetchMcpBrief(url, config, token, signal, model = null) {
   if (!token) return null;
   const parsed = new URL(url);
   const isBrief = parsed.pathname === "/api/v1/brief.json";
@@ -811,6 +922,8 @@ async function fetchMcpBrief(url, config, token, signal) {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
       "Content-Type": "application/json",
+      ...(model ? { [AGENT_MODEL_HEADER]: model } : {}),
+      ...(config.agent ? { [HOOK_AGENT_HEADER]: config.agent } : {}),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -835,12 +948,17 @@ async function fetchMcpBrief(url, config, token, signal) {
 }
 
 /** GET a text, with the token when one is given. */
-async function fetchText(url, config, token) {
+async function fetchText(url, config, token, model = null) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), Accept: "text/plain" },
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(model ? { [AGENT_MODEL_HEADER]: model } : {}),
+        ...(token && config.agent ? { [HOOK_AGENT_HEADER]: config.agent } : {}),
+        Accept: "text/plain",
+      },
       redirect: "manual",
       signal: controller.signal,
     });
@@ -849,11 +967,15 @@ async function fetchText(url, config, token) {
       const text = (await res.text()).trim();
       if (text) return { text };
     }
+    // Braino failed to answer: the agent gets the reminder alone. Its MCP
+    // server is for a Braino with no such route (Open Braino), and refuses a
+    // hook token, which would read as a token to replace.
+    if (res.status >= 500) return null;
     const parsed = new URL(url);
-    if (parsed.pathname === INSTRUCTIONS_PATH && config.token?.startsWith("braino_at_")) {
+    if (parsed.pathname === INSTRUCTIONS_PATH && /^[a-z][a-z0-9]*_at_/i.test(config.token || "")) {
       return { text: OPEN_BRAINO_INSTRUCTIONS };
     }
-    return await fetchMcpBrief(url, config, token, controller.signal);
+    return await fetchMcpBrief(url, config, token, controller.signal, model);
   } finally {
     clearTimeout(timer);
   }
@@ -865,7 +987,7 @@ async function ask(request, event, config) {
   if (cache && freshInCache(cache)) return { cached: true };
   let fetched = null;
   try {
-    fetched = await fetchText(request.url, config, config.token);
+    fetched = await fetchText(request.url, config, config.token, rememberedModel(event));
   } catch (error) {
     process.stderr.write(
       `Braino hook: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -914,7 +1036,8 @@ export async function main(
   }
   const event = readEvent(raw, client, named);
   if (!event) return null;
-  const config = resolveConfig(env, event.cwd ?? cwd);
+  const config = { ...resolveConfig(env, event.cwd ?? cwd), agent: agentOf(client, env) };
+  rememberModel(event);
   const plan = planFor(event, config);
   if (!plan) return null;
   // What Braino tells the agent at this event leads, whatever else comes.
@@ -929,13 +1052,9 @@ export async function main(
       [...(await leads).map((lead) => lead?.text), ...context].filter(Boolean).join("\n\n"),
     );
   if (plan.requests.length === 0) return output();
-  // Without a token Braino takes, the agent gets its person's from braino_hook_token.
+  // Without a token Braino takes, the user installs one outside model context.
   const askForToken = (why) =>
-    event.kind === "file"
-      ? null
-      : output(
-          `${why}: call braino_hook_token${config.workspace ? ` for ${config.workspace}` : ""}, save the token as it says, and the hook briefs you from the next prompt on.`,
-        );
+    event.kind === "file" ? null : output(hookTokenInstallMessage(config, why));
   if (!config.token) return askForToken("The Braino hook has no token here");
   if (event.kind === "session" && config.workspace) {
     try {
@@ -1117,4 +1236,9 @@ async function run() {
   process.exit(0);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) run();
+if (
+  process.argv[1] &&
+  realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))
+) {
+  run();
+}

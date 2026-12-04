@@ -1,7 +1,11 @@
 import { withClient } from "@braino/db";
-import { authenticateMcpToken } from "@braino/host";
+import { HOOK_AGENT_HEADER, authenticateMcpToken } from "@braino/host";
 import { handleMcpMessage } from "~/lib/mcp-server";
-import { mcpResource, protectedResourceMetadataUrl } from "~/lib/public-origin.server";
+import {
+  mcpResource,
+  protectedResourceMetadataUrl,
+  publicOrigin,
+} from "~/lib/public-origin.server";
 import { MAX_JSON_BODY_BYTES, RequestBodyError, readBoundedJson } from "~/lib/request-body.server";
 
 const jsonHeaders = { "Content-Type": "application/json" };
@@ -54,7 +58,11 @@ export async function action({ request }: { request: Request }) {
     ? await withClient((client) => authenticateMcpToken(client, token, resource))
     : null;
   const challenge = `Bearer resource_metadata="${protectedResourceMetadataUrl(request)}", scope="braino:mcp", error="invalid_token", error_description="Sign in to this Braino instance"`;
-  const response = await handleMcpMessage(message, principal, challenge);
+  const response = await handleMcpMessage(message, principal, {
+    challenge,
+    origin: publicOrigin(request),
+    agent: request.headers.get(HOOK_AGENT_HEADER),
+  });
   if (!response) return new Response(null, { status: 202 });
   return new Response(JSON.stringify(response), { headers: jsonHeaders });
 }
