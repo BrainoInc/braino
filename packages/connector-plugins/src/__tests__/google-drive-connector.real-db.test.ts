@@ -171,7 +171,7 @@ describe("Google Drive connector", () => {
         adapter: googleDriveConnector,
         fetcher: fakeDrive(state),
       }),
-    ).toEqual({ created: 3, updated: 0, retired: 0, unchanged: 0 });
+    ).toEqual({ created: 3, updated: 0, retired: 0, unchanged: 0, skipped: 0 });
     const nodes = await db.query<{ prose: string; extra: Record<string, unknown> }>(
       "SELECT prose, extra FROM nodes ORDER BY locator",
     );
@@ -188,7 +188,7 @@ describe("Google Drive connector", () => {
         adapter: googleDriveConnector,
         fetcher: fakeDrive(state),
       }),
-    ).toEqual({ created: 0, updated: 0, retired: 0, unchanged: 3 });
+    ).toEqual({ created: 0, updated: 0, retired: 0, unchanged: 3, skipped: 0 });
     state.edited = true;
     expect(
       await syncConnectorConnection(scope, {
@@ -197,7 +197,7 @@ describe("Google Drive connector", () => {
         adapter: googleDriveConnector,
         fetcher: fakeDrive(state),
       }),
-    ).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 2 });
+    ).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 2, skipped: 0 });
 
     state.includeFiles = false;
     expect(
@@ -207,7 +207,7 @@ describe("Google Drive connector", () => {
         adapter: googleDriveConnector,
         fetcher: fakeDrive(state),
       }),
-    ).toEqual({ created: 0, updated: 0, retired: 3, unchanged: 0 });
+    ).toEqual({ created: 0, updated: 0, retired: 3, unchanged: 0, skipped: 0 });
   });
 
   it("rejects an exported file before buffering a declared oversized body", async () => {

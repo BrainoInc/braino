@@ -1,7 +1,16 @@
 export {
   marketplaceView,
   marketplaceAction,
+  collectionAppNeeds,
+  connectCollectionApp,
   publicMarketplaceDirectory,
 } from "./marketplace-management.js";
+export { addCollection, listingRecordMap } from "./collection-adding.js";
+export {
+  BUILT_IN_COLLECTIONS,
+  type CollectionRelease,
+  collectionCatalog,
+  collectionReleases,
+} from "./collection-catalog.js";
 export { listPluginCollectionGrants, syncPluginCollection } from "./marketplace.js";
 export { marketplaceStatisticsReport } from "./marketplace-statistics.js";

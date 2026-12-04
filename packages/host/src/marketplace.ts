@@ -19,16 +19,24 @@ export interface PluginCollectionGrant {
 const grantColumns = `s.id AS "connectionId", s.plugin_installation_id AS "installationId",
   s.collection_id AS "collectionId", s.workspace_id AS "workspaceId", s.config->>'authorization' AS authorization`;
 
+/** How a plugin's record types become the collection's records: node type and kind. */
+export type PluginRecordMap = Record<string, { nodeType: string; kind?: string }>;
+
 export async function grantPluginCollection(
   client: PoolClient,
-  target: Target & { digest: string; manifest: Readonly<PluginManifest> },
+  target: Target & {
+    digest: string;
+    manifest: Readonly<PluginManifest>;
+    /** From the collection listing the collection was added from; none keeps every document a Reference. */
+    records?: PluginRecordMap | undefined;
+  },
 ) {
   await requireWorkspacePluginOwner(client, target.workspaceId, target.userId);
   const result = await client.query<PluginCollectionGrant>(
     `INSERT INTO connector_connections AS s
        (id, workspace_id, provider, source_id, source_name, collection_id, created_by_user_id, plugin_installation_id, config)
      SELECT $1, i.workspace_id, i.manifest->>'id', i.id, i.manifest->>'name', c.id, $2, i.id,
-            jsonb_build_object('authorization', $3::text)
+            jsonb_build_object('authorization', $3::text) || $9::jsonb
        FROM plugin_installations i JOIN collections c ON c.workspace_id=i.workspace_id
       WHERE i.id=$4 AND i.workspace_id=$5 AND i.enabled AND i.manifest->'capabilities' ? 'source.pull'
         AND c.id=$6 AND c.deleted_at IS NULL AND i.artifact_digest=$7 AND i.manifest=$8::jsonb
@@ -48,6 +56,7 @@ export async function grantPluginCollection(
       target.collectionId,
       target.digest,
       JSON.stringify(target.manifest),
+      JSON.stringify(target.records ? { records: target.records } : {}),
     ],
   );
   const grant = result.rows[0];

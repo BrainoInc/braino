@@ -621,6 +621,70 @@ async function evaluateDeterministicPolicies(
   }).map(({ policy_id, reason, on_violation }) => ({ policy_id, reason, on_violation }));
 }
 
+/**
+ * The collection's deterministic policies, loaded once for a whole import, as
+ * a check that returns why each candidate record is blocked (nothing when it
+ * may be written). An import writes thousands of records in one transaction,
+ * so the policies and the collection's records and edges are read once rather
+ * than per record; a record checks against the collection as the import began.
+ */
+export async function importPolicyCheck(
+  client: PoolClient,
+  collectionId: string,
+): Promise<(candidate: CandidateFields) => string[]> {
+  const policies = await loadDeterministicPolicies(client, collectionId);
+  if (policies.length === 0) return () => [];
+  const edges = (
+    await client.query<EngineEdge>(
+      `SELECT from_id, to_id, edge_type
+         FROM edges
+        WHERE collection_id = $1 AND COALESCE(lifecycle, 'active') <> 'retired'`,
+      [collectionId],
+    )
+  ).rows;
+  const population = (
+    await client.query<{
+      id: string;
+      node_type: string;
+      lifecycle: Lifecycle;
+      prose: string;
+      kind: string | null;
+      locator: string | null;
+      extra: Record<string, unknown> | null;
+    }>(
+      `SELECT id, node_type, lifecycle, prose, kind, locator, extra
+         FROM nodes
+        WHERE collection_id = $1 AND COALESCE(lifecycle, 'active') = 'active'`,
+      [collectionId],
+    )
+  ).rows.map(
+    (row) =>
+      ({
+        ...(row.extra ?? {}),
+        id: row.id,
+        node_type: row.node_type,
+        lifecycle: row.lifecycle,
+        prose: row.prose,
+        ...(row.kind ? { kind: row.kind } : {}),
+        ...(row.locator ? { locator: row.locator } : {}),
+      }) as CandidateFields,
+  );
+  const principals = new Set(
+    population.filter((node) => node.node_type === "principal").map((node) => String(node.id)),
+  );
+  return (candidate) =>
+    evaluatePolicies({
+      candidate,
+      policies,
+      candidateEdges: edges.filter((edge) => edge.from_id === candidate.id),
+      edges,
+      principals,
+      population: population.filter((node) => node.id !== candidate.id),
+    })
+      .filter((violation) => (violation.on_violation ?? "block") === "block")
+      .map((violation) => violation.reason);
+}
+
 interface EdgeEndpoint {
   id: string;
   node_type: string;
