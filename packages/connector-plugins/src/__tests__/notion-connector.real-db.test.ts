@@ -163,7 +163,7 @@ describe("Notion connector", () => {
         adapter: notionConnector,
         fetcher: fakeNotion(state),
       }),
-    ).toEqual({ created: 1, updated: 0, retired: 0, unchanged: 0 });
+    ).toEqual({ created: 1, updated: 0, retired: 0, unchanged: 0, skipped: 0 });
     const imported = await db.query<{
       prose: string;
       locator: string;
@@ -186,7 +186,7 @@ describe("Notion connector", () => {
         adapter: notionConnector,
         fetcher: fakeNotion(state),
       }),
-    ).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 0 });
+    ).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 0, skipped: 0 });
 
     state.includePage = false;
     expect(
@@ -196,7 +196,7 @@ describe("Notion connector", () => {
         adapter: notionConnector,
         fetcher: fakeNotion(state),
       }),
-    ).toEqual({ created: 0, updated: 0, retired: 1, unchanged: 0 });
+    ).toEqual({ created: 0, updated: 0, retired: 1, unchanged: 0, skipped: 0 });
     expect((await db.query<{ lifecycle: string }>("SELECT lifecycle FROM nodes")).rows).toEqual([
       { lifecycle: "retired" },
     ]);

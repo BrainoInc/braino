@@ -193,7 +193,7 @@ describe("self-hosted connectors", () => {
       adapter: slackConnector,
       fetcher: fakeSlack(state),
     });
-    expect(first).toEqual({ created: 3, updated: 0, retired: 0, unchanged: 0 });
+    expect(first).toEqual({ created: 3, updated: 0, retired: 0, unchanged: 0, skipped: 0 });
     const transaction = statements.findIndex((sql) => sql === "BEGIN");
     const connectionLock = statements.findIndex((sql) =>
       /SELECT \* FROM connector_connections WHERE id = \$1 FOR UPDATE/.test(sql),
@@ -220,7 +220,7 @@ describe("self-hosted connectors", () => {
       adapter: slackConnector,
       fetcher: fakeSlack(state),
     });
-    expect(replay).toEqual({ created: 0, updated: 0, retired: 0, unchanged: 3 });
+    expect(replay).toEqual({ created: 0, updated: 0, retired: 0, unchanged: 3, skipped: 0 });
 
     state.edited = true;
     const changed = await syncConnectorConnection(scope, {
@@ -229,7 +229,7 @@ describe("self-hosted connectors", () => {
       adapter: slackConnector,
       fetcher: fakeSlack(state),
     });
-    expect(changed).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 2 });
+    expect(changed).toEqual({ created: 0, updated: 1, retired: 0, unchanged: 2, skipped: 0 });
     expect(
       await db.query<{ prose: string }>("SELECT prose FROM nodes WHERE prose LIKE '%Tuesday%'"),
     ).toMatchObject({ rows: [{ prose: expect.stringContaining("Launch moved to Tuesday") }] });
@@ -241,7 +241,7 @@ describe("self-hosted connectors", () => {
       adapter: slackConnector,
       fetcher: fakeSlack(state),
     });
-    expect(removed).toEqual({ created: 0, updated: 0, retired: 1, unchanged: 2 });
+    expect(removed).toEqual({ created: 0, updated: 0, retired: 1, unchanged: 2, skipped: 0 });
     const retired = await db.query<{ lifecycle: string }>(
       "SELECT lifecycle FROM nodes WHERE prose LIKE '%Launch moved to Tuesday%'",
     );
