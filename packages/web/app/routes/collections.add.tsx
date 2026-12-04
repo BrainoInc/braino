@@ -23,9 +23,7 @@ export async function loader({ request }: { request: Request }) {
   const { releases, marketplaceUnavailable } = await collectionCatalog();
   return {
     marketplaceUnavailable,
-    collections: releases.map((release) =>
-      catalogCollection(release.collection, release.listing),
-    ),
+    collections: releases.map((release) => catalogCollection(release.collection, release.listing)),
   };
 }
 
