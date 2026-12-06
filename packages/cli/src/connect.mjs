@@ -183,6 +183,8 @@ export async function signIn({ host, state, fetchImpl, say, open, sleep }) {
     const json = await poll.json().catch(() => ({}));
     if (poll.ok && json.access_token) return json;
     if (json.error === "slow_down") interval += 5;
+    // Braino forgot the code before the clock here ran out: the same timeout.
+    else if (json.error === "expired_token") break;
     else if (json.error !== "authorization_pending") {
       throw new Error(
         json.error === "access_denied"
