@@ -287,4 +287,28 @@ describe("braino connect", () => {
     expect(said.at(-1)).toContain("You didn't allow Braino on this computer");
     expect(() => readFileSync(join(project, ".braino", "workspace"))).toThrow();
   });
+
+  it("says plainly when the code expired before the person allowed it", async () => {
+    const said = [];
+    const code = await main(["connect", "acme", "--host", host], {
+      home,
+      cwd: project,
+      say: (line) => said.push(line),
+      open: () => {},
+      sleep: async () => {},
+      fetchImpl: async (url, init) =>
+        String(url).endsWith("/oauth/token")
+          ? new Response(
+              JSON.stringify({
+                error: "expired_token",
+                error_description: "the device code expired",
+              }),
+              { status: 400 },
+            )
+          : fetch(url, init),
+    });
+    expect(code).toBe(1);
+    expect(said.at(-1)).toBe("\nThe sign-in timed out, so nothing changed. Run the command again.");
+    expect(() => readFileSync(join(project, ".braino", "workspace"))).toThrow();
+  });
 });
