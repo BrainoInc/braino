@@ -329,13 +329,13 @@ export function PluginMarketplace({
           },
         ]),
     {
-      label: l.publish ?? "Publish a plugin",
+      label: l.publish ?? "Publish an extension",
       href: catalogHref("publish"),
       current: view === "publish",
     },
   ];
   const browsing = view !== "publish" && !selected;
-  const searchLabel = l.searchPlugins ?? "Search plugins";
+  const searchLabel = l.searchPlugins ?? "Search extensions";
   const groups = [
     {
       title: "",
@@ -364,7 +364,11 @@ export function PluginMarketplace({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PluginViews LinkComponent={LinkComponent} viewsLabel={t("Plugin views")} views={views} />
+        <PluginViews
+          LinkComponent={LinkComponent}
+          viewsLabel={t("Extension views")}
+          views={views}
+        />
         {browsing && (
           <label className="relative block w-full sm:w-72">
             <span className="sr-only">{searchLabel}</span>
@@ -502,7 +506,7 @@ export function PluginMarketplace({
               groups={groups}
               emptyLabel={
                 view === "installed" && !installed.length
-                  ? t("No plugins are installed yet.")
+                  ? t("No extensions are installed yet.")
                   : l.empty
               }
             />
@@ -519,27 +523,27 @@ function PublishGuide({ labels: l }: { labels: MarketplaceLabels }) {
       title: l.publishGuide ?? "Publishing guide",
       hint:
         l.publishGuideHint ??
-        "Learn the plugin capabilities, the manifest and what a release needs.",
+        "Learn the extension capabilities, the manifest and what a release needs.",
       href: "https://github.com/BrainoInc/marketplace#publish-a-plugin",
     },
     {
-      title: l.submit ?? "Submit a plugin",
+      title: l.submit ?? "Submit an extension",
       hint: l.submitHint ?? "Open a submission with your manifest, release and listing.",
       href: "https://github.com/BrainoInc/marketplace/issues/new?template=submit-plugin.yml",
     },
     {
       title: l.submissions ?? "Review submissions",
-      hint: l.submissionsHint ?? "Follow the plugins that maintainers are reviewing now.",
+      hint: l.submissionsHint ?? "Follow the extensions that maintainers are reviewing now.",
       href: "https://github.com/BrainoInc/marketplace/issues?q=is%3Aissue%20in%3Atitle%20%22Plugin%20submission%22",
     },
   ];
   return (
     <section className="space-y-5">
       <div className="max-w-2xl space-y-2">
-        <h2 className="text-xl font-semibold">{l.publish ?? "Publish a plugin"}</h2>
+        <h2 className="text-xl font-semibold">{l.publish ?? "Publish an extension"}</h2>
         <p className="text-sm text-muted-foreground">
           {l.publishIntro ??
-            "Plugins are WebAssembly components that maintainers review and sign before any workspace can install them."}
+            "Extensions are WebAssembly components that maintainers review and sign before any workspace can install them."}
         </p>
       </div>
       <ol className="grid gap-4 md:grid-cols-3">
@@ -744,7 +748,7 @@ function MarketplaceListing({
           ) : (
             <a
               className={classes(primaryButton, "inline-flex items-center gap-2")}
-              href={p.workspacePath ?? `/plugins/marketplace${catalogHref("discover", p.id)}`}
+              href={p.workspacePath ?? `/extensions/marketplace${catalogHref("discover", p.id)}`}
             >
               {p.builtIn
                 ? (l.openInWorkspace ?? "Open in workspace")
@@ -914,7 +918,7 @@ function MarketplaceListing({
                     {p.active && <p className="font-semibold">{t("Active")}</p>}
                     {p.verified && (
                       <p className="text-muted-foreground">
-                        {t("The plugin is installed and working.")}
+                        {t("The extension is installed and working.")}
                       </p>
                     )}
                   </div>
@@ -1035,7 +1039,7 @@ function MarketplaceListing({
                 </Button>
                 {p.active && (
                   <p className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
-                    {t("Make another plugin active before removing this one.")}
+                    {t("Make another extension active before removing this one.")}
                   </p>
                 )}
               </form>

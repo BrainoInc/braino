@@ -194,9 +194,12 @@ export default function DefaultsPage() {
         </CardContent>
       </Card>
       <p className="text-xs text-muted-foreground">
-        {t.rich("Sources and other additions are in <plugins>Plugins</plugins>.", {
-          plugins: (children) => (
-            <Link to="/plugins/marketplace" className="font-semibold text-primary hover:underline">
+        {t.rich("Sources and other additions are in <extensions>Extensions</extensions>.", {
+          extensions: (children) => (
+            <Link
+              to="/extensions/marketplace"
+              className="font-semibold text-primary hover:underline"
+            >
               {children}
             </Link>
           ),

@@ -617,7 +617,7 @@ describe("Defaults", () => {
 
   it("sends the addresses plugins used to be managed at to where they are managed now", async () => {
     expect(await redirected(Promise.resolve().then(() => oldPluginsAddress()))).toBe(
-      "/plugins/marketplace",
+      "/extensions/marketplace",
     );
     expect(
       await redirected(

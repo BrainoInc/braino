@@ -153,7 +153,7 @@ export default function CollectionListingRoute() {
               {failed ? (
                 <p className="text-xs text-destructive">
                   {failed === "runtime"
-                    ? t("Plugins can't run on this server yet.")
+                    ? t("Extensions can't run on this server yet.")
                     : t("{app} couldn't be connected. Check the key and try again.", {
                         app: collection.app ?? "",
                       })}

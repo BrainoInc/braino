@@ -7,7 +7,7 @@ import { marketplaceLabels } from "~/lib/marketplace-labels";
 import { metaTranslator } from "~/locales/catalog";
 
 export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0] }) {
-  return [{ title: metaTranslator(matches)("Plugin marketplace") }];
+  return [{ title: metaTranslator(matches)("Extension marketplace") }];
 }
 
 export async function loader() {
@@ -22,7 +22,7 @@ export default function PublicDirectory() {
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
-        title={t("Plugin marketplace")}
+        title={t("Extension marketplace")}
         breadcrumb={
           <nav
             aria-label={t("Navigation")}
@@ -30,7 +30,7 @@ export default function PublicDirectory() {
           >
             <Link to="/">{"Braino"}</Link>
             <span aria-hidden>›</span>
-            <Link to="/plugins/directory">{t("Public directory")}</Link>
+            <Link to="/extensions/directory">{t("Public directory")}</Link>
           </nav>
         }
       />

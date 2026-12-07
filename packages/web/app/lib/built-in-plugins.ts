@@ -124,7 +124,7 @@ export function builtInPluginListings(t: Translator) {
       description: copy.description,
       publisher: "Braino",
       builtIn: true,
-      workspacePath: `/plugins/${id}`,
+      workspacePath: `/extensions/${id}`,
       listing: {
         support: "official" as const,
         categories: [BUILT_IN_CATEGORIES[capability]],

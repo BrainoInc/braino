@@ -17,12 +17,12 @@ describe("header menus", () => {
   it("links each language to the page it is on, keeping the page's query", () => {
     const html = renderToStaticMarkup(
       createElement(LanguageMenu, {
-        location: { pathname: "/plugins/directory", search: "?view=discover&lang=fr" },
+        location: { pathname: "/extensions/directory", search: "?view=discover&lang=fr" },
       }),
     );
 
-    expect(html).toContain('href="/plugins/directory?view=discover&amp;lang=de"');
-    expect(html).toContain('href="/plugins/directory?view=discover&amp;lang=ar"');
+    expect(html).toContain('href="/extensions/directory?view=discover&amp;lang=de"');
+    expect(html).toContain('href="/extensions/directory?view=discover&amp;lang=ar"');
     expect(html).not.toContain("lang=fr&amp;lang=");
   });
 });

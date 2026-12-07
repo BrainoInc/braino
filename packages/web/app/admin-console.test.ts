@@ -39,7 +39,7 @@ describe("open Braino administration", () => {
     expect(admin).toContain('to="/times"');
     expect(admin).toContain("People and access");
     expect(admin).toContain("Sources");
-    expect(admin).toContain("Plugins");
+    expect(admin).toContain("Extensions");
     expect(admin).toContain("Agent access");
     expect(root).toContain("<AgentSidebar />");
     expect(root).toContain("braino-shell-body");
@@ -62,7 +62,7 @@ describe("open Braino administration", () => {
     expect(admin).toContain('to="/collaborators"');
     expect(admin).toContain('to="/integrations"');
     expect(admin).toContain('to="/admin/defaults"');
-    expect(admin).toContain('to="/plugins"');
+    expect(admin).toContain('to="/extensions"');
     expect(admin).toContain('to="/mcp-tokens"');
   });
 
@@ -71,7 +71,7 @@ describe("open Braino administration", () => {
     // chooses a default app; Plugins holds only what the workspace added.
     expect(routes).toContain('route("admin/defaults", "routes/admin.defaults.tsx")');
     expect(routes).toContain('route("admin/defaults/:need", "routes/admin.defaults.$need.tsx")');
-    expect(routes).toContain('route("plugins/marketplace", "routes/plugins.marketplace.tsx")');
+    expect(routes).toContain('route("extensions/marketplace", "routes/plugins.marketplace.tsx")');
     expect(routes).not.toContain('route("apps"');
     expect(routes).not.toContain('route("admin/models"');
     expect(pluginCatalog).toContain('NEEDS = ["chat", "embedding", "email", "team-chat"]');
@@ -107,7 +107,7 @@ describe("open Braino administration", () => {
     expect(integrations).not.toContain('to="/integrations/slack-app"');
 
     expect(workspace.match(/to="\/integrations"/g)).toHaveLength(1);
-    expect(workspace).toContain('to="/plugins"');
+    expect(workspace).toContain('to="/extensions"');
     expect(workspace).toContain('{t("Agent access")}');
   });
 
