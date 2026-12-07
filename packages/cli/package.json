@@ -1,9 +1,14 @@
 {
   "name": "braino",
-  "version": "0.1.76",
+  "version": "0.1.77",
   "description": "Connect your coding agents to Braino: one command adds Braino and its hooks to every agent on this computer.",
   "type": "module",
   "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BrainoInc/braino.git",
+    "directory": "packages/cli"
+  },
   "bin": {
     "braino": "bin/braino.mjs"
   },
