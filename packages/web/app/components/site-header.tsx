@@ -95,8 +95,8 @@ function NavButtons({
       </NavLink>
       {isOwner ? (
         <>
-          <NavLink to="/plugins" className={navLinkClass} onClick={onNavigate}>
-            {t("Plugins")}
+          <NavLink to="/extensions" className={navLinkClass} onClick={onNavigate}>
+            {t("Extensions")}
           </NavLink>
           <NavLink to="/admin" className={navLinkClass} onClick={onNavigate}>
             {t("Admin")}

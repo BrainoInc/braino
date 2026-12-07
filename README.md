@@ -13,7 +13,7 @@ This tree contains the supported single-workspace, self-hosted product:
 - `@braino/index` — retrieval, ranking, embeddings, and Qdrant integration
 - `@braino/web` — first-run setup, owner sign-in, workspace home, collection reader, and record authoring
 
-Workspace owners install reviewed plugins through **Plugins → Plugin marketplace**. Developers publish manifests and versioned components in the separate [Braino marketplace](https://github.com/BrainoInc/marketplace).
+Workspace owners install reviewed extensions through **Extensions → Extension marketplace** (`/extensions/marketplace`). Developers publish manifests and versioned components in the separate [Braino marketplace](https://github.com/BrainoInc/marketplace).
 
 A release is cut when a version bump merges to main. Each one publishes the
 reusable packages above except `@braino/web`, plus `@braino/connector-plugins` as immutable tarball
@@ -75,8 +75,8 @@ place to choose, set up, test and switch the provider for each job: chat model,
 embedding model, email delivery and team chat. The providers that ship with
 Braino (OpenAI Chat, OpenAI Embeddings, Ollama Chat, Ollama Embeddings,
 Anthropic Chat, Voyage Embeddings, Slack, Resend and SMTP) are chosen there and keep
-separate settings and secrets. **Plugins** holds what the workspace adds from
-the marketplace; a chat plugin added there appears in Defaults as one more
+separate settings and secrets. **Extensions** holds what the workspace adds from
+the marketplace; a chat extension added there appears in Defaults as one more
 provider to choose. The default stack pulls the
 `qwen3.5:4b` chat model and the 270M text-only
 `embeddinggemma-2:270m` model into its own local volume. Each plugin runs as a digest-pinned WebAssembly

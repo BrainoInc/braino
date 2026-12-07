@@ -25,7 +25,7 @@ describe("the shared Braino UI", () => {
       <AppHeader
         home={<a href="/">Home</a>}
         navigation={({ onNavigate }) => (
-          <a href="/plugins" onClick={onNavigate}>
+          <a href="/extensions" onClick={onNavigate}>
             Plugins
           </a>
         )}
@@ -36,7 +36,7 @@ describe("the shared Braino UI", () => {
     );
 
     expect(markup).toContain("<header");
-    expect(markup.match(/href="\/plugins"/g)).toHaveLength(1);
+    expect(markup.match(/href="\/extensions"/g)).toHaveLength(1);
     expect(markup).toContain('aria-label="Open navigation menu"');
     expect(markup).toContain('aria-expanded="false"');
   });
@@ -66,14 +66,14 @@ describe("the shared Braino UI", () => {
     const markup = renderToStaticMarkup(
       <PluginManager
         LinkComponent={Link}
-        title="Plugins"
+        title="Extensions"
         description="Install and manage plugins."
-        viewsLabel="Plugin views"
+        viewsLabel="Extension views"
         views={[
-          { label: "Browse", href: "/plugins", current: true },
+          { label: "Browse", href: "/extensions", current: true },
           {
             label: "Installed",
-            href: "/plugins?view=installed",
+            href: "/extensions?view=installed",
             current: false,
           },
         ]}
@@ -88,17 +88,17 @@ describe("the shared Braino UI", () => {
                 description: "Use an OpenAI model.",
                 capability: "Chat",
                 status: "Available",
-                href: "/plugins/openai-chat",
+                href: "/extensions/openai-chat",
               },
             ],
           },
         ]}
-        emptyLabel="No plugins are installed yet."
+        emptyLabel="No extensions are installed yet."
       />,
     );
 
     expect(markup).toContain("OpenAI Chat");
-    expect(markup).toContain('href="/plugins/openai-chat"');
+    expect(markup).toContain('href="/extensions/openai-chat"');
     expect(markup).toContain("OpenAI");
   });
 

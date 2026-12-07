@@ -78,7 +78,7 @@ function deploymentStatus(
         ? t("Configured")
         : t("Not configured"),
     search: plugins.embedding
-      ? t("Plugin embeddings")
+      ? t("Extension embeddings")
       : embeddingProvider === "none" || (!embeddingProvider && !hasEmbeddingKey)
         ? t("Keyword search")
         : embeddingProvider
@@ -502,8 +502,8 @@ export default function AdminPage() {
                 description={t("Choose the providers for chat, search, email and team chat.")}
               />
               <AdminLink
-                to="/plugins"
-                title={t("Plugins")}
+                to="/extensions"
+                title={t("Extensions")}
                 description={t("Add sources and more providers from the marketplace.")}
               />
               <AdminLink
@@ -535,7 +535,7 @@ export default function AdminPage() {
                 <StatusRow label={"PostgreSQL"} value={deployment.postgres} />
                 <StatusRow label={"Qdrant"} value={deployment.qdrant} />
                 <StatusRow label={"CodeLinker"} value={deployment.codeLinker} />
-                <StatusRow label={t("AI plugins")} value={deployment.models} />
+                <StatusRow label={t("AI extensions")} value={deployment.models} />
                 <StatusRow label={t("Search")} value={deployment.search} />
                 <StatusRow label={t("Transport")} value={deployment.transport} />
               </dl>
