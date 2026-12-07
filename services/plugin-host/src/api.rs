@@ -1,7 +1,7 @@
 use crate::{AppConfig, Invocation, InvocationResult, PluginHost, PluginHostError};
 use axum::{
-    extract::{DefaultBodyLimit, State},
-    http::{header, HeaderMap},
+    extract::{DefaultBodyLimit, FromRequestParts, State},
+    http::{header, request::Parts},
     routing::{get, post},
     Json, Router,
 };
@@ -86,25 +86,38 @@ async fn health() -> Json<serde_json::Value> {
 
 async fn invoke(
     State(state): State<Arc<ServiceState>>,
-    headers: HeaderMap,
+    _: Authorized,
     Json(payload): Json<InvocationPayload>,
 ) -> Result<Json<InvocationResult>, PluginHostError> {
-    authorize(&headers, &state.api_token)?;
     let invocation = payload.decode(state.max_component_bytes)?;
     state.host.invoke(invocation).await.map(Json)
 }
 
-fn authorize(headers: &HeaderMap, token: &str) -> Result<(), PluginHostError> {
-    let supplied = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .unwrap_or_default();
-    let authorized =
-        supplied.len() == token.len() && supplied.as_bytes().ct_eq(token.as_bytes()).into();
-    if authorized {
-        Ok(())
-    } else {
-        Err(PluginHostError::new("unauthorized", "unauthorized"))
+/// A caller holding the private token. Extracted from the headers before the
+/// body extractor runs, so a caller without it is refused before a byte of its
+/// body is read: the host may answer on the public internet (hosted Braino).
+struct Authorized;
+
+impl FromRequestParts<Arc<ServiceState>> for Authorized {
+    type Rejection = PluginHostError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<ServiceState>,
+    ) -> Result<Self, Self::Rejection> {
+        let token = &state.api_token;
+        let supplied = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        let authorized =
+            supplied.len() == token.len() && supplied.as_bytes().ct_eq(token.as_bytes()).into();
+        if authorized {
+            Ok(Authorized)
+        } else {
+            Err(PluginHostError::new("unauthorized", "unauthorized"))
+        }
     }
 }

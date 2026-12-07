@@ -64,6 +64,25 @@ async fn health_is_public_but_invocations_require_the_private_token() {
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
 }
 
+// The host answers on the public internet for hosted Braino, so a caller
+// without the token is turned away before the host reads or parses a byte of
+// what it sent, which may be up to twice the largest component.
+#[tokio::test]
+async fn a_caller_without_the_token_is_refused_before_its_body_is_read() {
+    for (content_type, body) in [("application/json", "{not json"), ("text/plain", "x")] {
+        let denied = service()
+            .oneshot(
+                Request::post("/v1/invocations")
+                    .header("content-type", content_type)
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED, "{content_type}");
+    }
+}
+
 #[tokio::test]
 async fn authenticated_invocation_runs_the_pinned_component() {
     let component = fixture();
