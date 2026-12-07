@@ -741,7 +741,7 @@ export function PublishCollection({
     {
       title: t("Map an app into it"),
       hint: t(
-        "Optional: name the source plugin that reads the app and which of its record types becomes which record.",
+        "Optional: name the source extension that reads the app and which of its record types becomes which record.",
       ),
     },
     {

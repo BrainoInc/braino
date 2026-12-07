@@ -9,13 +9,13 @@ import { defaultsPath } from "~/lib/plugin-catalog";
 import { metaTranslator } from "~/locales/catalog";
 
 export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0] }) {
-  return [{ title: metaTranslator(matches)("Plugin marketplace") }];
+  return [{ title: metaTranslator(matches)("Extension marketplace") }];
 }
 async function owner(request: Request) {
   const { search } = new URL(request.url);
   const setup = await loadModelSetup(
     request,
-    `/?${new URLSearchParams({ next: `/plugins/marketplace${search}` })}`,
+    `/?${new URLSearchParams({ next: `/extensions/marketplace${search}` })}`,
   );
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
   return { workspaceId: setup.workspace.id, userId: setup.userId };
@@ -59,10 +59,10 @@ export default function MarketplacePage() {
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
-        title={t("Plugin marketplace")}
+        title={t("Extension marketplace")}
         actions={
           <Link
-            to="/plugins/directory"
+            to="/extensions/directory"
             className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold"
           >
             {t("Public directory")}
@@ -80,13 +80,13 @@ export default function MarketplacePage() {
             {selected ? (
               <>
                 <Link to={view === "installed" ? "?view=installed" : "?view=discover"}>
-                  {t("Plugins")}
+                  {t("Extensions")}
                 </Link>
                 <span aria-hidden>›</span>
                 <span aria-current="page">{selected.name}</span>
               </>
             ) : (
-              <span aria-current="page">{t("Plugins")}</span>
+              <span aria-current="page">{t("Extensions")}</span>
             )}
           </nav>
         }

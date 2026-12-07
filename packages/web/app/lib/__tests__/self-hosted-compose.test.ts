@@ -688,14 +688,14 @@ describe("the supported self-hosted stack", () => {
     expect(script).toContain("braino_records");
     expect(script).toContain("/collections/braino_records");
     expect(script).toContain('"$origin/admin"');
-    expect(script).toContain('"$origin/plugins"');
+    expect(script).toContain('"$origin/extensions"');
     expect(script).toContain('"$origin/integrations"');
     expect(script).toContain('"$origin/mcp-tokens"');
     expect(script).toContain('"$origin/admin/defaults"');
     expect(script).toContain('-X POST "$origin/admin/defaults/chat"');
     expect(script).toContain('-X POST "$origin/admin/defaults/embedding"');
     expect(script).toContain("grep -q 'Ollama Chat' \"$runtime/management-defaults.html\"");
-    expect(script).toContain('[[ "$plugins_home" == "302 $origin/plugins/marketplace" ]]');
+    expect(script).toContain('[[ "$plugins_home" == "302 $origin/extensions/marketplace" ]]');
     expect(script).toContain("grep -q 'Sources' \"$runtime/management-sources.html\"");
     expect(script).toContain(
       "grep -q 'Connect an agent' \"$runtime/management-agent-access.html\"",

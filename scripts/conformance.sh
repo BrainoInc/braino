@@ -141,17 +141,17 @@ curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin
 grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"
 grep -q 'Defaults' "$runtime/admin"
-grep -q 'Plugins' "$runtime/admin"
+grep -q 'Extensions' "$runtime/admin"
 grep -q 'Agent access' "$runtime/admin"
-# Defaults shows the providers now in use; Plugins holds only what the
+# Defaults shows the providers now in use; Extensions holds only what the
 # workspace adds, so its address leads to the marketplace.
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/admin/defaults" >"$runtime/management-defaults.html"
 grep -q 'Ollama Chat' "$runtime/management-defaults.html"
 grep -q 'Ollama Embeddings' "$runtime/management-defaults.html"
 plugins_home=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
-  -b "$cookies" "$origin/plugins")
-[[ "$plugins_home" == "302 $origin/plugins/marketplace" ]]
+  -b "$cookies" "$origin/extensions")
+[[ "$plugins_home" == "302 $origin/extensions/marketplace" ]]
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/integrations" >"$runtime/management-sources.html"
 grep -q 'Sources' "$runtime/management-sources.html"

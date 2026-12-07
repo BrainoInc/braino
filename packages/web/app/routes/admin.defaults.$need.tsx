@@ -372,7 +372,7 @@ async function chooseAddedModel(
   t: Translator,
 ) {
   const installed = context.setup.installed.find((item) => item.pluginId === option.id);
-  const unready = { error: t("Set up and test this plugin in Plugins before using it.") };
+  const unready = { error: t("Set up and test this extension in Extensions before using it.") };
   if (!installed?.verified) return unready;
   try {
     await putInUse(context, kind, installed.installationId);
@@ -545,7 +545,7 @@ function ProviderList({ data }: { data: LoaderData }) {
         ))}
       </ul>
       {data.need === "chat" ? (
-        <Link to="/plugins/marketplace" className="inline-block font-mono text-xs">
+        <Link to="/extensions/marketplace" className="inline-block font-mono text-xs">
           {t("Add a chat provider from the marketplace")}
         </Link>
       ) : null}
@@ -675,7 +675,7 @@ function AddedPanel({ data, selected }: { data: LoaderData; selected: Selected<"
   const t = useT();
   const navigation = useNavigation();
   const saving = navigation.state !== "idle";
-  const settings = `/plugins/marketplace?${new URLSearchParams({
+  const settings = `/extensions/marketplace?${new URLSearchParams({
     view: "installed",
     plugin: selected.id,
   })}`;
@@ -684,7 +684,9 @@ function AddedPanel({ data, selected }: { data: LoaderData; selected: Selected<"
       <CardHeader>
         <CardTitle>{selected.name}</CardTitle>
         <CardDescription>
-          {t("A plugin this workspace added from the marketplace. Its settings are on its page.")}
+          {t(
+            "An extension this workspace added from the marketplace. Its settings are on its page.",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -697,7 +699,7 @@ function AddedPanel({ data, selected }: { data: LoaderData; selected: Selected<"
         ) : null}
         {!selected.verified ? (
           <p role="alert" className="text-sm text-destructive">
-            {t("Set up and test this plugin in Plugins before using it.")}
+            {t("Set up and test this extension in Extensions before using it.")}
           </p>
         ) : null}
         {selected.verified && !selected.active ? (
@@ -715,7 +717,7 @@ function AddedPanel({ data, selected }: { data: LoaderData; selected: Selected<"
           </Form>
         ) : null}
         <Link to={settings} className="inline-block text-sm font-semibold hover:underline">
-          {t("Open plugin settings")}
+          {t("Open extension settings")}
         </Link>
       </CardContent>
     </Card>

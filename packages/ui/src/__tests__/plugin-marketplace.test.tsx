@@ -21,7 +21,7 @@ const labels: MarketplaceLabels = {
   capabilities: "Capabilities",
   installed: "Installed",
   upgradeConsent: "Updating pauses existing collection grants.",
-  empty: "No compatible plugins are available.",
+  empty: "No compatible extensions are available.",
   publisher: "Publisher",
   issues: "Issue tracker",
   version: "Version",
@@ -111,7 +111,7 @@ it("lists every plugin as one card that links to its page", () => {
 
   expect(markup).toContain('href="?view=discover&amp;plugin=braino.notion"');
   expect(markup).toContain("Braino · Official");
-  expect(markup).toContain('placeholder="Search plugins"');
+  expect(markup).toContain('placeholder="Search extensions"');
   // A public directory has no workspace, so nothing is installed and nothing says so.
   expect(markup).not.toContain("Installed");
   expect(markup).not.toContain("Statistics unavailable");
@@ -170,7 +170,7 @@ it("shows the access a plugin declares before anyone installs it", () => {
   expect(markup).toContain("braino.notion.example.test");
   expect(markup).toContain("source.pull");
   expect(markup).toContain("Notion importer token");
-  expect(markup).toContain('href="/plugins/marketplace?view=discover&amp;plugin=braino.notion"');
+  expect(markup).toContain('href="/extensions/marketplace?view=discover&amp;plugin=braino.notion"');
   expect(markup).toContain('href="https://example.test/docs"');
   expect(markup).toContain("Statistics unavailable");
   // The way back to the catalog.
@@ -256,7 +256,7 @@ const slack = {
   network: [],
   secrets: [],
   builtIn: true,
-  workspacePath: "/plugins/slack",
+  workspacePath: "/extensions/slack",
 };
 
 it("lists a built-in plugin beside the catalog and sends its reader to where a workspace sets it up", () => {
@@ -280,7 +280,7 @@ it("lists a built-in plugin beside the catalog and sends its reader to where a w
       initialPlugin="braino.slack"
     />,
   );
-  expect(page).toContain('href="/plugins/slack"');
+  expect(page).toContain('href="/extensions/slack"');
   expect(page).toContain("Open in workspace");
   // It has no release, so there are no permissions or statistics to show for one.
   expect(page).not.toContain("Documentation");
@@ -302,7 +302,7 @@ it("lets a directory that knows the reader's workspace link straight into it", (
   );
 
   expect(markup).toContain('href="https://acme.test/install/braino.notion"');
-  expect(markup).not.toContain('href="/plugins/marketplace');
+  expect(markup).not.toContain('href="/extensions/marketplace');
 });
 
 it("says nothing about installs or ratings until a plugin has some", () => {
