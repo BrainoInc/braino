@@ -571,7 +571,8 @@ describe("the supported self-hosted stack", () => {
     expect(job).toContain("id-token: write");
     expect(job).toContain('npm view "braino@$VERSION" version');
     expect(job).toContain('gh release download "$TAG"');
-    expect(job).toContain('npm publish "npm-package/braino-$VERSION.tgz" --access public');
+    // A path without ./ is a GitHub repository to npm (a/b.tgz).
+    expect(job).toContain('npm publish "./npm-package/braino-$VERSION.tgz" --access public');
     expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
   });
 

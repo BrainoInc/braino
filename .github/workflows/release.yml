@@ -183,7 +183,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       # Trusted publishing needs npm 11.5.1 or later; Node's own may be older.
       - run: npm install -g npm@12.2.3
       - name: Publish the braino CLI unless npm has this version
@@ -196,4 +195,5 @@ jobs:
             exit 0
           fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "braino-$VERSION.tgz" --dir npm-package
-          npm publish "npm-package/braino-$VERSION.tgz" --access public
+          # ./ makes it a file: npm reads a/b.tgz as a GitHub repository.
+          npm publish "./npm-package/braino-$VERSION.tgz" --access public
