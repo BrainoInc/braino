@@ -562,6 +562,19 @@ describe("the supported self-hosted stack", () => {
     expect(workflow).toContain("cancel-in-progress: false");
   });
 
+  // npm trusts only this workflow to publish braino, so no npm token exists.
+  it("publishes the braino CLI to npm from the release, by trusted publishing", () => {
+    const workflow = readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8");
+    const job = workflow.slice(workflow.indexOf("\n  npm:\n"));
+
+    expect(job).toContain("needs: [version, verify-and-publish]");
+    expect(job).toContain("id-token: write");
+    expect(job).toContain('npm view "braino@$VERSION" version');
+    expect(job).toContain('gh release download "$TAG"');
+    expect(job).toContain('npm publish "npm-package/braino-$VERSION.tgz" --access public');
+    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
+  });
+
   it("publishes signed AMD64 and ARM64 images tagged with the release's version", () => {
     const workflow = readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8");
 

@@ -4,6 +4,7 @@ name: Release
 # package.json has no v<version> tag yet, the commit is verified, its packages
 # and signed images are published, and the release is created, which tags it.
 # Every other push to main finds the tag and stops. Nobody pushes tags by hand.
+# The braino CLI then goes to npm from the release (job npm).
 on:
   push:
     branches: [main]
@@ -164,3 +165,35 @@ jobs:
         run: |
           gh release create "$TAG" release-packages/*.tgz --target "$GITHUB_SHA" \
             --generate-notes --title "Braino ${TAG#v}"
+
+  # npm accepts the braino package only from this workflow, by trusted
+  # publishing (`npm trust github braino --file release.yml`), so no npm token
+  # exists anywhere. It publishes the current version's release tarball unless
+  # npm has it already, so any later run catches up a publish that failed.
+  npm:
+    needs: [version, verify-and-publish]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.verify-and-publish.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later; Node's own may be older.
+      - run: npm install -g npm@12.2.3
+      - name: Publish the braino CLI unless npm has this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${TAG#v}"
+          if [ -n "$(npm view "braino@$VERSION" version 2>/dev/null)" ]; then
+            echo "npm has braino $VERSION already."
+            exit 0
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "braino-$VERSION.tgz" --dir npm-package
+          npm publish "npm-package/braino-$VERSION.tgz" --access public
