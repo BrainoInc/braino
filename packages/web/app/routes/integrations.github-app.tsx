@@ -15,8 +15,9 @@ import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
-import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, Link, redirect, useActionData, useLoaderData, useSearchParams } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { githubAppOutcome } from "~/lib/github-app-outcome";
 import { pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import {
   brainoPluginGatewayUrl,
@@ -286,6 +287,9 @@ export default function GithubAppPage() {
   const data = useLoaderData() as Awaited<ReturnType<typeof loader>>;
   const actionData = useActionData() as { error?: string } | undefined;
   const active = data.connections.find((connection) => connection.active);
+  // What the gateway callback reported when it sent the owner back here.
+  const [searchParams] = useSearchParams();
+  const outcome = githubAppOutcome(searchParams);
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
@@ -309,6 +313,18 @@ export default function GithubAppPage() {
         </p>
       </PageHeader>
 
+      {outcome ? (
+        <p
+          role={outcome.tone === "error" ? "alert" : "status"}
+          className={
+            outcome.tone === "error"
+              ? "rounded-md border border-destructive p-3 text-sm text-destructive"
+              : "rounded-md border p-3 text-sm"
+          }
+        >
+          {t(outcome.text)}
+        </p>
+      ) : null}
       {!data.secure ? (
         <p
           role="alert"

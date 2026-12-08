@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { githubAppOutcome } from "../github-app-outcome";
+
+const outcome = (query: string) => githubAppOutcome(new URLSearchParams(query));
+
+describe("what came of installing the GitHub App", () => {
+  it("says nothing on a page the callback didn't send the owner to", () => {
+    expect(outcome("")).toBeNull();
+    expect(outcome("synced=1")).toBeNull();
+  });
+
+  it("says the App is installed and what to do next", () => {
+    expect(outcome("connected=1")).toEqual({
+      tone: "connected",
+      text: "The GitHub App is installed. Choose a repository below.",
+    });
+  });
+
+  it("says the install link expired when the callback refused its state", () => {
+    expect(outcome("error=state")).toEqual({
+      tone: "error",
+      text: "The install link expired or was opened by someone else. Install the GitHub App again.",
+    });
+  });
+
+  it("says extensions can't run when the plugin service isn't configured", () => {
+    expect(outcome("error=plugin-service")).toEqual({
+      tone: "error",
+      text: "Extensions can't run on this server yet.",
+    });
+  });
+
+  it("says the setup didn't complete for every other refusal, known or not", () => {
+    const text = "GitHub setup didn't complete. Install the GitHub App again.";
+    for (const code of ["gateway", "exchange", "plugin-missing", "configuration_invalid", ""]) {
+      expect(outcome(`error=${code}`), code).toEqual({ tone: "error", text });
+    }
+  });
+
+  it("puts a refusal before a stale connected mark", () => {
+    expect(outcome("connected=1&error=exchange")?.tone).toBe("error");
+  });
+});
