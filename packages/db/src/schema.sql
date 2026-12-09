@@ -1784,7 +1784,9 @@ CREATE TABLE IF NOT EXISTS github_connections (
   webhook_created_at           timestamptz,
   webhook_last_delivery_at     timestamptz,
   sync_token                   text,
-  sync_started_at              timestamptz
+  sync_started_at              timestamptz,
+  -- The auditor is set up apart from the connection, so it starts off.
+  audit_pull_requests          boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX IF NOT EXISTS github_connections_repository_idx
   ON github_connections (lower(repository));

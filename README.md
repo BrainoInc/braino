@@ -205,9 +205,19 @@ public HTTPS origin before installing.
 Braino imports code, issues, and pull requests into dedicated collections and
 records every source change in the same immutable history. GitHub deliveries
 refresh automatically; both the gateway and this instance deduplicate retries.
-Owners may enable **Require Braino on pull requests**, which reconciles a GitHub
-ruleset requiring the `Braino` check. The check succeeds when the pull request
-or one of its commits cites its Braino brief or record, and fails otherwise.
+Connecting a repository only imports. The **GitHub auditor** is a separate,
+optional setup on the same page: once an owner turns it on, Braino adds a
+`Braino` check to each pull request, comments with the brief when one is cited,
+and requests changes when none is. The check succeeds when the pull request or
+one of its commits cites its Braino brief or record, and fails otherwise; the
+first verdict is permanent. Whether the check blocks merging is GitHub's
+setting: add `Braino` as a required status check in the repository's ruleset.
+Repositories connected before the auditor became optional keep it on.
+
+A team that wants its own GitHub App, with its own keys and without the
+auditor's write permissions if it prefers, runs its own plugin gateway and
+points `BRAINO_PLUGIN_GATEWAY_URL` at it. **Use your own GitHub App instead** on
+the GitHub page lists the App's settings and permissions.
 Existing personal-access-token connections migrate through the same screen:
 Braino attaches the App, performs one successful gateway sync, and only then
 deletes the old token and repository-webhook secret. New connections never ask
