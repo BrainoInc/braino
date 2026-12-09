@@ -1,4 +1,4 @@
-import { withClient } from "@braino/db";
+import { getPool, withClient } from "@braino/db";
 import {
   GithubConnectionError,
   PluginInvocationError,
@@ -32,20 +32,18 @@ export async function action({ request }: { request: Request }): Promise<Respons
   if (!encryptionKey || !host) return json("The plugin service is not configured.", 503);
 
   try {
-    const result = await withClient(async (client) => {
-      const plugin = await resolveWorkspaceGithubPlugin(client, {
-        workspaceId: state.workspace.id,
-        encryptionKey,
-        host,
-      });
-      if (!plugin) return null;
-      return deliverGithubGatewayWebhook(withClient, {
-        plugin,
-        body,
-        headers: Object.fromEntries(request.headers.entries()),
-      });
+    const plugin = await resolveWorkspaceGithubPlugin(getPool(), {
+      workspaceId: state.workspace.id,
+      encryptionKey,
+      host,
     });
-    return result ? Response.json(result) : json("GitHub is not connected.", 404);
+    if (!plugin) return json("GitHub is not connected.", 404);
+    const result = await deliverGithubGatewayWebhook(withClient, {
+      plugin,
+      body,
+      headers: Object.fromEntries(request.headers.entries()),
+    });
+    return Response.json(result);
   } catch (error) {
     if (error instanceof PluginInvocationError) {
       return json("Plugin gateway verification failed.", 401);

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   deliverGithubGatewayWebhook: vi.fn(),
+  pool: { query: vi.fn() },
+  withClient: vi.fn(),
   getSingleWorkspaceState: vi.fn(),
   pluginHostConnection: vi.fn(),
   pluginSecretsKey: vi.fn(),
@@ -9,9 +11,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@braino/db", () => ({
-  withClient: (callback: (client: object) => unknown) => callback({}),
+  getPool: () => mocks.pool,
+  withClient: mocks.withClient,
 }));
 vi.mock("@braino/host", () => ({
+  GithubConnectionError: class extends Error {},
+  PluginInvocationError: class extends Error {},
   deliverGithubGatewayWebhook: mocks.deliverGithubGatewayWebhook,
   getSingleWorkspaceState: mocks.getSingleWorkspaceState,
   resolveWorkspaceGithubPlugin: mocks.resolveWorkspaceGithubPlugin,
@@ -38,6 +43,7 @@ function request(body = JSON.stringify({ repository: { full_name: "BrainoInc/bra
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.withClient.mockImplementation((operation) => operation({}));
   mocks.getSingleWorkspaceState.mockResolvedValue({
     initialized: true,
     workspace: { id: "workspace_meta" },
@@ -82,6 +88,27 @@ describe("GitHub gateway Events API", () => {
         "x-braino-gateway-signature": "v0=signature",
       }),
     });
+  });
+
+  it("releases the database connection before delivery needs its own checkout", async () => {
+    let leased = false;
+    mocks.withClient.mockImplementation(async (operation) => {
+      expect(leased, "A delivery is waiting for a second connection").toBe(false);
+      leased = true;
+      try {
+        return await operation({});
+      } finally {
+        leased = false;
+      }
+    });
+    mocks.deliverGithubGatewayWebhook.mockImplementation(async (withClient) =>
+      withClient(async () => ({ synced: true })),
+    );
+
+    const response = await action({ request: request() });
+
+    expect(response.status).toBe(200);
+    expect(mocks.resolveWorkspaceGithubPlugin).toHaveBeenCalledWith(mocks.pool, expect.anything());
   });
 
   it("does not accept events until this instance has a GitHub plugin", async () => {

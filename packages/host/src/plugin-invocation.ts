@@ -1,4 +1,4 @@
-import type { PoolClient } from "@braino/db";
+import type { QueryClient } from "@braino/db";
 import {
   EMAIL_CAPABILITY_CONTRACT_VERSIONS,
   type EmailCapabilityInput,
@@ -215,7 +215,7 @@ function manifestForCapability(
 }
 
 export async function invokePlugin(
-  client: PoolClient,
+  client: QueryClient,
   input: {
     workspaceId: string;
     installationId: string;

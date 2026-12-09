@@ -11,12 +11,14 @@ const mocks = vi.hoisted(() => ({
   pluginHostConnection: vi.fn(),
   pluginSecretsKey: vi.fn(),
   repositories: vi.fn(),
+  pool: { query: vi.fn() },
   resolveWorkspaceGithubPlugin: vi.fn(),
   setGithubPullRequestAudit: vi.fn(),
   syncGithubConnection: vi.fn(),
 }));
 
 vi.mock("@braino/db", () => ({
+  getPool: () => mocks.pool,
   withClient: (callback: (client: object) => unknown) => callback({}),
 }));
 vi.mock("@braino/host", () => ({
@@ -139,6 +141,7 @@ describe("Braino GitHub App setup", () => {
       }),
     });
 
+    expect(mocks.resolveWorkspaceGithubPlugin).toHaveBeenCalledWith(mocks.pool, expect.anything());
     expect(mocks.syncGithubConnection).toHaveBeenCalledWith(expect.any(Function), {
       connectionId: "github_connection",
       plugin,
