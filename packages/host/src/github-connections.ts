@@ -51,6 +51,8 @@ export interface GithubConnectionSummary {
   codeCollectionHandle: string;
   active: boolean;
   gatewayConnected: boolean;
+  /** Whether the auditor judges, checks and reviews this repository's pull requests. */
+  auditPullRequests: boolean;
   lastSyncedAt: string | null;
   lastError: string | null;
   webhookConfigured: boolean;
@@ -76,6 +78,7 @@ interface ConnectionRow {
   webhook_url: string | null;
   sync_token: string | null;
   sync_started_at: Date | string | null;
+  audit_pull_requests: boolean;
 }
 
 interface ClaimedConnection {
@@ -426,11 +429,12 @@ async function summary(client: PoolClient, connectionId: string): Promise<Github
     webhook_url: string | null;
     webhook_last_delivery_at: Date | string | null;
     plugin_installation_id: string | null;
+    audit_pull_requests: boolean;
   }>(
     `SELECT g.id, g.repository, i.handle AS issues_handle, p.handle AS pulls_handle,
             c.handle AS code_handle,
             g.active, g.last_synced_at, g.last_error, g.webhook_id, g.webhook_url,
-            g.webhook_last_delivery_at, g.plugin_installation_id
+            g.webhook_last_delivery_at, g.plugin_installation_id, g.audit_pull_requests
        FROM github_connections g
        JOIN collections i ON i.id = g.issues_collection_id
        JOIN collections p ON p.id = g.pull_requests_collection_id
@@ -449,6 +453,7 @@ async function summary(client: PoolClient, connectionId: string): Promise<Github
     codeCollectionHandle: row.code_handle,
     active: row.active,
     gatewayConnected: row.plugin_installation_id !== null,
+    auditPullRequests: row.audit_pull_requests,
     lastSyncedAt: row.last_synced_at ? new Date(row.last_synced_at).toISOString() : null,
     lastError: row.last_error,
     webhookConfigured: row.webhook_id !== null && Boolean(row.webhook_url),
@@ -951,6 +956,37 @@ export async function finishGithubGatewayMigration(
   });
 }
 
+/**
+ * Turn the auditor on or off for a connected repository. Only the gateway
+ * connection can publish a check or a review, so only it can be audited.
+ * Checks already on GitHub stay there, and a verdict already given stays given.
+ */
+export async function setGithubPullRequestAudit(
+  withClient: ClientScope,
+  input: { connectionId: string; workspaceId: string; userId: string; enabled: boolean },
+): Promise<GithubConnectionSummary> {
+  return withClient(async (client) => {
+    await requireOwner(client, input.workspaceId, input.userId);
+    const updated = await client.query<{ id: string }>(
+      `UPDATE github_connections
+          SET audit_pull_requests = $3
+        WHERE id = $1 AND workspace_id = $2 AND active
+          AND plugin_installation_id IS NOT NULL
+      RETURNING id`,
+      [input.connectionId, input.workspaceId, input.enabled],
+    );
+    const row = updated.rows[0];
+    if (!row) {
+      throw new GithubConnectionError(
+        "Connect the repository through the GitHub App before setting up the auditor.",
+        "connection_not_found",
+        404,
+      );
+    }
+    return summary(client, row.id);
+  });
+}
+
 export async function listGithubConnections(
   client: PoolClient,
   workspaceId: string,
@@ -1329,7 +1365,9 @@ export async function deliverGithubGatewayWebhook(
     const pull = object(received.data.pull_request);
     const head = object(pull?.head);
     const pullNumber = Number(received.data.number ?? pull?.number);
+    // The auditor is its own setup: a connection that never turned it on only syncs.
     if (
+      reserved.row.audit_pull_requests &&
       received.kind === "pull_request" &&
       pull?.state === "open" &&
       Number.isSafeInteger(pullNumber) &&
@@ -1455,7 +1493,7 @@ export async function disconnectGithubRepository(
             SET active = false, token_sealed = NULL, plugin_installation_id = NULL,
                 webhook_id = NULL,
                 webhook_secret_sealed = NULL, webhook_url = NULL, last_error = NULL,
-                sync_token = NULL, sync_started_at = NULL
+                sync_token = NULL, sync_started_at = NULL, audit_pull_requests = false
           WHERE id = $1 AND sync_token = $2
         RETURNING id`,
         [claimed.connection.id, claimed.syncToken],

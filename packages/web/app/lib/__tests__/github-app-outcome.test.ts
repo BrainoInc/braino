@@ -40,4 +40,15 @@ describe("what came of installing the GitHub App", () => {
   it("puts a refusal before a stale connected mark", () => {
     expect(outcome("connected=1&error=exchange")?.tone).toBe("error");
   });
+
+  it("says what came of setting up the auditor", () => {
+    expect(outcome("auditor=on")).toEqual({
+      tone: "connected",
+      text: "The GitHub auditor is on. It checks pull requests from now on.",
+    });
+    expect(outcome("auditor=off")).toEqual({
+      tone: "connected",
+      text: "The GitHub auditor is off.",
+    });
+  });
 });

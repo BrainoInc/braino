@@ -6,7 +6,10 @@ import {
   connectGithubRepository,
   connectGithubRepositoryWithPlugin,
   deliverGithubGatewayWebhook,
+  disconnectGithubRepository,
   finishGithubGatewayMigration,
+  listGithubConnections,
+  setGithubPullRequestAudit,
 } from "../github-connections.js";
 import type { PluginGithubProvider } from "../plugin-github.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
@@ -118,7 +121,9 @@ async function connectedPlugin(input: {
   publishCheck: ReturnType<typeof vi.fn>;
   rejectPullRequest: ReturnType<typeof vi.fn>;
   publishPullRequestComment: ReturnType<typeof vi.fn>;
+  audit?: boolean;
 }) {
+  const { audit = true, ...provider } = input;
   const setup = await fixture();
   const legacy = await connectGithubRepository(scope, {
     workspaceId: setup.workspace.id,
@@ -131,7 +136,7 @@ async function connectedPlugin(input: {
   const plugin = await gatewayPlugin({
     workspaceId: setup.workspace.id,
     ownerId: setup.owner.id,
-    ...input,
+    ...provider,
   });
   await connectGithubRepositoryWithPlugin(scope, {
     workspaceId: setup.workspace.id,
@@ -143,7 +148,15 @@ async function connectedPlugin(input: {
     connectionId: legacy.id,
     pluginInstallationId: plugin.installation.installationId,
   });
-  return { legacy, plugin };
+  if (audit) {
+    await setGithubPullRequestAudit(scope, {
+      connectionId: legacy.id,
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      enabled: true,
+    });
+  }
+  return { legacy, plugin, setup };
 }
 
 const deliver = (plugin: PluginGithubProvider) =>
@@ -357,6 +370,75 @@ describe("GitHub gateway enforcement deliveries", () => {
       expect.objectContaining({ headSha: "def456", conclusion: "failure" }),
     );
     expect(rejectPullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("only syncs a repository whose auditor was never set up", async () => {
+    const publishCheck = vi.fn().mockResolvedValue({ id: 99 });
+    const rejectPullRequest = vi.fn().mockResolvedValue({ id: 100 });
+    const publishPullRequestComment = vi.fn().mockResolvedValue({ id: 101 });
+    const { legacy, plugin } = await connectedPlugin({
+      commitMessages: [],
+      publishCheck,
+      rejectPullRequest,
+      publishPullRequestComment,
+      audit: false,
+    });
+
+    await expect(deliver(plugin)).resolves.toEqual({
+      event: "pull_request",
+      synced: true,
+      replayed: false,
+      checked: false,
+      created: 0,
+      updated: 0,
+      unchanged: 0,
+    });
+    expect(publishCheck).not.toHaveBeenCalled();
+    expect(rejectPullRequest).not.toHaveBeenCalled();
+    expect(publishPullRequestComment).not.toHaveBeenCalled();
+    const verdicts = await db.query(
+      "SELECT 1 FROM github_pull_request_verdicts WHERE connection_id = $1",
+      [legacy.id],
+    );
+    expect(verdicts.rows).toEqual([]);
+  });
+
+  it("starts a connection without the auditor and drops it again on disconnect", async () => {
+    const provider = {
+      commitMessages: [],
+      publishCheck: vi.fn(),
+      rejectPullRequest: vi.fn(),
+      publishPullRequestComment: vi.fn(),
+    };
+    const { legacy, setup } = await connectedPlugin({ ...provider, audit: false });
+    const listed = async () =>
+      (await listGithubConnections(client(), setup.workspace.id, setup.owner.id)).map(
+        (connection) => connection.auditPullRequests,
+      );
+    expect(await listed()).toEqual([false]);
+
+    const on = await setGithubPullRequestAudit(scope, {
+      connectionId: legacy.id,
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      enabled: true,
+    });
+    expect(on.auditPullRequests).toBe(true);
+
+    await disconnectGithubRepository(scope, {
+      connectionId: legacy.id,
+      userId: setup.owner.id,
+      encryptionKey,
+    });
+    expect(await listed()).toEqual([false]);
+    await expect(
+      setGithubPullRequestAudit(scope, {
+        connectionId: legacy.id,
+        workspaceId: setup.workspace.id,
+        userId: setup.owner.id,
+        enabled: true,
+      }),
+    ).rejects.toMatchObject({ code: "connection_not_found" });
   });
 
   it("has no Braino-side enforcement flag", async () => {

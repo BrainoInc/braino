@@ -20,7 +20,9 @@ const REFUSALS: Record<string, string> = {
 /**
  * What came of installing the GitHub App, read from the address the gateway
  * callback (routes/integrations.github-app.callback.ts) sent the owner back
- * to: `?connected=1`, or `?error=<why>`. Null on any other visit. Pure.
+ * to: `?connected=1`, or `?error=<why>`; and what came of setting up the
+ * auditor on the page itself: `?auditor=on` or `?auditor=off`. Null on any
+ * other visit. Pure.
  */
 export function githubAppOutcome(query: URLSearchParams): GithubAppOutcome | null {
   const error = query.get("error");
@@ -30,6 +32,16 @@ export function githubAppOutcome(query: URLSearchParams): GithubAppOutcome | nul
       tone: "connected",
       text: msg("The GitHub App is installed. Choose a repository below."),
     };
+  }
+  const auditor = query.get("auditor");
+  if (auditor === "on") {
+    return {
+      tone: "connected",
+      text: msg("The GitHub auditor is on. It checks pull requests from now on."),
+    };
+  }
+  if (auditor === "off") {
+    return { tone: "connected", text: msg("The GitHub auditor is off.") };
   }
   return null;
 }

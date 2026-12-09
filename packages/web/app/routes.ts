@@ -28,6 +28,7 @@ export default [
   route("integrations", "routes/integrations.tsx"),
   route("integrations/github-app", "routes/integrations.github-app.tsx"),
   route("integrations/github-app/callback", "routes/integrations.github-app.callback.ts"),
+  route("integrations/github-app/own", "routes/integrations.github-app.own.tsx"),
   route("mcp-tokens", "routes/mcp-tokens.tsx"),
   route("agents/connect", "routes/agents.connect.ts"),
   route("workspaces/:workspaceHandle/agent", "routes/agents.connect.ts", {

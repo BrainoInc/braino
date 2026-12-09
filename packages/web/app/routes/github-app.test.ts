@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   pluginSecretsKey: vi.fn(),
   repositories: vi.fn(),
   resolveWorkspaceGithubPlugin: vi.fn(),
+  setGithubPullRequestAudit: vi.fn(),
   syncGithubConnection: vi.fn(),
 }));
 
@@ -25,6 +26,7 @@ vi.mock("@braino/host", () => ({
   getWorkspaceRole: mocks.getWorkspaceRole,
   listGithubConnections: mocks.listGithubConnections,
   resolveWorkspaceGithubPlugin: mocks.resolveWorkspaceGithubPlugin,
+  setGithubPullRequestAudit: mocks.setGithubPullRequestAudit,
   syncGithubConnection: mocks.syncGithubConnection,
 }));
 vi.mock("~/lib/current-user.server", () => ({ getCurrentUser: mocks.getCurrentUser }));
@@ -77,6 +79,34 @@ describe("Braino GitHub App setup", () => {
     });
 
     expect(result).toEqual({ error: "Unsupported action." });
+  });
+
+  it("turns the auditor on or off only when the owner asks, without touching GitHub", async () => {
+    const post = (intent: string) =>
+      action({
+        request: new Request("https://meta.braino.dev/integrations/github-app", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent, connection_id: "github_connection" }),
+        }),
+      });
+
+    const on = (await post("audit_on")) as Response;
+    expect(on.headers.get("location")).toBe("/integrations/github-app?auditor=on");
+    expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(expect.any(Function), {
+      connectionId: "github_connection",
+      workspaceId: "workspace_meta",
+      userId: "user_owner",
+      enabled: true,
+    });
+
+    const off = (await post("audit_off")) as Response;
+    expect(off.headers.get("location")).toBe("/integrations/github-app?auditor=off");
+    expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(mocks.resolveWorkspaceGithubPlugin).not.toHaveBeenCalled();
   });
 
   it("offers the official App installation without asking for a PAT", async () => {

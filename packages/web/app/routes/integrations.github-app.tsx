@@ -9,12 +9,14 @@ import {
   getWorkspaceRole,
   listGithubConnections,
   resolveWorkspaceGithubPlugin,
+  setGithubPullRequestAudit,
   syncGithubConnection,
 } from "@braino/host";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
+import { useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData, useSearchParams } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { githubAppOutcome } from "~/lib/github-app-outcome";
@@ -166,6 +168,16 @@ export async function action({ request }: { request: Request }) {
         return redirect("/integrations/github-app?synced=1");
       });
     }
+    if (intent === "audit_on" || intent === "audit_off") {
+      // The auditor is its own setup: nothing but the owner's choice here turns it on.
+      await setGithubPullRequestAudit(withClient, {
+        connectionId: text(form, "connection_id"),
+        workspaceId: workspace.id,
+        userId: user.id,
+        enabled: intent === "audit_on",
+      });
+      return redirect(`/integrations/github-app?auditor=${intent === "audit_on" ? "on" : "off"}`);
+    }
     if (intent === "disconnect") {
       const encryptionKey = pluginSecretsKey();
       if (!encryptionKey) throw new Error("The encryption key is not configured.");
@@ -184,6 +196,137 @@ export async function action({ request }: { request: Request }) {
 
 export function githubRulesUrl(repository: string): string {
   return `https://github.com/${repository}/settings/rules`;
+}
+
+const SMALL_KEY = "neu-button rounded-md px-3 py-2 text-xs font-semibold";
+
+/**
+ * The auditor, set up apart from the connection: what it is, whether it is on,
+ * and the one confirmation that turns it on or off. GitHub's ruleset decides
+ * whether its check blocks merging, so those steps show only once it is on.
+ */
+function Auditor({ connection }: { connection: GithubConnectionSummary }) {
+  const t = useT();
+  const [explained, setExplained] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const on = connection.auditPullRequests;
+  const explanation = `github-auditor-about-${connection.id}`;
+  return (
+    <div className="space-y-3 rounded-md border p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="font-semibold">{t("GitHub auditor")}</p>
+        <span
+          className={on ? "font-mono font-bold text-accent" : "font-mono text-muted-foreground"}
+        >
+          {on ? t("On") : t("Not set up")}
+        </span>
+        <button
+          type="button"
+          aria-expanded={explained}
+          aria-controls={explanation}
+          onClick={() => setExplained(!explained)}
+          className="flex-1 text-start underline underline-offset-4"
+        >
+          {t("What is this?")}
+        </button>
+        {confirming ? null : on ? (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className={`${SMALL_KEY} text-destructive`}
+          >
+            {t("Turn off")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className={`${SMALL_KEY} bg-primary text-primary-foreground`}
+          >
+            {t("Set up auditor")}
+          </button>
+        )}
+      </div>
+      {explained ? (
+        <p id={explanation} className="neu-well rounded-md px-3 py-2 text-muted-foreground">
+          {t(
+            "The auditor checks every pull request for a Braino brief or record. It adds a Braino check to the pull request, comments with the brief when one is cited, and requests changes when none is. It doesn't block merging unless you add the check to a GitHub ruleset.",
+          )}
+        </p>
+      ) : null}
+      {confirming ? (
+        <Form method="post" className="space-y-2 border-t pt-3">
+          <input type="hidden" name="intent" value={on ? "audit_off" : "audit_on"} />
+          <input type="hidden" name="connection_id" value={connection.id} />
+          {on ? (
+            <p className="text-muted-foreground">
+              {t(
+                "If a GitHub ruleset requires the Braino check, pull requests will wait for a check that never arrives. Remove that rule first.",
+              )}
+            </p>
+          ) : (
+            <>
+              <p className="font-semibold">{t("Set up the GitHub auditor")}</p>
+              <p className="text-muted-foreground">
+                {t("On each pull request in {repository}, Braino will:", {
+                  repository: connection.repository,
+                })}
+              </p>
+              <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+                <li>{t("Add a Braino check that passes or fails.")}</li>
+                <li>{t("Comment with the brief when one is cited.")}</li>
+                <li>{t("Request changes when no brief or record is cited.")}</li>
+              </ul>
+              <p className="text-muted-foreground">
+                {t(
+                  "A pull request's first verdict is permanent. You can turn the auditor off at any time.",
+                )}
+              </p>
+            </>
+          )}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="submit"
+              className={
+                on
+                  ? `${SMALL_KEY} text-destructive`
+                  : `${SMALL_KEY} bg-primary text-primary-foreground`
+              }
+            >
+              {on ? t("Turn off auditor") : t("Turn on auditor")}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className={SMALL_KEY}>
+              {t("Cancel")}
+            </button>
+          </div>
+        </Form>
+      ) : null}
+      {on && !confirming ? (
+        <div className="space-y-2 border-t pt-3">
+          <p className="font-semibold">{t("Require Braino before merging")}</p>
+          <p className="text-muted-foreground">
+            {t(
+              "GitHub controls whether the Braino check blocks merging. Add Braino as a required status check in each repository you want to protect.",
+            )}
+          </p>
+          <ol className="list-decimal space-y-1 ps-5 text-muted-foreground">
+            <li>{t("Open the repository's rulesets settings on GitHub.")}</li>
+            <li>{t("Edit the branch ruleset that protects the default branch.")}</li>
+            <li>{t('Turn on "Require status checks to pass" and add "Braino".')}</li>
+            <li>{t('Leave "Require branches to be up to date before merging" off.')}</li>
+          </ol>
+          <a
+            className="neu-button inline-flex rounded-md px-3 py-2 font-semibold"
+            href={githubRulesUrl(connection.repository)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("Configure in GitHub")}
+          </a>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function Connection({ connection }: { connection: GithubConnectionSummary }) {
@@ -235,28 +378,7 @@ function Connection({ connection }: { connection: GithubConnectionSummary }) {
         ) : null}
       </div>
       {connection.active && connection.gatewayConnected ? (
-        <div className="space-y-2 rounded-md border p-3 text-xs">
-          <p className="font-semibold">{t("Require Braino before merging")}</p>
-          <p className="text-muted-foreground">
-            {t(
-              "GitHub controls whether the Braino check blocks merging. Add Braino as a required status check in each repository you want to protect.",
-            )}
-          </p>
-          <ol className="list-decimal space-y-1 ps-5 text-muted-foreground">
-            <li>{t("Open the repository's rulesets settings on GitHub.")}</li>
-            <li>{t("Edit the branch ruleset that protects the default branch.")}</li>
-            <li>{t('Turn on "Require status checks to pass" and add "Braino".')}</li>
-            <li>{t('Leave "Require branches to be up to date before merging" off.')}</li>
-          </ol>
-          <a
-            className="neu-button inline-flex rounded-md px-3 py-2 font-semibold"
-            href={githubRulesUrl(connection.repository)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("Configure in GitHub")}
-          </a>
-        </div>
+        <Auditor connection={connection} />
       ) : null}
       <div className="flex flex-wrap gap-2 text-xs">
         <Link
@@ -353,19 +475,25 @@ export default function GithubAppPage() {
             {data.connected ? t("GitHub App installed") : t("Install the Braino GitHub App")}
           </CardTitle>
           <CardDescription>
-            {t(
-              "Choose the repositories Braino may read, check, and review. No personal access token is stored here.",
-            )}
+            {t("Choose the repositories Braino may read. No personal access token is stored here.")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {!data.connected && data.installUrl ? (
-            <a
-              href={data.installUrl}
-              className="neu-button inline-flex rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
-            >
-              {t("Install GitHub App")}
-            </a>
+            <div className="flex flex-wrap items-center gap-4">
+              <a
+                href={data.installUrl}
+                className="neu-button inline-flex rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+              >
+                {t("Install GitHub App")}
+              </a>
+              <Link
+                to="/integrations/github-app/own"
+                className="text-xs underline underline-offset-4"
+              >
+                {t("Use your own GitHub App instead")}
+              </Link>
+            </div>
           ) : data.connected && (!active || !active.gatewayConnected) ? (
             <Form method="post" className="flex flex-wrap items-end gap-3">
               <input type="hidden" name="intent" value="connect_repository" />
