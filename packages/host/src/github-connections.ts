@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   type PoolClient,
   appendAuditEventRow,
@@ -42,6 +42,10 @@ export class GithubConnectionError extends Error {
     this.name = "GithubConnectionError";
   }
 }
+
+/** What an owner reads wherever a connection still on a stored token is refused. */
+export const GITHUB_APP_REQUIRED_MESSAGE =
+  "This repository is still connected with a personal access token, which Braino no longer syncs from. Install the Braino GitHub App and choose Migrate and sync: everything already imported stays, and the first sync brings it up to date.";
 
 export interface GithubConnectionSummary {
   id: string;
@@ -626,142 +630,6 @@ export async function configureGithubWebhook(
   }
 }
 
-export interface GithubWebhookDeliveryResult {
-  event: string;
-  synced: boolean;
-  replayed: boolean;
-  created: number;
-  updated: number;
-  unchanged: number;
-}
-
-function verifyGithubSignature(body: string, signature: string, secret: string): void {
-  const expected = `sha256=${createHmac("sha256", secret).update(body, "utf8").digest("hex")}`;
-  const actualBytes = Buffer.from(signature, "utf8");
-  const expectedBytes = Buffer.from(expected, "utf8");
-  if (actualBytes.length !== expectedBytes.length || !timingSafeEqual(actualBytes, expectedBytes)) {
-    throw new GithubConnectionError(
-      "GitHub webhook signature is invalid.",
-      "signature_invalid",
-      401,
-    );
-  }
-}
-
-/** Validate, deduplicate, and apply one signed GitHub delivery. */
-export async function deliverGithubWebhook(
-  withClient: ClientScope,
-  input: {
-    connectionId: string;
-    deliveryId: string;
-    event: string;
-    signature: string;
-    body: string;
-    encryptionKey: string;
-    fetcher?: Fetcher;
-  },
-): Promise<GithubWebhookDeliveryResult> {
-  const deliveryId = input.deliveryId.trim().slice(0, 200);
-  const event = input.event.trim().slice(0, 100);
-  if (!deliveryId || !event) {
-    throw new GithubConnectionError("GitHub delivery headers are required.", "headers_required");
-  }
-  const reservation = await withClient(async (client) => {
-    const found = await client.query<ConnectionRow>(
-      "SELECT * FROM github_connections WHERE id = $1",
-      [input.connectionId],
-    );
-    const connection = found.rows[0];
-    if (!connection || !connection.active || !connection.webhook_secret_sealed) {
-      throw new GithubConnectionError("GitHub webhook is not active.", "webhook_inactive", 404);
-    }
-    const webhookSecret = openSecret(connection.webhook_secret_sealed, input.encryptionKey);
-    verifyGithubSignature(input.body, input.signature.trim(), webhookSecret);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(input.body);
-    } catch {
-      throw new GithubConnectionError("GitHub webhook payload is invalid.", "payload_invalid");
-    }
-    const repository =
-      payload && typeof payload === "object"
-        ? (payload as { repository?: { full_name?: unknown } }).repository?.full_name
-        : null;
-    if (typeof repository !== "string" || repository.toLowerCase() !== connection.repository) {
-      throw new GithubConnectionError(
-        "GitHub webhook repository does not match this connection.",
-        "repository_mismatch",
-        403,
-      );
-    }
-    const reserved = await client.query(
-      `INSERT INTO github_webhook_deliveries (connection_id, delivery_id, event, status)
-       VALUES ($1, $2, $3, 'processing')
-       ON CONFLICT DO NOTHING
-       RETURNING delivery_id`,
-      [connection.id, deliveryId, event],
-    );
-    if (!reserved.rows[0]) {
-      const prior = await client.query<{
-        status: string;
-        response: GithubWebhookDeliveryResult | null;
-      }>(
-        `SELECT status, response FROM github_webhook_deliveries
-          WHERE connection_id = $1 AND delivery_id = $2`,
-        [connection.id, deliveryId],
-      );
-      if (prior.rows[0]?.status === "completed" && prior.rows[0].response) {
-        return { replay: { ...prior.rows[0].response, replayed: true } };
-      }
-      throw new GithubConnectionError(
-        "This GitHub delivery is already processing.",
-        "delivery_in_progress",
-        409,
-      );
-    }
-    return { connectionId: connection.id };
-  });
-  if ("replay" in reservation) return reservation.replay;
-  try {
-    const supported = event === "issues" || event === "pull_request" || event === "push";
-    const synced = supported
-      ? await syncGithubConnection(withClient, {
-          connectionId: reservation.connectionId,
-          encryptionKey: input.encryptionKey,
-          ...(input.fetcher ? { fetcher: input.fetcher } : {}),
-        })
-      : { created: 0, updated: 0, unchanged: 0 };
-    const result: GithubWebhookDeliveryResult = {
-      event,
-      synced: supported,
-      replayed: false,
-      ...synced,
-    };
-    await withClient(async (client) => {
-      await client.query(
-        `UPDATE github_webhook_deliveries
-            SET status = 'completed', response = $3::jsonb, completed_at = now()
-          WHERE connection_id = $1 AND delivery_id = $2`,
-        [reservation.connectionId, deliveryId, JSON.stringify(result)],
-      );
-      await client.query(
-        "UPDATE github_connections SET webhook_last_delivery_at = now() WHERE id = $1",
-        [reservation.connectionId],
-      );
-    });
-    return result;
-  } catch (error) {
-    await withClient((client) =>
-      client.query(
-        `DELETE FROM github_webhook_deliveries
-          WHERE connection_id = $1 AND delivery_id = $2 AND status = 'processing'`,
-        [reservation.connectionId, deliveryId],
-      ),
-    );
-    throw error;
-  }
-}
-
 async function saveGithubConnection(
   withClient: ClientScope,
   input: {
@@ -930,8 +798,42 @@ export async function connectGithubRepositoryWithPlugin(
 
 export async function finishGithubGatewayMigration(
   withClient: ClientScope,
-  input: { connectionId: string; pluginInstallationId: string },
+  input: {
+    connectionId: string;
+    pluginInstallationId: string;
+    /** With the key, the token's last use is to delete the webhook it registered. */
+    encryptionKey?: string;
+    fetcher?: Fetcher;
+  },
 ): Promise<GithubConnectionSummary> {
+  if (input.encryptionKey) {
+    const legacy = await withClient((client) =>
+      client.query<ConnectionRow>(
+        `SELECT * FROM github_connections
+          WHERE id = $1 AND plugin_installation_id = $2 AND active
+            AND webhook_id IS NOT NULL AND token_sealed IS NOT NULL`,
+        [input.connectionId, input.pluginInstallationId],
+      ),
+    );
+    const row = legacy.rows[0];
+    if (row?.token_sealed) {
+      // Best effort: a token that has expired or lost its rights leaves the
+      // webhook behind, where its deliveries are refused. Nothing imported
+      // depends on it, so the migration finishes either way.
+      try {
+        await githubMutation(
+          input.fetcher ?? fetch,
+          `${API}/repos/${row.repository}/hooks/${row.webhook_id}`,
+          openSecret(row.token_sealed, input.encryptionKey),
+          "DELETE",
+          undefined,
+          "delete",
+        );
+      } catch {
+        // Falls through to finish the migration.
+      }
+    }
+  }
   return withClient(async (client) => {
     const migrated = await client.query(
       `UPDATE github_connections
@@ -1902,10 +1804,8 @@ export async function syncGithubConnection(
   withClient: ClientScope,
   input: {
     connectionId: string;
-    encryptionKey?: string;
-    plugin?: PluginGithubProvider;
+    plugin: PluginGithubProvider;
     userId?: string;
-    fetcher?: Fetcher;
     codeGraphClient?: CodeGraphClient | null;
   },
 ): Promise<{ created: number; updated: number; unchanged: number }> {
@@ -1914,25 +1814,15 @@ export async function syncGithubConnection(
     ...(input.userId ? { userId: input.userId } : {}),
   });
   try {
-    const reader = input.plugin
-      ? pluginGithubReader(input.plugin)
-      : claimed.connection.token_sealed && input.encryptionKey
-        ? patGithubReader(
-            input.fetcher ?? fetch,
-            openSecret(claimed.connection.token_sealed, input.encryptionKey),
-          )
-        : null;
-    if (!reader) {
-      throw new GithubConnectionError(
-        "Install the Braino GitHub App before syncing this connection.",
-        "github_app_required",
-        409,
-      );
+    // A stored personal access token no longer syncs anything: it is kept,
+    // untouched, only until the GitHub App's first sync succeeds
+    // (finishGithubGatewayMigration), so a workspace that has not moved yet
+    // loses nothing and catches up in full when it does.
+    if (!claimed.connection.plugin_installation_id) {
+      throw new GithubConnectionError(GITHUB_APP_REQUIRED_MESSAGE, "github_app_required", 409);
     }
-    if (
-      input.plugin &&
-      claimed.connection.plugin_installation_id !== input.plugin.installation.installationId
-    ) {
+    const reader = pluginGithubReader(input.plugin);
+    if (claimed.connection.plugin_installation_id !== input.plugin.installation.installationId) {
       throw new GithubConnectionError(
         "GitHub plugin does not match this connection.",
         "installation_unavailable",

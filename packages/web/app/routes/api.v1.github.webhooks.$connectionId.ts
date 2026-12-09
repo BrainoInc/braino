@@ -1,49 +1,16 @@
-import { withClient } from "@braino/db";
-import { GithubConnectionError, deliverGithubWebhook } from "@braino/host";
-import { MAX_JSON_BODY_BYTES, RequestBodyError, readBoundedText } from "~/lib/request-body.server";
+import { GITHUB_APP_REQUIRED_MESSAGE } from "@braino/host";
 
-function encryptionKey(): string {
-  const value = process.env.DOCO_ENCRYPTION_KEY?.trim();
-  if (!value || value.length < 32) {
-    throw new Error("DOCO_ENCRYPTION_KEY must contain at least 32 characters.");
-  }
-  return value;
-}
-
-export async function action({
-  request,
-  params,
-}: {
-  request: Request;
-  params: { connectionId?: string };
-}) {
-  const connectionId = params.connectionId?.trim();
-  if (!connectionId) {
-    return Response.json({ error: "GitHub connection is required." }, { status: 404 });
-  }
-  let body: string;
-  try {
-    body = await readBoundedText(request, MAX_JSON_BODY_BYTES);
-  } catch (error) {
-    if (error instanceof RequestBodyError) {
-      return Response.json({ error: error.message }, { status: error.status });
-    }
-    throw error;
-  }
-  try {
-    const result = await deliverGithubWebhook(withClient, {
-      connectionId,
-      deliveryId: request.headers.get("x-github-delivery") ?? "",
-      event: request.headers.get("x-github-event") ?? "",
-      signature: request.headers.get("x-hub-signature-256") ?? "",
-      body,
-      encryptionKey: encryptionKey(),
-    });
-    return Response.json(result);
-  } catch (error) {
-    if (error instanceof GithubConnectionError) {
-      return Response.json({ error: error.message, code: error.code }, { status: error.status });
-    }
-    return Response.json({ error: "GitHub webhook failed." }, { status: 500 });
-  }
+/**
+ * The webhook a personal access token once registered on its repository.
+ * Braino syncs GitHub only through the GitHub App now, whose deliveries arrive
+ * at /api/v1/plugins/github/events, so this one is refused without reading its
+ * body. Refusing loses nothing: every sync is a full import, so the first one
+ * through the App brings the workspace up to date, and finishing that
+ * migration deletes this webhook from the repository.
+ */
+export async function action() {
+  return Response.json(
+    { error: GITHUB_APP_REQUIRED_MESSAGE, code: "github_app_required" },
+    { status: 410 },
+  );
 }

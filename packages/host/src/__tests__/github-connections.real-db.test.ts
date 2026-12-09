@@ -196,6 +196,24 @@ async function fakeGithubPlugin(
   } as unknown as PluginGithubProvider;
 }
 
+/** The GitHub App answering from the same fake GitHub, so imports are checked end to end. */
+async function pluginOver(
+  workspaceId: string,
+  ownerId: string,
+  state: GithubState,
+  fetcher: () => typeof fetch = () => fakeGithub(state),
+): Promise<PluginGithubProvider> {
+  const plugin = await fakeGithubPlugin(workspaceId, ownerId, state);
+  plugin.request = (async ({ path }: { path: string }) => {
+    const response = await fetcher()(`https://api.github.com${path}`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status} for ${path}`);
+    return { data: await response.json(), next: null };
+  }) as unknown as PluginGithubProvider["request"];
+  return plugin;
+}
+
 describe("self-hosted GitHub connections", () => {
   it("removes a legacy PAT and webhook secrets only after a successful gateway sync", async () => {
     const setup = await fixture();
@@ -250,10 +268,18 @@ describe("self-hosted GitHub connections", () => {
       ).rows[0]?.token_sealed,
     ).toEqual(expect.any(String));
 
+    const deleted: string[] = [];
     await finishGithubGatewayMigration(scope, {
       connectionId: attached.id,
       pluginInstallationId: plugin.installation.installationId,
+      encryptionKey,
+      fetcher: (async (input, init) => {
+        expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${accessToken}`);
+        deleted.push(`${init?.method} ${String(input)}`);
+        return new Response(null, { status: 204 });
+      }) as typeof fetch,
     });
+    expect(deleted).toEqual(["DELETE https://api.github.com/repos/acme/widgets/hooks/42"]);
     expect(
       (
         await db.query<{
@@ -315,6 +341,62 @@ describe("self-hosted GitHub connections", () => {
     ).toEqual(expect.any(String));
   });
 
+  it("refuses to sync from a stored token and keeps the token and everything imported", async () => {
+    const setup = await fixture();
+    const state: GithubState = { issueState: "open", pullState: "open", mergedAt: null };
+    const legacy = await connectGithubRepository(scope, {
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      repository: "acme/widgets",
+      accessToken,
+      encryptionKey,
+      fetcher: fakeGithub(state),
+    });
+    const plugin = await pluginOver(setup.workspace.id, setup.owner.id, state);
+
+    await expect(
+      syncGithubConnection(scope, {
+        connectionId: legacy.id,
+        plugin,
+        userId: setup.owner.id,
+        codeGraphClient: null,
+      }),
+    ).rejects.toMatchObject({ code: "github_app_required", status: 409 });
+    expect((await db.query("SELECT id FROM nodes")).rows).toHaveLength(0);
+    expect(
+      (
+        await db.query<{ active: boolean; has_token: boolean; sync_token: string | null }>(
+          `SELECT active, token_sealed IS NOT NULL AS has_token, sync_token
+             FROM github_connections WHERE id = $1`,
+          [legacy.id],
+        )
+      ).rows[0],
+    ).toEqual({ active: true, has_token: true, sync_token: null });
+
+    // Moving to the App keeps the connection and its collections, and the
+    // first sync through it is the full import.
+    const attached = await connectGithubRepositoryWithPlugin(scope, {
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      repository: "acme/widgets",
+      plugin,
+    });
+    expect(attached).toMatchObject({
+      id: legacy.id,
+      issuesCollectionHandle: legacy.issuesCollectionHandle,
+      pullRequestsCollectionHandle: legacy.pullRequestsCollectionHandle,
+      codeCollectionHandle: legacy.codeCollectionHandle,
+    });
+    expect(
+      await syncGithubConnection(scope, {
+        connectionId: legacy.id,
+        plugin,
+        userId: setup.owner.id,
+        codeGraphClient: null,
+      }),
+    ).toEqual({ created: 2, updated: 0, unchanged: 0 });
+  });
+
   it("encrypts the token and idempotently imports issues and pull requests with history", async () => {
     const setup = await fixture();
     const state: GithubState = { issueState: "open", pullState: "open", mergedAt: null };
@@ -339,6 +421,14 @@ describe("self-hosted GitHub connections", () => {
     expect(await listGithubConnections(client(), setup.workspace.id, setup.owner.id)).toEqual([
       expect.objectContaining({ id: connection.id, repository: "acme/widgets" }),
     ]);
+
+    const plugin = await pluginOver(setup.workspace.id, setup.owner.id, state);
+    await connectGithubRepositoryWithPlugin(scope, {
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      repository: "acme/widgets",
+      plugin,
+    });
 
     const statements: string[] = [];
     const codeGraphClient: CodeGraphClient = {
@@ -368,8 +458,7 @@ describe("self-hosted GitHub connections", () => {
     };
     const first = await syncGithubConnection(recordingScope(statements), {
       connectionId: connection.id,
-      encryptionKey,
-      fetcher: fakeGithub(state),
+      plugin,
       codeGraphClient,
     });
     expect(first).toEqual({ created: 2, updated: 0, unchanged: 0 });
@@ -425,8 +514,7 @@ describe("self-hosted GitHub connections", () => {
 
     const replay = await syncGithubConnection(scope, {
       connectionId: connection.id,
-      encryptionKey,
-      fetcher: fakeGithub(state),
+      plugin,
       codeGraphClient,
     });
     expect(replay).toEqual({ created: 0, updated: 0, unchanged: 2 });
@@ -447,8 +535,7 @@ describe("self-hosted GitHub connections", () => {
     state.mergedAt = "2026-11-03T12:00:00Z";
     const changed = await syncGithubConnection(scope, {
       connectionId: connection.id,
-      encryptionKey,
-      fetcher: fakeGithub(state),
+      plugin,
       codeGraphClient,
     });
     expect(changed).toEqual({ created: 0, updated: 2, unchanged: 0 });
@@ -499,6 +586,14 @@ describe("self-hosted GitHub connections", () => {
       encryptionKey,
       fetcher: fakeGithub(state),
     });
+    let github = fakeGithub(state);
+    const plugin = await pluginOver(setup.workspace.id, setup.owner.id, state, () => github);
+    await connectGithubRepositoryWithPlugin(scope, {
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      repository: "acme/widgets",
+      plugin,
+    });
     await db.query(
       "UPDATE github_connections SET sync_token = 'held', sync_started_at = now() WHERE id = $1",
       [connection.id],
@@ -506,8 +601,7 @@ describe("self-hosted GitHub connections", () => {
     await expect(
       syncGithubConnection(scope, {
         connectionId: connection.id,
-        encryptionKey,
-        fetcher: fakeGithub(state),
+        plugin,
       }),
     ).rejects.toMatchObject({ code: "sync_in_progress", status: 409 });
 
@@ -524,11 +618,11 @@ describe("self-hosted GitHub connections", () => {
       if (url.includes("/pulls?")) return Response.json([]);
       return fakeGithub(state)(input, init);
     }) as typeof fetch;
+    github = oversized;
     await expect(
       syncGithubConnection(scope, {
         connectionId: connection.id,
-        encryptionKey,
-        fetcher: oversized,
+        plugin,
       }),
     ).rejects.toMatchObject({ code: "github_too_large", status: 422 });
     expect(

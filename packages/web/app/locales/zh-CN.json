@@ -61,6 +61,7 @@
   "Braino for GitHub": "用于 GitHub 的 Braino",
   "Braino home": "Braino 首页",
   "Braino is already initialized.": "Braino 已完成初始化。",
+  "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.": "Braino 不再通过个人访问令牌同步 {repository}。请安装 Braino GitHub App 并选择“迁移并同步”以继续。已导入的内容全部保留，首次同步会将其更新到最新。",
   "Braino will email a secure recovery link if the account exists.": "如果该账户存在，Braino 将通过电子邮件发送安全的恢复链接。",
   "Bring in code, issues and pull requests": "导入代码、议题和拉取请求",
   "Built in": "内置",

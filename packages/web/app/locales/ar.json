@@ -61,6 +61,7 @@
   "Braino for GitHub": "Braino لـ GitHub",
   "Braino home": "الصفحة الرئيسية لـ Braino",
   "Braino is already initialized.": "سبق أن تمت تهيئة Braino.",
+  "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.": "لم يعد Braino يزامن {repository} باستخدام رمز وصول شخصي. ثبّت تطبيق Braino على GitHub واختر «الترحيل والمزامنة» للمتابعة. كل ما تم استيراده من قبل محفوظ، وأول مزامنة تجعله محدَّثًا.",
   "Braino will email a secure recovery link if the account exists.": "سيرسل Braino رابط استرداد آمناً عبر البريد الإلكتروني إذا كان الحساب موجوداً.",
   "Bring in code, issues and pull requests": "استيراد الشفرة والمشكلات وطلبات السحب",
   "Built in": "مدمجة",
