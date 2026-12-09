@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import type { PoolClient } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -6,7 +5,6 @@ import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
 import {
   configureGithubWebhook,
   connectGithubRepository,
-  deliverGithubWebhook,
   disconnectGithubRepository,
   listGithubConnections,
 } from "../github-connections.js";
@@ -127,8 +125,8 @@ function fakeGithub(capture: {
   }) as typeof fetch;
 }
 
-describe("automatic GitHub sync", () => {
-  it("registers a signed webhook and idempotently refreshes from GitHub deliveries", async () => {
+describe("a token's GitHub webhook", () => {
+  it("deletes the webhook a token registered when the repository is disconnected", async () => {
     const setup = await fixture();
     const capture: { webhookSecret?: string; webhookUrl?: string } = {};
     const fetcher = fakeGithub(capture);
@@ -162,53 +160,6 @@ describe("automatic GitHub sync", () => {
     expect(await listGithubConnections(client(), setup.workspace.id, setup.owner.id)).toEqual([
       expect.objectContaining({ webhookConfigured: true }),
     ]);
-
-    const payload = JSON.stringify({ repository: { full_name: "acme/widgets" } });
-    const signature = `sha256=${createHmac("sha256", capture.webhookSecret as string)
-      .update(payload)
-      .digest("hex")}`;
-    const first = await deliverGithubWebhook(scope, {
-      connectionId: connection.id,
-      deliveryId: "delivery-01",
-      event: "issues",
-      signature,
-      body: payload,
-      encryptionKey,
-      fetcher,
-    });
-    expect(first).toEqual({
-      event: "issues",
-      synced: true,
-      replayed: false,
-      created: 2,
-      updated: 0,
-      unchanged: 0,
-    });
-    expect((await db.query("SELECT id FROM nodes")).rows).toHaveLength(2);
-
-    const replay = await deliverGithubWebhook(scope, {
-      connectionId: connection.id,
-      deliveryId: "delivery-01",
-      event: "issues",
-      signature,
-      body: payload,
-      encryptionKey,
-      fetcher,
-    });
-    expect(replay).toEqual({ ...first, replayed: true });
-    expect((await db.query("SELECT entity_id FROM node_versions")).rows).toHaveLength(2);
-
-    await expect(
-      deliverGithubWebhook(scope, {
-        connectionId: connection.id,
-        deliveryId: "delivery-02",
-        event: "pull_request",
-        signature: "sha256=deadbeef",
-        body: payload,
-        encryptionKey,
-        fetcher,
-      }),
-    ).rejects.toMatchObject({ code: "signature_invalid", status: 401 });
 
     await disconnectGithubRepository(scope, {
       connectionId: connection.id,

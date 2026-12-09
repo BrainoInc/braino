@@ -581,7 +581,21 @@ export default function IntegrationsPage() {
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {data.githubConnections
+            .filter((connection) => connection.active && !connection.gatewayConnected)
+            .map((connection) => (
+              <p
+                key={connection.id}
+                role="alert"
+                className="rounded-md border border-destructive p-3 text-sm text-destructive"
+              >
+                {t(
+                  "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.",
+                  { repository: connection.repository },
+                )}
+              </p>
+            ))}
           <Link
             to="/integrations/github-app"
             className="neu-button inline-flex rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"

@@ -218,10 +218,14 @@ A team that wants its own GitHub App, with its own keys and without the
 auditor's write permissions if it prefers, runs its own plugin gateway and
 points `BRAINO_PLUGIN_GATEWAY_URL` at it. **Use your own GitHub App instead** on
 the GitHub page lists the App's settings and permissions.
-Existing personal-access-token connections migrate through the same screen:
-Braino attaches the App, performs one successful gateway sync, and only then
-deletes the old token and repository-webhook secret. New connections never ask
-for or store a GitHub personal access token.
+Existing personal-access-token connections must migrate through the same
+screen: Braino no longer syncs from a stored token and refuses its repository
+webhook, and says so to the workspace's owners there. Nothing is lost by
+waiting: the token, the connection, and everything imported stay as they are,
+and every sync is a full import. Migrating attaches the App, performs one
+successful gateway sync, and only then deletes the token's repository webhook,
+the old token, and the webhook secret. New connections never ask for or store a
+GitHub personal access token.
 
 ## Operations
 

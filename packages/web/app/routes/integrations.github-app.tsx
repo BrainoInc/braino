@@ -121,6 +121,12 @@ async function requireGithubPlugin(workspaceId: string) {
   return plugin;
 }
 
+/** The key that opens a stored token, so a finished migration can delete the token's webhook. */
+function tokenKey(): { encryptionKey?: string } {
+  const encryptionKey = pluginSecretsKey();
+  return encryptionKey ? { encryptionKey } : {};
+}
+
 export async function action({ request }: { request: Request }) {
   const { user, workspace } = await githubContext(request);
   let form: FormData;
@@ -148,15 +154,24 @@ export async function action({ request }: { request: Request }) {
       await finishGithubGatewayMigration(withClient, {
         connectionId: connection.id,
         pluginInstallationId: plugin.installation.installationId,
+        ...tokenKey(),
       });
       return redirect("/integrations/github-app?synced=1");
     }
     if (intent === "sync") {
       const plugin = await requireGithubPlugin(workspace.id);
+      const connectionId = text(form, "connection_id");
       await syncGithubConnection(withClient, {
-        connectionId: text(form, "connection_id"),
+        connectionId,
         plugin,
         userId: user.id,
+      });
+      // A connection whose first App sync failed still holds its token; any
+      // later sync that succeeds retires it.
+      await finishGithubGatewayMigration(withClient, {
+        connectionId,
+        pluginInstallationId: plugin.installation.installationId,
+        ...tokenKey(),
       });
       return redirect("/integrations/github-app?synced=1");
     }
@@ -453,6 +468,17 @@ export default function GithubAppPage() {
           className="rounded-md border border-destructive p-3 text-sm text-destructive"
         >
           {t("The plugin host and secret key must be configured before connecting GitHub.")}
+        </p>
+      ) : null}
+      {active && !active.gatewayConnected ? (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive p-3 text-sm text-destructive"
+        >
+          {t(
+            "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.",
+            { repository: active.repository },
+          )}
         </p>
       ) : null}
       {actionData?.error ? (

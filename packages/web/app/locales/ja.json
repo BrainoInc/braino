@@ -61,6 +61,7 @@
   "Braino for GitHub": "GitHub 向け Braino",
   "Braino home": "Brainoホーム",
   "Braino is already initialized.": "Brainoはすでに初期化されています。",
+  "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.": "Braino は個人アクセストークンによる {repository} の同期を終了しました。再開するには Braino GitHub App をインストールし、「移行して同期」を選んでください。インポート済みのものはすべて保持され、最初の同期で最新の状態になります。",
   "Braino will email a secure recovery link if the account exists.": "アカウントが存在する場合、Braino が安全な復旧リンクをメールで送信します。",
   "Bring in code, issues and pull requests": "コード、Issue、プルリクエストを取り込む",
   "Built in": "組み込み",

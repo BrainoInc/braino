@@ -150,6 +150,7 @@ describe("Braino GitHub App setup", () => {
     expect(mocks.finishGithubGatewayMigration).toHaveBeenCalledWith(expect.any(Function), {
       connectionId: "github_connection",
       pluginInstallationId: "plugin_installation_github",
+      encryptionKey: "instance-state-secret",
     });
     expect(mocks.syncGithubConnection.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.finishGithubGatewayMigration.mock.invocationCallOrder[0] ?? 0,

@@ -61,6 +61,7 @@
   "Braino for GitHub": "GitHub के लिए Braino",
   "Braino home": "Braino होम",
   "Braino is already initialized.": "Braino पहले ही सेट अप हो चुका है।",
+  "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.": "Braino अब {repository} को व्यक्तिगत एक्सेस टोकन से सिंक नहीं करता। जारी रखने के लिए Braino GitHub App इंस्टॉल करें और माइग्रेट और सिंक करें चुनें। पहले से आयात किया गया सब कुछ सुरक्षित रहता है, और पहला सिंक उसे अद्यतन कर देता है।",
   "Braino will email a secure recovery link if the account exists.": "खाता मौजूद होने पर Braino एक सुरक्षित रिकवरी लिंक ईमेल करेगा।",
   "Bring in code, issues and pull requests": "कोड, इश्यू और पुल रिक्वेस्ट लाना",
   "Built in": "बिल्ट-इन",
