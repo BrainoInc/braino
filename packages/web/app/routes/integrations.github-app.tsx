@@ -155,6 +155,13 @@ export async function action({ request }: { request: Request }) {
           connectionId: connection.id,
           pluginInstallationId: plugin.installation.installationId,
         });
+        // Connecting brings the auditor, unless its checkbox was unticked.
+        await setGithubPullRequestAudit(withClient, {
+          connectionId: connection.id,
+          workspaceId: workspace.id,
+          userId: user.id,
+          enabled: form.get("auditor") === "on",
+        });
         return redirect("/integrations/github-app?synced=1");
       });
     }
@@ -168,15 +175,16 @@ export async function action({ request }: { request: Request }) {
         return redirect("/integrations/github-app?synced=1");
       });
     }
-    if (intent === "audit_on" || intent === "audit_off") {
-      // The auditor is its own setup: nothing but the owner's choice here turns it on.
+    if (intent === "audit") {
+      // The checkbox on the connected repository: ticked is on, unticked off.
+      const enabled = form.get("auditor") === "on";
       await setGithubPullRequestAudit(withClient, {
         connectionId: text(form, "connection_id"),
         workspaceId: workspace.id,
         userId: user.id,
-        enabled: intent === "audit_on",
+        enabled,
       });
-      return redirect(`/integrations/github-app?auditor=${intent === "audit_on" ? "on" : "off"}`);
+      return redirect(`/integrations/github-app?auditor=${enabled ? "on" : "off"}`);
     }
     if (intent === "disconnect") {
       const encryptionKey = pluginSecretsKey();
@@ -201,107 +209,71 @@ export function githubRulesUrl(repository: string): string {
 const SMALL_KEY = "neu-button rounded-md px-3 py-2 text-xs font-semibold";
 
 /**
- * The auditor, set up apart from the connection: what it is, whether it is on,
- * and the one confirmation that turns it on or off. GitHub's ruleset decides
- * whether its check blocks merging, so those steps show only once it is on.
+ * The auditor's checkbox: connecting brings the auditor, and this says so
+ * (Mutay, 2026-12-09). Ticked to start, with what the auditor is a click away.
+ * It sits in the connect form and, once connected, in the repository's own
+ * form to change it.
  */
-function Auditor({ connection }: { connection: GithubConnectionSummary }) {
+function AuditorChoice({ on, id }: { on: boolean; id: string }) {
   const t = useT();
   const [explained, setExplained] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const on = connection.auditPullRequests;
-  const explanation = `github-auditor-about-${connection.id}`;
   return (
-    <div className="space-y-3 rounded-md border p-3 text-xs">
-      <div className="flex flex-wrap items-center gap-3">
-        <p className="font-semibold">{t("GitHub auditor")}</p>
-        <span
-          className={on ? "font-mono font-bold text-accent" : "font-mono text-muted-foreground"}
-        >
-          {on ? t("On") : t("Not set up")}
+    <div className="space-y-2 text-xs">
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          name="auditor"
+          defaultChecked={on}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+        />
+        <span className="min-w-0 space-y-0.5">
+          <span className="block font-semibold">{t("GitHub auditor")}</span>
+          <span className="block text-muted-foreground">
+            {t("Check that every pull request went through Braino.")}
+          </span>
         </span>
-        <button
-          type="button"
-          aria-expanded={explained}
-          aria-controls={explanation}
-          onClick={() => setExplained(!explained)}
-          className="flex-1 text-start underline underline-offset-4"
-        >
-          {t("What is this?")}
-        </button>
-        {confirming ? null : on ? (
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className={`${SMALL_KEY} text-destructive`}
-          >
-            {t("Turn off")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className={`${SMALL_KEY} bg-primary text-primary-foreground`}
-          >
-            {t("Set up auditor")}
-          </button>
-        )}
-      </div>
+      </label>
+      <button
+        type="button"
+        aria-expanded={explained}
+        aria-controls={explained ? id : undefined}
+        onClick={() => setExplained(!explained)}
+        className="underline underline-offset-4"
+      >
+        {t("What is this?")}
+      </button>
       {explained ? (
-        <p id={explanation} className="neu-well rounded-md px-3 py-2 text-muted-foreground">
+        <p id={id} className="rounded-md border px-3 py-2 text-muted-foreground">
           {t(
             "The auditor checks every pull request for a Braino brief or record. It adds a Braino check to the pull request, comments with the brief when one is cited, and requests changes when none is. It doesn't block merging unless you add the check to a GitHub ruleset.",
           )}
         </p>
       ) : null}
-      {confirming ? (
-        <Form method="post" className="space-y-2 border-t pt-3">
-          <input type="hidden" name="intent" value={on ? "audit_off" : "audit_on"} />
-          <input type="hidden" name="connection_id" value={connection.id} />
-          {on ? (
-            <p className="text-muted-foreground">
-              {t(
-                "If a GitHub ruleset requires the Braino check, pull requests will wait for a check that never arrives. Remove that rule first.",
-              )}
-            </p>
-          ) : (
-            <>
-              <p className="font-semibold">{t("Set up the GitHub auditor")}</p>
-              <p className="text-muted-foreground">
-                {t("On each pull request in {repository}, Braino will:", {
-                  repository: connection.repository,
-                })}
-              </p>
-              <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
-                <li>{t("Add a Braino check that passes or fails.")}</li>
-                <li>{t("Comment with the brief when one is cited.")}</li>
-                <li>{t("Request changes when no brief or record is cited.")}</li>
-              </ul>
-              <p className="text-muted-foreground">
-                {t(
-                  "A pull request's first verdict is permanent. You can turn the auditor off at any time.",
-                )}
-              </p>
-            </>
-          )}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="submit"
-              className={
-                on
-                  ? `${SMALL_KEY} text-destructive`
-                  : `${SMALL_KEY} bg-primary text-primary-foreground`
-              }
-            >
-              {on ? t("Turn off auditor") : t("Turn on auditor")}
-            </button>
-            <button type="button" onClick={() => setConfirming(false)} className={SMALL_KEY}>
-              {t("Cancel")}
-            </button>
-          </div>
-        </Form>
-      ) : null}
-      {on && !confirming ? (
+    </div>
+  );
+}
+
+/**
+ * The auditor of a connected repository: its checkbox, saved in place. GitHub's
+ * ruleset decides whether its check blocks merging, so those steps show only
+ * while it is on.
+ */
+function Auditor({ connection }: { connection: GithubConnectionSummary }) {
+  const t = useT();
+  const on = connection.auditPullRequests;
+  return (
+    <div className="space-y-3 rounded-md border p-3 text-xs">
+      <Form method="post" className="flex flex-wrap items-start gap-3">
+        <input type="hidden" name="intent" value="audit" />
+        <input type="hidden" name="connection_id" value={connection.id} />
+        <div className="min-w-0 flex-1">
+          <AuditorChoice on={on} id={`github-auditor-about-${connection.id}`} />
+        </div>
+        <button type="submit" className={SMALL_KEY}>
+          {t("Save changes")}
+        </button>
+      </Form>
+      {on ? (
         <div className="space-y-2 border-t pt-3">
           <p className="font-semibold">{t("Require Braino before merging")}</p>
           <p className="text-muted-foreground">
@@ -315,6 +287,11 @@ function Auditor({ connection }: { connection: GithubConnectionSummary }) {
             <li>{t('Turn on "Require status checks to pass" and add "Braino".')}</li>
             <li>{t('Leave "Require branches to be up to date before merging" off.')}</li>
           </ol>
+          <p className="text-muted-foreground">
+            {t(
+              "If a GitHub ruleset requires the Braino check, pull requests will wait for a check that never arrives. Remove that rule first.",
+            )}
+          </p>
           <a
             className="neu-button inline-flex rounded-md px-3 py-2 font-semibold"
             href={githubRulesUrl(connection.repository)}
@@ -515,6 +492,9 @@ export default function GithubAppPage() {
                   ))}
                 </select>
               </label>
+              <div className="w-full">
+                <AuditorChoice on id="github-auditor-about-connect" />
+              </div>
               <button
                 type="submit"
                 className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
