@@ -81,17 +81,22 @@ describe("Braino GitHub App setup", () => {
     expect(result).toEqual({ error: "Unsupported action." });
   });
 
-  it("turns the auditor on or off only when the owner asks, without touching GitHub", async () => {
-    const post = (intent: string) =>
+  // Mutay, 2026-12-09: connecting brings the auditor, and a checkbox says so.
+  it("saves the auditor as its checkbox was left on a connected repository, without touching GitHub", async () => {
+    const post = (fields: Record<string, string>) =>
       action({
         request: new Request("https://meta.braino.dev/integrations/github-app", {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ intent, connection_id: "github_connection" }),
+          body: new URLSearchParams({
+            intent: "audit",
+            connection_id: "github_connection",
+            ...fields,
+          }),
         }),
       });
 
-    const on = (await post("audit_on")) as Response;
+    const on = (await post({ auditor: "on" })) as Response;
     expect(on.headers.get("location")).toBe("/integrations/github-app?auditor=on");
     expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(expect.any(Function), {
       connectionId: "github_connection",
@@ -100,13 +105,48 @@ describe("Braino GitHub App setup", () => {
       enabled: true,
     });
 
-    const off = (await post("audit_off")) as Response;
+    const off = (await post({})) as Response;
     expect(off.headers.get("location")).toBe("/integrations/github-app?auditor=off");
     expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(
       expect.any(Function),
       expect.objectContaining({ enabled: false }),
     );
     expect(mocks.resolveWorkspaceGithubPlugin).not.toHaveBeenCalled();
+  });
+
+  it("connects a repository with the auditor on when its checkbox is ticked, off when unticked", async () => {
+    mocks.resolveWorkspaceGithubPlugin.mockResolvedValue(plugin);
+    mocks.connectGithubRepositoryWithPlugin.mockResolvedValue({ id: "github_connection" });
+    const connect = (fields: Record<string, string>) =>
+      action({
+        request: new Request("https://meta.braino.dev/integrations/github-app", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            intent: "connect_repository",
+            repository: "BrainoInc/braino",
+            ...fields,
+          }),
+        }),
+      });
+
+    await connect({ auditor: "on" });
+    expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(expect.any(Function), {
+      connectionId: "github_connection",
+      workspaceId: "workspace_meta",
+      userId: "user_owner",
+      enabled: true,
+    });
+    // Only once the repository is connected and its migration finished.
+    expect(mocks.finishGithubGatewayMigration.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.setGithubPullRequestAudit.mock.invocationCallOrder[0] ?? 0,
+    );
+
+    await connect({});
+    expect(mocks.setGithubPullRequestAudit).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false }),
+    );
   });
 
   it("offers the official App installation without asking for a PAT", async () => {

@@ -20,8 +20,8 @@ const REFUSALS: Record<string, string> = {
 /**
  * What came of installing the GitHub App, read from the address the gateway
  * callback (routes/integrations.github-app.callback.ts) sent the owner back
- * to: `?connected=1`, or `?error=<why>`; and what came of setting up the
- * auditor on the page itself: `?auditor=on` or `?auditor=off`. Null on any
+ * to: `?connected=1`, or `?error=<why>`; and what came of saving the
+ * auditor's checkbox on the page itself: `?auditor=on` or `?auditor=off`. Null on any
  * other visit. Pure.
  */
 export function githubAppOutcome(query: URLSearchParams): GithubAppOutcome | null {

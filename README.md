@@ -205,14 +205,15 @@ public HTTPS origin before installing.
 Braino imports code, issues, and pull requests into dedicated collections and
 records every source change in the same immutable history. GitHub deliveries
 refresh automatically; both the gateway and this instance deduplicate retries.
-Connecting a repository only imports. The **GitHub auditor** is a separate,
-optional setup on the same page: once an owner turns it on, Braino adds a
+Connecting a repository also brings the **GitHub auditor**, through a checkbox
+on the connect form that starts ticked and says what it is: Braino adds a
 `Braino` check to each pull request, comments with the brief when one is cited,
 and requests changes when none is. The check succeeds when the pull request or
 one of its commits cites its Braino brief or record, and fails otherwise; the
-first verdict is permanent. Whether the check blocks merging is GitHub's
-setting: add `Braino` as a required status check in the repository's ruleset.
-Repositories connected before the auditor became optional keep it on.
+first verdict is permanent. Untick the checkbox, when connecting or later on
+the connected repository, to import without it. Whether the check blocks
+merging is GitHub's setting: add `Braino` as a required status check in the
+repository's ruleset.
 
 A team that wants its own GitHub App, with its own keys and without the
 auditor's write permissions if it prefers, runs its own plugin gateway and
