@@ -1,4 +1,4 @@
-import { withClient } from "@braino/db";
+import { getPool, withClient } from "@braino/db";
 import {
   GithubConnectionError,
   type GithubConnectionSummary,
@@ -55,26 +55,23 @@ function pluginConfiguration() {
 export async function loader({ request }: { request: Request }) {
   const { user, workspace } = await githubContext(request);
   const { encryptionKey, host } = pluginConfiguration();
-  const loaded = await withClient(async (client) => {
-    const connections = await listGithubConnections(client, workspace.id, user.id);
-    if (!encryptionKey || !host) return { connections, plugin: null, repositories: [] };
-    const plugin = await resolveWorkspaceGithubPlugin(client, {
-      workspaceId: workspace.id,
-      encryptionKey,
-      host,
-    });
-    return {
-      connections,
-      plugin,
-      repositories: plugin ? await plugin.repositories() : [],
-    };
-  });
+  const connections = await withClient((client) =>
+    listGithubConnections(client, workspace.id, user.id),
+  );
+  const plugin =
+    encryptionKey && host
+      ? await resolveWorkspaceGithubPlugin(getPool(), {
+          workspaceId: workspace.id,
+          encryptionKey,
+          host,
+        })
+      : null;
   const origin = (process.env.BRAINO_PUBLIC_HOST ?? new URL(request.url).origin).replace(
     /\/+$/,
     "",
   );
   let installUrl: string | null = null;
-  if (!loaded.plugin && encryptionKey && origin.startsWith("https://")) {
+  if (!plugin && encryptionKey && origin.startsWith("https://")) {
     const url = new URL("/v1/providers/github/install", brainoPluginGatewayUrl());
     url.searchParams.set(
       "callback_url",
@@ -91,21 +88,16 @@ export async function loader({ request }: { request: Request }) {
   }
   return {
     workspace,
-    connections: loaded.connections,
-    repositories: loaded.repositories,
-    connected: Boolean(loaded.plugin),
+    connections,
+    repositories: plugin ? await plugin.repositories() : [],
+    connected: Boolean(plugin),
     installUrl,
     secure: origin.startsWith("https://"),
     configured: Boolean(encryptionKey && host),
   };
 }
 
-async function withGithubPlugin<T>(
-  workspaceId: string,
-  callback: (
-    plugin: NonNullable<Awaited<ReturnType<typeof resolveWorkspaceGithubPlugin>>>,
-  ) => Promise<T>,
-): Promise<T> {
+async function requireGithubPlugin(workspaceId: string) {
   const { encryptionKey, host } = pluginConfiguration();
   if (!encryptionKey || !host) {
     throw new GithubConnectionError(
@@ -114,17 +106,19 @@ async function withGithubPlugin<T>(
       503,
     );
   }
-  return withClient(async (client) => {
-    const plugin = await resolveWorkspaceGithubPlugin(client, { workspaceId, encryptionKey, host });
-    if (!plugin) {
-      throw new GithubConnectionError(
-        "Install the Braino GitHub App first.",
-        "github_app_required",
-        409,
-      );
-    }
-    return callback(plugin);
+  const plugin = await resolveWorkspaceGithubPlugin(getPool(), {
+    workspaceId,
+    encryptionKey,
+    host,
   });
+  if (!plugin) {
+    throw new GithubConnectionError(
+      "Install the Braino GitHub App first.",
+      "github_app_required",
+      409,
+    );
+  }
+  return plugin;
 }
 
 export async function action({ request }: { request: Request }) {
@@ -139,34 +133,32 @@ export async function action({ request }: { request: Request }) {
   const intent = text(form, "intent");
   try {
     if (intent === "connect_repository") {
-      return await withGithubPlugin(workspace.id, async (plugin) => {
-        const connection = await connectGithubRepositoryWithPlugin(withClient, {
-          workspaceId: workspace.id,
-          userId: user.id,
-          repository: text(form, "repository"),
-          plugin,
-        });
-        await syncGithubConnection(withClient, {
-          connectionId: connection.id,
-          plugin,
-          userId: user.id,
-        });
-        await finishGithubGatewayMigration(withClient, {
-          connectionId: connection.id,
-          pluginInstallationId: plugin.installation.installationId,
-        });
-        return redirect("/integrations/github-app?synced=1");
+      const plugin = await requireGithubPlugin(workspace.id);
+      const connection = await connectGithubRepositoryWithPlugin(withClient, {
+        workspaceId: workspace.id,
+        userId: user.id,
+        repository: text(form, "repository"),
+        plugin,
       });
+      await syncGithubConnection(withClient, {
+        connectionId: connection.id,
+        plugin,
+        userId: user.id,
+      });
+      await finishGithubGatewayMigration(withClient, {
+        connectionId: connection.id,
+        pluginInstallationId: plugin.installation.installationId,
+      });
+      return redirect("/integrations/github-app?synced=1");
     }
     if (intent === "sync") {
-      return await withGithubPlugin(workspace.id, async (plugin) => {
-        await syncGithubConnection(withClient, {
-          connectionId: text(form, "connection_id"),
-          plugin,
-          userId: user.id,
-        });
-        return redirect("/integrations/github-app?synced=1");
+      const plugin = await requireGithubPlugin(workspace.id);
+      await syncGithubConnection(withClient, {
+        connectionId: text(form, "connection_id"),
+        plugin,
+        userId: user.id,
       });
+      return redirect("/integrations/github-app?synced=1");
     }
     if (intent === "audit_on" || intent === "audit_off") {
       // The auditor is its own setup: nothing but the owner's choice here turns it on.

@@ -1,4 +1,4 @@
-import type { PoolClient } from "@braino/db";
+import type { PoolClient, QueryClient } from "@braino/db";
 import type {
   PluginEvent,
   PluginEventRequest,
@@ -49,7 +49,7 @@ function requestOutput(value: unknown): ScmRequestOutput {
 /** The one workspace-scoped GitHub provider. Provider credentials stay in the gateway. */
 export class PluginGithubProvider {
   constructor(
-    private readonly client: PoolClient,
+    private readonly client: QueryClient,
     readonly installation: {
       workspaceId: string;
       installationId: string;
@@ -211,7 +211,7 @@ export class PluginGithubProvider {
 }
 
 export async function resolveWorkspaceGithubPlugin(
-  client: PoolClient,
+  client: QueryClient,
   input: {
     workspaceId: string;
     encryptionKey: string;
