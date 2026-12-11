@@ -148,7 +148,10 @@ function boolean(value: unknown, label: string): boolean {
   return value;
 }
 
-function toolResult(value: unknown) {
+// MCP requires structuredContent to be an object; ChatGPT and Claude Code
+// reject a result whose structuredContent is an array or a primitive.
+function toolResult(value: object) {
+  if (Array.isArray(value)) throw new Error("A tool result must be an object, not an array.");
   return {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
     structuredContent: value,
@@ -194,7 +197,7 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
       );
       return found.rows[0] ?? null;
     });
-    return toolResult(workspace ? [workspace] : []);
+    return toolResult({ workspaces: workspace ? [workspace] : [] });
   }
   if (name === "braino_brief") {
     const touching = Array.isArray(args.touching)
