@@ -143,9 +143,11 @@ describe("braino connect against Open Braino", () => {
       name: "list_workspaces",
       arguments: {},
     });
-    expect(workspaces.result.structuredContent).toEqual([
-      expect.objectContaining({ handle: "acme" }),
-    ]);
+    // MCP requires structuredContent to be an object: ChatGPT and Claude Code
+    // reject a bare array, so the workspaces come under a name.
+    expect(workspaces.result.structuredContent).toEqual({
+      workspaces: [expect.objectContaining({ handle: "acme" })],
+    });
 
     // The browser sign-in is forgotten once the token is made.
     const signIn = await db.query<{ revoked: boolean }>(
