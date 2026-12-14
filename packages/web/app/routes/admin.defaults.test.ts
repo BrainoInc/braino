@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelPluginEntry, ModelStep } from "~/lib/model-plugin-catalog";
 
 const mocks = vi.hoisted(() => ({
+  applyManagedModels: vi.fn(),
+  operatorUrl: vi.fn((): string | null => null),
   activateWorkspaceModelPlugin: vi.fn(),
   bundledModelPlugin: vi.fn(),
   bundledPlugin: vi.fn(),
@@ -39,6 +41,10 @@ vi.mock("~/lib/bundled-model-plugins.server", () => ({
   bundledModelPlugin: mocks.bundledModelPlugin,
   bundledPlugin: mocks.bundledPlugin,
 }));
+vi.mock("~/lib/configured-models.server", () => ({
+  applyManagedModels: mocks.applyManagedModels,
+  operatorUrl: mocks.operatorUrl,
+}));
 vi.mock("~/lib/current-user.server", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("~/lib/model-setup.server", () => ({
   loadModelSetup: mocks.loadModelSetup,
@@ -46,7 +52,7 @@ vi.mock("~/lib/model-setup.server", () => ({
   pluginSecretsKey: mocks.pluginSecretsKey,
 }));
 
-import { loader as indexLoader } from "./admin.defaults";
+import { action as indexAction, loader as indexLoader } from "./admin.defaults";
 import { action, loader } from "./admin.defaults.$need";
 import { loader as oldPluginsAddress } from "./plugins";
 import { loader as oldPluginAddress } from "./plugins.$pluginId";
@@ -100,6 +106,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     userId: "user_owner",
     isOwner: true,
     ready: false,
+    managed: { chat: null, embedding: null },
     catalog,
     installed: [],
     steps: [step("chat"), step("embedding")],
@@ -633,5 +640,146 @@ describe("Defaults", () => {
       .then(() => oldPluginAddress({ params: { pluginId: "unknown" } }))
       .catch((thrown: unknown) => thrown);
     expect((unknown as Response).status).toBe(404);
+  });
+});
+
+describe("a model the deployment's environment sets", () => {
+  const settings = { plugin: "BRAINO_CHAT_PLUGIN", model: "BRAINO_CHAT_MODEL" };
+  const managed = {
+    chat: { pluginId: "braino.openai-chat", model: "gpt-4.1-mini", settings },
+    embedding: null,
+  };
+
+  it("is shown as set by the deployment, beside the model the owner still chooses", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({
+        managed,
+        installed: [installedModel("braino.openai-chat", "chat", { active: true })],
+        steps: [inUse("chat", "braino.openai-chat", "gpt-4.1-mini"), step("embedding")],
+      }),
+    );
+
+    const data = await indexLoader({ request: request("/admin/defaults") });
+
+    expect(data.needs.slice(0, 2)).toEqual([
+      {
+        need: "chat",
+        provider: "braino.openai-chat",
+        name: "braino.openai-chat",
+        detail: "gpt-4.1-mini",
+        state: "in-use",
+        managed: settings,
+      },
+      { need: "embedding", provider: null, name: null, detail: null, state: "required" },
+    ]);
+    expect(data.toChoose).toBe(true);
+    expect(data.managedUnused).toBe(false);
+  });
+
+  it("says so when Braino could not put it in use, and asks the owner to choose nothing", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({
+        managed,
+        installed: [installedModel("braino.ollama-embedding", "embedding", { active: true })],
+        steps: [
+          step("chat"),
+          inUse("embedding", "braino.ollama-embedding", "embeddinggemma-2:270m"),
+        ],
+      }),
+    );
+
+    const data = await indexLoader({ request: request("/admin/defaults") });
+
+    expect(data.needs[0]).toEqual({
+      need: "chat",
+      provider: "braino.openai-chat",
+      name: "OpenAI chat",
+      detail: "gpt-4.1-mini",
+      state: "attention",
+      managed: settings,
+    });
+    expect(data.toChoose).toBe(false);
+    expect(data.managedUnused).toBe(true);
+  });
+
+  it("counts another model still in use as not yet the one the deployment names", async () => {
+    mocks.loadModelSetup.mockResolvedValue(
+      setup({
+        ready: true,
+        managed,
+        installed: [
+          installedModel("braino.ollama-chat", "chat", { active: true }),
+          installedModel("braino.ollama-embedding", "embedding", { active: true }),
+        ],
+        steps: [
+          inUse("chat", "braino.ollama-chat", "qwen3.5:2b"),
+          inUse("embedding", "braino.ollama-embedding", "embeddinggemma-2:270m"),
+        ],
+      }),
+    );
+
+    const data = await indexLoader({ request: request("/admin/defaults") });
+
+    expect(data.needs[0]).toMatchObject({ provider: "braino.openai-chat", state: "attention" });
+    expect(data.managedUnused).toBe(true);
+  });
+
+  it("sends people to where the deployment is managed, when the deployment says where", async () => {
+    mocks.loadModelSetup.mockResolvedValue(setup({ managed }));
+
+    expect((await indexLoader({ request: request("/admin/defaults") })).operatorUrl).toBeNull();
+    mocks.operatorUrl.mockReturnValue("https://console.example/instances/acme");
+    expect((await indexLoader({ request: request("/admin/defaults") })).operatorUrl).toBe(
+      "https://console.example/instances/acme",
+    );
+  });
+
+  it("has no page where it could be changed", async () => {
+    mocks.loadModelSetup.mockResolvedValue(setup({ managed }));
+
+    expect(
+      await redirected(
+        loader({ request: request("/admin/defaults/chat"), params: { need: "chat" } }),
+      ),
+    ).toBe("/admin/defaults");
+    expect(
+      await redirected(
+        action({
+          request: request("/admin/defaults/chat", {
+            intent: "use",
+            provider: "ollama-chat",
+            model: "qwen3.5:2b",
+          }),
+          params: { need: "chat" },
+        }),
+      ),
+    ).toBe("/admin/defaults");
+    expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
+    // The model the deployment leaves out is still chosen here.
+    const embedding = await loader({
+      request: request("/admin/defaults/embedding"),
+      params: { need: "embedding" },
+    });
+    expect(embedding.need).toBe("embedding");
+  });
+
+  it("tries again when an owner asks", async () => {
+    mocks.loadModelSetup.mockResolvedValue(setup({ managed }));
+
+    const response = await indexAction({ request: request("/admin/defaults", {}) });
+
+    expect(mocks.applyManagedModels).toHaveBeenCalledWith({ now: true });
+    expect(response.headers.get("location")).toBe("/admin/defaults");
+  });
+
+  it("leaves trying again to owners", async () => {
+    mocks.loadModelSetup.mockResolvedValue(setup({ managed, isOwner: false }));
+
+    const refused = await indexAction({ request: request("/admin/defaults", {}) }).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect((refused as Response).status).toBe(403);
+    expect(mocks.applyManagedModels).not.toHaveBeenCalled();
   });
 });

@@ -122,6 +122,14 @@ describe("the supported self-hosted stack", () => {
     );
     expect(compose.services.app?.environment).toMatchObject({
       BRAINO_PLUGIN_MAX_EXECUTION_MS: "${BRAINO_PLUGIN_MAX_EXECUTION_MS:-60000}",
+      // Optional: a deployment may name its models so the owner is not asked.
+      BRAINO_CHAT_PLUGIN: "${BRAINO_CHAT_PLUGIN:-}",
+      BRAINO_CHAT_MODEL: "${BRAINO_CHAT_MODEL:-}",
+      BRAINO_CHAT_API_KEY: "${BRAINO_CHAT_API_KEY:-}",
+      BRAINO_EMBEDDING_PLUGIN: "${BRAINO_EMBEDDING_PLUGIN:-}",
+      BRAINO_EMBEDDING_MODEL: "${BRAINO_EMBEDDING_MODEL:-}",
+      BRAINO_EMBEDDING_API_KEY: "${BRAINO_EMBEDDING_API_KEY:-}",
+      BRAINO_OPERATOR_URL: "${BRAINO_OPERATOR_URL:-}",
     });
     expect(compose.services.codelinker?.build).toEqual(
       expect.objectContaining({ dockerfile: "services/codelinker/Dockerfile" }),

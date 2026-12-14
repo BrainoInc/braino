@@ -25,6 +25,9 @@ vi.mock("@braino/host/model-plugins", () => ({
 vi.mock("~/lib/bundled-model-plugins.server", () => ({
   bundledModelPluginCatalog: mocks.bundledModelPluginCatalog,
 }));
+vi.mock("~/lib/configured-models.server", () => ({
+  managedModels: async () => ({ chat: null, embedding: null }),
+}));
 vi.mock("~/lib/current-user.server", () => ({ getCurrentUser: mocks.getCurrentUser }));
 
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";

@@ -52,8 +52,30 @@ provider and API key from embeddings. The embedding provider learns its vector
 width from the live response, and the dashboard stays closed until both models
 have a verified provider in use. Ollama's
 default models are already filled in and the normal Compose boot downloads
-them automatically. Each OpenAI provider asks for and encrypts its own API key. The
-application port binds to loopback; the optional Caddy
+them automatically. Each OpenAI provider asks for and encrypts its own API key.
+
+Whoever runs the deployment can choose the models instead. Set
+`BRAINO_CHAT_PLUGIN` and `BRAINO_EMBEDDING_PLUGIN` to plugins the image
+includes, with `BRAINO_CHAT_MODEL`, `BRAINO_CHAT_API_KEY`,
+`BRAINO_EMBEDDING_MODEL` and `BRAINO_EMBEDDING_API_KEY` as each plugin needs
+(`.env.example` lists them). Braino then installs, tests and puts those models
+in use by itself, when it starts and as soon as the workspace is created, and
+Defaults shows them as set by the deployment with nothing to choose. A model
+the environment leaves out, or names incompletely, is asked for in Defaults as
+before, and the log says what is missing. Changing a setting and restarting
+changes the model. With `BRAINO_OPERATOR_URL` set to the web address where you
+manage the deployment, Defaults links there instead of naming these settings.
+
+To spare the owner from finding and pasting the setup token, give them a setup
+link: the deployment's address followed by `#setup=` and the token, for example
+`https://braino.example.com/#setup=<BRAINO_SETUP_TOKEN>`. The setup page then
+asks for no token and takes it out of the address bar. The link may also carry
+answers you already have (`workspace_name`, `workspace_handle`, `owner_name`,
+`owner_username`, `owner_email`, joined with `&`), which the page fills in. It
+never carries the password. Everything after the `#` stays in the browser, so
+the token reaches no server log. Treat the link as you treat the token.
+
+The application port binds to loopback; the optional Caddy
 profile is the supported way to expose Braino publicly. Records
 can be captured from a collection page or created, related, transitioned, and
 superseded through its compatible `/<collection-handle>/api/changesets.json`

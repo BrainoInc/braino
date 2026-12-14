@@ -89,6 +89,8 @@ async function needContext(request: Request, params: Params) {
   if (!need) throw new Response("Not found", { status: 404 });
   const setup = await loadModelSetup(request);
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
+  // A model the deployment's environment sets is changed there; Defaults says so.
+  if (isModelNeed(need) && setup.managed[need]) throw redirect("/admin/defaults");
   const installations = await withClient((client) =>
     listPluginInstallations(client, {
       workspaceId: setup.workspace.id,
