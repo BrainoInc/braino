@@ -1,7 +1,11 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withClient } from "@braino/db";
-import { refreshBundledPluginInstallations } from "@braino/host";
+import {
+  applyConfiguredModelsFromEnv,
+  configuredModelsLog,
+  refreshBundledPluginInstallations,
+} from "@braino/host";
 import { createRequestHandler } from "@react-router/express";
 import express from "express";
 
@@ -56,6 +60,14 @@ async function run() {
       console.error("[braino] refreshing collection token counts failed", error);
     }
   }
+  // After serving starts: testing a model waits on its provider, and the app
+  // tries again from the home page while a model the environment names is not in use.
+  withClient((client) => applyConfiguredModelsFromEnv(client)).then(
+    (applied) => {
+      for (const line of configuredModelsLog(applied)) console.log(`[braino] ${line}`);
+    },
+    (error) => console.error("[braino] setting up the models the environment names failed", error),
+  );
   await refreshCorpus();
   const refreshTimer = setInterval(refreshCorpus, 60 * 60 * 1000);
   refreshTimer.unref();

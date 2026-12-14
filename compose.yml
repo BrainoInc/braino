@@ -22,6 +22,17 @@ x-braino-app: &braino-app
     BRAINO_MARKETPLACE_STATISTICS_URL: ${BRAINO_MARKETPLACE_STATISTICS_URL:-}
     BRAINO_MARKETPLACE_REPORT_TOKEN: ${BRAINO_MARKETPLACE_REPORT_TOKEN:-}
     BRAINO_PLUGIN_GATEWAY_URL: ${BRAINO_PLUGIN_GATEWAY_URL:-https://plugins.braino.dev}
+    # Optional: name the models here and Braino sets them up itself instead of
+    # asking the owner in Defaults. A model left empty is asked for.
+    BRAINO_CHAT_PLUGIN: ${BRAINO_CHAT_PLUGIN:-}
+    BRAINO_CHAT_MODEL: ${BRAINO_CHAT_MODEL:-}
+    BRAINO_CHAT_API_KEY: ${BRAINO_CHAT_API_KEY:-}
+    BRAINO_EMBEDDING_PLUGIN: ${BRAINO_EMBEDDING_PLUGIN:-}
+    BRAINO_EMBEDDING_MODEL: ${BRAINO_EMBEDDING_MODEL:-}
+    BRAINO_EMBEDDING_API_KEY: ${BRAINO_EMBEDDING_API_KEY:-}
+    # Optional: where whoever runs this deployment manages it. Braino links
+    # there for what it cannot change itself, such as a model named above.
+    BRAINO_OPERATOR_URL: ${BRAINO_OPERATOR_URL:-}
   networks: [private]
 
 services:

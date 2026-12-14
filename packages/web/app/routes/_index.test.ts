@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  applyManagedModels: vi.fn(async () => false),
+  managedModels: vi.fn(
+    async (): Promise<Record<string, object | null>> => ({
+      chat: null,
+      embedding: null,
+    }),
+  ),
   clearSessionCookie: vi.fn(),
+  setupTokenError: vi.fn((): string | null => null),
   getCurrentUser: vi.fn(),
   getSingleWorkspaceState: vi.fn(),
   getWorkspaceModelPluginReadiness: vi.fn(),
@@ -23,6 +31,10 @@ vi.mock("@braino/host", () => ({
 vi.mock("@braino/host/model-plugins", () => ({
   getWorkspaceModelPluginReadiness: mocks.getWorkspaceModelPluginReadiness,
 }));
+vi.mock("~/lib/configured-models.server", () => ({
+  applyManagedModels: mocks.applyManagedModels,
+  managedModels: mocks.managedModels,
+}));
 vi.mock("~/lib/current-user.server", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("~/lib/password.server", () => ({
   hashPassword: mocks.hashPassword,
@@ -33,7 +45,7 @@ vi.mock("~/lib/session.server", () => ({
   clearSessionCookie: mocks.clearSessionCookie,
   createSessionCookie: () => "braino_session=test; Path=/",
 }));
-vi.mock("~/lib/setup-token.server", () => ({ setupTokenError: () => null }));
+vi.mock("~/lib/setup-token.server", () => ({ setupTokenError: mocks.setupTokenError }));
 vi.mock("~/lib/sign-in.server", () => ({ passwordAttemptBuckets: vi.fn() }));
 
 import { action, loader } from "./_index";
@@ -116,6 +128,31 @@ describe("first-run workspace setup", () => {
     expect(mocks.hashPassword).not.toHaveBeenCalled();
   });
 
+  it("says when it was the setup token that was refused, so the form can ask for it", async () => {
+    mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
+    mocks.setupTokenError.mockReturnValueOnce("Setup token is incorrect.");
+
+    const result = await action({
+      request: new Request("https://meta.braino.dev/?index", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ intent: "setup", setup_token: "from-an-old-link" }),
+      }),
+    });
+
+    expect(result).toEqual({ error: "Setup token is incorrect.", tokenRefused: true });
+  });
+
+  it("asks for no setup token when a setup link brought it", () => {
+    const source = readFileSync(new URL("./_index.tsx", import.meta.url), "utf8");
+    const setup = source.slice(source.indexOf("function Setup"), source.indexOf("function SignIn"));
+
+    expect(setup).toContain("readSetupLink(window.location.hash)");
+    expect(setup).toContain('<input type="hidden" name="setup_token" value={link.token} />');
+    // The token leaves the address bar once it is read.
+    expect(setup).toContain("window.history.replaceState");
+  });
+
   it("preserves password characters exactly", async () => {
     mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
     mocks.hashPassword.mockResolvedValue("scrypt$test");
@@ -166,6 +203,93 @@ describe("first-run workspace setup", () => {
     expect(setup).not.toContain('name="embedding_model"');
     expect(setup).not.toContain('name="embedding_dimensions"');
     expect(setup).toContain("Step 1 of 2");
+  });
+});
+
+describe("models the deployment's environment sets", () => {
+  const managed = { pluginId: "braino.anthropic-chat", model: "claude-sonnet-5-5" };
+  const signedIn = () => {
+    mocks.getSingleWorkspaceState.mockResolvedValue({
+      initialized: true,
+      workspace: { id: "workspace_meta", handle: "meta-braino", name: "Meta Braino" },
+    });
+    mocks.getCurrentUser.mockResolvedValue({
+      id: "user_owner",
+      email: "owner@example.com",
+      username: "owner",
+      name: "Owner",
+    });
+  };
+
+  it("tells first-run setup how many models are left for the owner to choose", async () => {
+    mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
+    const request = () => new Request("https://meta.braino.dev/");
+
+    await expect(loader({ request: request() })).resolves.toEqual({
+      screen: "setup",
+      modelsToChoose: 2,
+    });
+    mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: null });
+    await expect(loader({ request: request() })).resolves.toEqual({
+      screen: "setup",
+      modelsToChoose: 1,
+    });
+    mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: managed });
+    await expect(loader({ request: request() })).resolves.toEqual({
+      screen: "setup",
+      modelsToChoose: 0,
+    });
+  });
+
+  it("puts them in use as soon as the workspace exists", async () => {
+    mocks.applyManagedModels.mockClear();
+    mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
+    mocks.hashPassword.mockResolvedValue("scrypt$test");
+    mocks.passwordError.mockReturnValue(null);
+    mocks.initializeSingleWorkspace.mockResolvedValue({
+      owner: { id: "user_owner", stamp: "stamp_owner" },
+      workspace: { id: "workspace_meta", handle: "meta-braino", name: "Meta Braino" },
+    });
+
+    await action({
+      request: new Request("https://meta.braino.dev/?index", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          intent: "setup",
+          workspace_name: "Meta Braino",
+          workspace_handle: "meta-braino",
+          owner_name: "Owner",
+          owner_username: "owner",
+          owner_email: "owner@example.com",
+          setup_token: "valid-setup-token",
+          password: "generated-password-123",
+        }),
+      }),
+    });
+
+    expect(mocks.applyManagedModels).toHaveBeenCalledWith({ now: true });
+  });
+
+  it("tries them again from home instead of sending the owner to choose", async () => {
+    signedIn();
+    mocks.applyManagedModels.mockClear();
+    mocks.applyManagedModels.mockResolvedValueOnce(true);
+    mocks.getWorkspaceModelPluginReadiness
+      .mockReset()
+      .mockResolvedValueOnce({ ready: false, chat: "missing", embedding: "missing" })
+      .mockResolvedValueOnce({ ready: false, chat: "ready", embedding: "missing" });
+
+    const sent = await loader({ request: new Request("https://meta.braino.dev/") }).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect(mocks.applyManagedModels).toHaveBeenCalledTimes(1);
+    // Read again after the attempt, and still short of one model: Defaults explains.
+    expect(mocks.getWorkspaceModelPluginReadiness).toHaveBeenCalledTimes(2);
+    expect(sent).toBeInstanceOf(Response);
+    if (!(sent instanceof Response)) throw new Error("Expected a redirect to Defaults.");
+    expect(sent.headers.get("location")).toBe("/admin/defaults");
   });
 });
 

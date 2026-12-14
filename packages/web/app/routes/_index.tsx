@@ -10,9 +10,12 @@ import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { NarrowPageMain, PageMain } from "@braino/ui";
+import { useEffect, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
+import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { MODEL_KINDS } from "~/lib/model-plugin-catalog";
 import { type OrbitActivity, type OrbitLinks, type OrbitRange, orbitRange } from "~/lib/orbit";
 import { loadOrbitActivity, loadOrbitLinks, sizeCollections } from "~/lib/orbit.server";
 import { hashPassword, passwordError, verifyPassword } from "~/lib/password.server";
@@ -23,6 +26,7 @@ import {
 } from "~/lib/request-body.server";
 import { safeReturnPath } from "~/lib/safe-return-path";
 import { clearSessionCookie, createSessionCookie } from "~/lib/session.server";
+import { type SetupLink, readSetupLink } from "~/lib/setup-link";
 import { setupTokenError } from "~/lib/setup-token.server";
 import { passwordAttemptBuckets } from "~/lib/sign-in.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
@@ -43,7 +47,8 @@ interface WorkspaceView {
 }
 
 type LoaderData =
-  | { screen: "setup" }
+  /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
+  | { screen: "setup"; modelsToChoose: number }
   | { screen: "signin"; workspaceName: string; next: string }
   | {
       screen: "dashboard";
@@ -62,7 +67,13 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 
 export async function loader({ request }: { request: Request }): Promise<LoaderData> {
   const state = await withClient(getSingleWorkspaceState);
-  if (!state.initialized) return { screen: "setup" };
+  if (!state.initialized) {
+    const managed = await managedModels();
+    return {
+      screen: "setup",
+      modelsToChoose: MODEL_KINDS.filter((kind) => !managed[kind]).length,
+    };
+  }
   const user = await getCurrentUser(request);
   if (!user) {
     return {
@@ -71,9 +82,12 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
       next: safeReturnPath(new URL(request.url).searchParams.get("next")),
     };
   }
-  const modelPlugins = await withClient((client) =>
-    getWorkspaceModelPluginReadiness(client, state.workspace.id),
-  );
+  const readiness = () =>
+    withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id));
+  let modelPlugins = await readiness();
+  // The models this deployment's environment names may not be in use yet: the
+  // app can start before the plugin service that tests them.
+  if (!modelPlugins.ready && (await applyManagedModels())) modelPlugins = await readiness();
   // Nothing in the workspace works without its two models, so setup comes first.
   if (!modelPlugins.ready) throw redirect("/admin/defaults");
   const range = orbitRange(new URL(request.url).searchParams.get("range"));
@@ -141,7 +155,8 @@ export async function action({ request }: { request: Request }) {
   if (intent === "setup") {
     if (state.initialized) return formError(t("Braino is already initialized."));
     const invalidSetupToken = setupTokenError(text(form, "setup_token"));
-    if (invalidSetupToken) return formError(t(invalidSetupToken));
+    // Named apart from other errors: a form that got its token from a setup link shows the field again.
+    if (invalidSetupToken) return { ...formError(t(invalidSetupToken)), tokenRefused: true };
     const password = rawText(form, "password");
     const error = passwordError(password, t);
     if (error) return formError(error);
@@ -157,6 +172,8 @@ export async function action({ request }: { request: Request }) {
           ownerPasswordHash,
         }),
       );
+      // A deployment that names its models has them in use before the owner's first page.
+      await applyManagedModels({ now: true });
       return redirect("/", {
         headers: {
           "Set-Cookie": createSessionCookie({
@@ -218,9 +235,17 @@ export async function action({ request }: { request: Request }) {
 
 export default function Home() {
   const data = useLoaderData() as LoaderData;
-  const actionData = useActionData() as { error?: string } | undefined;
+  const actionData = useActionData() as { error?: string; tokenRefused?: boolean } | undefined;
 
-  if (data.screen === "setup") return <Setup error={actionData?.error} />;
+  if (data.screen === "setup") {
+    return (
+      <Setup
+        error={actionData?.error}
+        tokenRefused={actionData?.tokenRefused === true}
+        modelsToChoose={data.modelsToChoose}
+      />
+    );
+  }
   if (data.screen === "signin") {
     return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
   }
@@ -262,46 +287,95 @@ function ErrorMessage({ error }: { error?: string }) {
   ) : null;
 }
 
-function Setup({ error }: { error?: string }) {
+function Setup({
+  error,
+  tokenRefused,
+  modelsToChoose,
+}: { error?: string; tokenRefused: boolean; modelsToChoose: number }) {
   const t = useT();
+  // A setup link brings the token, and may bring answers already given where the link was made.
+  const [link, setLink] = useState<SetupLink | null>(null);
+  useEffect(() => {
+    const found = readSetupLink(window.location.hash);
+    if (!found) return;
+    setLink(found);
+    // The token is a secret: take it out of the address bar and this tab's history.
+    window.history.replaceState(
+      window.history.state,
+      "",
+      window.location.pathname + window.location.search,
+    );
+  }, []);
+  // A token the deployment refuses cannot be fixed by the link, so the field comes back.
+  const tokenFromLink = link !== null && !tokenRefused;
   return (
     <PageMain className="space-y-4 py-6">
       <PageHeader
-        breadcrumb={<Breadcrumb>{t("Step 1 of 2")}</Breadcrumb>}
+        breadcrumb={<Breadcrumb>{modelsToChoose > 0 ? t("Step 1 of 2") : t("Setup")}</Breadcrumb>}
         title={t("Create your Braino")}
       >
         <p className="text-xs text-muted-foreground">
-          {t("Set up the owner and workspace. Next, you will set up the two models Braino needs.")}
+          {modelsToChoose > 1
+            ? t(
+                "Set up the owner and workspace. Next, you will set up the two models Braino needs.",
+              )
+            : modelsToChoose === 1
+              ? t(
+                  "Set up the owner and workspace. Next, you will set up the one model Braino still needs.",
+                )
+              : t("Set up the owner and workspace. This deployment already sets Braino's models.")}
         </p>
       </PageHeader>
       <Card>
         <CardContent className="pt-4">
           <Form method="post" className="space-y-4">
             <input type="hidden" name="intent" value="setup" />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={t("Workspace name")} name="workspace_name" required />
+            {tokenFromLink ? <input type="hidden" name="setup_token" value={link.token} /> : null}
+            {/* Keyed on the link so the answers it brings fill fields the server rendered empty. */}
+            <div key={link ? "link" : "plain"} className="grid gap-3 sm:grid-cols-2">
+              <Field
+                label={t("Workspace name")}
+                name="workspace_name"
+                defaultValue={link?.values.workspace_name}
+                required
+              />
               <Field
                 label={t("Workspace handle")}
                 name="workspace_handle"
+                defaultValue={link?.values.workspace_handle}
                 required
                 pattern="[a-z0-9][a-z0-9_-]*"
                 placeholder={"my-workspace"}
               />
-              <Field label={t("Your name")} name="owner_name" required />
+              <Field
+                label={t("Your name")}
+                name="owner_name"
+                defaultValue={link?.values.owner_name}
+                required
+              />
               <Field
                 label={t("Username")}
                 name="owner_username"
+                defaultValue={link?.values.owner_username}
                 required
                 pattern="[a-z0-9][a-z0-9_-]*"
               />
-              <Field label={t("Email")} name="owner_email" type="email" required />
               <Field
-                label={t("Setup token")}
-                name="setup_token"
-                type="password"
-                autoComplete="off"
+                label={t("Email")}
+                name="owner_email"
+                type="email"
+                defaultValue={link?.values.owner_email}
                 required
               />
+              {tokenFromLink ? null : (
+                <Field
+                  label={t("Setup token")}
+                  name="setup_token"
+                  type="password"
+                  autoComplete="off"
+                  required
+                />
+              )}
               <Field
                 label={t("Password")}
                 name="password"

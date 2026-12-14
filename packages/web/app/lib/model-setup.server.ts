@@ -11,6 +11,7 @@ import {
 } from "@braino/host/model-plugins";
 import { redirect } from "react-router";
 import { bundledModelPluginCatalog } from "~/lib/bundled-model-plugins.server";
+import { type ManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import {
   type InstalledModelPlugin,
@@ -26,6 +27,8 @@ export interface ModelSetup {
   userId: string;
   isOwner: boolean;
   ready: boolean;
+  /** The models this deployment's environment sets; nobody chooses those here. */
+  managed: ManagedModels;
   catalog: ModelPluginEntry[];
   installed: InstalledModelPlugin[];
   steps: ModelStep[];
@@ -67,6 +70,7 @@ export async function loadModelSetup(request: Request, signInPath = "/"): Promis
     userId: user.id,
     isOwner: loaded.isOwner,
     ready: loaded.readiness.ready,
+    managed: await managedModels(),
     catalog,
     installed: loaded.installed,
     steps: modelSteps(loaded.readiness, catalog, loaded.installed),
