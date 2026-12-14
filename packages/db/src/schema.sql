@@ -1766,7 +1766,8 @@ CREATE INDEX IF NOT EXISTS connector_documents_seen_idx
 -- token_sealed remains nullable only while existing PAT connections migrate.
 CREATE TABLE IF NOT EXISTS github_connections (
   id                           text PRIMARY KEY,
-  workspace_id                 text NOT NULL UNIQUE REFERENCES workspaces(id) ON DELETE CASCADE,
+  -- A workspace brings as many repositories as it connects, one row each.
+  workspace_id                 text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   repository                   text NOT NULL,
   token_sealed                 text,
   plugin_installation_id       text REFERENCES plugin_installations(id),
@@ -1790,6 +1791,8 @@ CREATE TABLE IF NOT EXISTS github_connections (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS github_connections_repository_idx
   ON github_connections (lower(repository));
+CREATE INDEX IF NOT EXISTS github_connections_workspace_idx
+  ON github_connections (workspace_id);
 ALTER TABLE github_connections
   ALTER COLUMN token_sealed DROP NOT NULL,
   ADD COLUMN IF NOT EXISTS plugin_installation_id text REFERENCES plugin_installations(id),
