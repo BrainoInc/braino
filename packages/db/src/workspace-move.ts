@@ -321,6 +321,14 @@ export const WORKSPACE_MOVE_LEFTOVERS: Record<string, StayRule> = {
   schema_oneshots: { stay: DROPPED },
 };
 
+/** Columns the schema no longer has, which an upgraded database may still
+ *  hold: the column, and the value that means it is empty. They are left
+ *  behind only while every moved row holds that value. */
+export const WORKSPACE_MOVE_LEFTOVER_COLUMNS: Record<string, Record<string, string>> = {
+  users: { owner_id: "NULL" },
+  chat_conversations: { attached_collection_handles: "'{}'::text[]" },
+};
+
 /** Columns that name a person without a foreign key: whoever they name goes
  *  too, as a name, so history still says who did what. */
 const PEOPLE_NAMED_WITHOUT_A_KEY: [table: string, column: string][] = [
@@ -585,7 +593,35 @@ async function readMembership(
 // ── Reading a table's rows ───────────────────────────────────────────────────
 
 function exportedColumns(catalog: Catalog, table: string): Column[] {
-  return (catalog.tables.get(table) ?? []).filter((column) => !column.generated);
+  const dropped = WORKSPACE_MOVE_LEFTOVER_COLUMNS[table] ?? {};
+  return (catalog.tables.get(table) ?? []).filter(
+    (column) => !column.generated && !(column.name in dropped),
+  );
+}
+
+/** Columns that hold something other than their empty value in a moved row:
+ *  a dropped column that is not empty would lose data, so the export stops. */
+async function filledLeftoverColumns(
+  c: QueryClient,
+  catalog: Catalog,
+  membership: Membership,
+  options: WorkspaceMoveOptions,
+): Promise<string[]> {
+  const filled: string[] = [];
+  for (const [table, columns] of Object.entries(WORKSPACE_MOVE_LEFTOVER_COLUMNS)) {
+    if (!catalog.tables.has(table) || !rowsGo(table, options)) continue;
+    for (const [column, empty] of Object.entries(columns)) {
+      if (!catalog.tables.get(table)?.some((c) => c.name === column)) continue;
+      const statement = bind(
+        `SELECT count(*)::int AS rows FROM ${quoted(table)} t
+          WHERE ${scopeOf(table)("t")} AND t.${quoted(column)} IS DISTINCT FROM ${empty}`,
+        membership,
+      );
+      const rows = (await c.query<{ rows: number }>(statement.sql, statement.params)).rows[0]?.rows;
+      if (rows) filled.push(`${table}.${column} (${rows} rows)`);
+    }
+  }
+  return filled;
 }
 
 /** Text of every kind sorts the same way in any database. */
@@ -918,6 +954,12 @@ export async function exportWorkspace(
     const catalog = await readCatalog(c);
     const membership = await readMembership(c, catalog, workspace.id, options);
 
+    const filled = await filledLeftoverColumns(c, catalog, membership, options);
+    if (filled.length > 0) {
+      throw new Error(
+        `Columns the schema dropped still hold data in this workspace, which would be lost: ${filled.join(", ")}.`,
+      );
+    }
     const dangling = await danglingReferences(c, catalog, membership, options);
     if (dangling.length > 0 && !checkOnly) {
       throw new Error(

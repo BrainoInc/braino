@@ -150,6 +150,22 @@ describe("the workspace move plan", () => {
     expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
   });
 
+  it("leaves behind an empty column the schema dropped, and stops if it holds data", async () => {
+    const db = await source();
+    await db.exec("ALTER TABLE users ADD COLUMN owner_id text");
+    const files = new Memory();
+    const options = { passwords: "keep", credentials: "leave" } as const;
+    const manifest = await exportWorkspace(db, "acme", files, options);
+    expect(manifest.tables.users?.columns).not.toContain("owner_id");
+    const to = await target();
+    await importWorkspace(to, manifest, files);
+    expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
+    await db.exec("UPDATE users SET owner_id = 'someone' WHERE id = 'user_both'");
+    await expect(exportWorkspace(db, "acme", new Memory(), options)).rejects.toThrow(
+      "users.owner_id (1 rows)",
+    );
+  });
+
   it("stops at a table it does not name", async () => {
     const db = await source();
     await db.exec("CREATE TABLE later_addition (workspace_id text)");
