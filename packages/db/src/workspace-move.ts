@@ -7,11 +7,18 @@
 // stops the export, so a table added to the schema later is never left behind
 // by accident (workspace-move.test.ts holds the plan to schema.sql).
 //
+// Credentials Braino holds for a connection (a connector's, GitHub's, a
+// plugin's secrets) are sealed with the source's encryption key, which also
+// signs every session there, so that key never travels. Asked to carry them,
+// the export opens each one with the source's key and seals it again with the
+// target's own, in memory: the files hold only what the target can open, and
+// each connection goes on working. Asked to leave them, each connection goes
+// switched off and is connected again from the new instance.
+//
 // What never crosses, whatever the options:
-//   - credentials Braino holds for a connection (Slack, GitHub, Notion, Google
-//     Drive, plugin secrets): they are sealed with the source's encryption key,
-//     which also signs every session there, so the key does not travel, and
-//     each connection is connected again from the new instance;
+//   - a credential kept in a form only the source's own software reads (the
+//     team chat's bot token, a Notion mirror's tokens): no instance's code
+//     would open it;
 //   - agents' credentials (OAuth tokens, hook tokens): they were issued for
 //     the source's address, and every agent connects again to the new one;
 //   - second factors (passkeys are bound to the source's domain);
@@ -24,6 +31,7 @@
 // and SHA-256, and verifyWorkspaceMove reads the target again to compare.
 
 import { createHash } from "node:crypto";
+import { openIntegrationSecret, sealIntegrationSecret } from "@braino/shared/integration-secret";
 import type { QueryClient } from "./embeddings.js";
 
 export const WORKSPACE_MOVE_FORMAT = "braino-workspace-move" as const;
@@ -43,6 +51,19 @@ interface MoveRule {
   /** Rows several workspaces share, which the target may already hold: a row
    *  already there is left as it is. */
   shared?: true;
+  /** The credentials these rows hold for a connection. */
+  credentials?: {
+    /** Columns that hold one sealed the way every instance seals
+     *  (integration-secret.ts). Carried, each is opened with the source's key
+     *  and sealed again with the target's. */
+    sealed?: string[];
+    /** When credentials are left behind: what stands in for which column, or
+     *  "no rows" when a row is nothing but its credential. */
+    left?: Record<string, string> | "no rows";
+    /** Columns that hold one in a form only the source's own software reads.
+     *  `set` blanks them whatever the options; this only counts them. */
+    foreign?: string[];
+  };
 }
 
 interface StayRule {
@@ -57,6 +78,19 @@ export interface WorkspaceMoveOptions {
    *  sign in to the new instance as they did; "drop" makes each of them set a
    *  new one from an emailed link. */
   passwords: "keep" | "drop";
+  /** Whether the connections' credentials go: "carry" seals each one again
+   *  for the target, so connections keep working; "leave" switches every
+   *  connection off, to be connected again from the new instance. */
+  credentials: "carry" | "leave";
+}
+
+/** The two instances' encryption keys (each one's DOCO_ENCRYPTION_KEY). They
+ *  are used in memory only and are never written anywhere. */
+export interface WorkspaceMoveKeys {
+  source: string;
+  /** Needed to carry credentials; a check that only tries opening them does
+   *  without it. */
+  target?: string;
 }
 
 const ofWorkspace: Scope = (t) => `${t}.workspace_id = :ws`;
@@ -81,8 +115,7 @@ const SECOND_FACTOR =
 const AGENT_CREDENTIAL =
   "A credential issued for the source's address; each agent connects again to the new one.";
 const EPHEMERAL = "A sign-in or authorization in progress, which does not outlive the move.";
-const SECRET =
-  "Sealed with the source's encryption key, which does not travel; the connection is connected again.";
+const SEALED = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const INERT_CREDENTIAL = "moved:no-credential";
 const CREDENTIAL_LIKE =
   "(secret|password|passwd|api_?key|private_?key|credential|(access|refresh|bot|installation|bearer|auth)_?token|_sealed$)";
@@ -167,31 +200,43 @@ export const WORKSPACE_MOVE_PLAN: Record<string, WorkspaceMoveRule> = {
   hook_copies: { move: ofWorkspace },
   github_authors: { move: ofWorkspace },
 
-  // Connections: what was copied in goes, and so does each connection's row,
-  // marked as needing to be connected again; its credential stays.
+  // Connections: what was copied in goes, and so does each connection's row.
+  // Its credential goes sealed again for the target, or stays and leaves the
+  // connection switched off, as the move's options say.
   plugin_installations: { move: ofWorkspace },
   plugin_artifacts: {
     move: under("digest", "plugin_installations", "artifact_digest"),
     shared: true,
   },
-  plugin_installation_secrets: { stay: SECRET },
+  plugin_installation_secrets: {
+    move: under("installation_id", "plugin_installations"),
+    credentials: { sealed: ["value_sealed"], left: "no rows" },
+  },
   plugin_event_deliveries: { move: ofWorkspace },
   workspace_model_plugin_selections: { move: ofWorkspace },
   connector_connections: {
     move: ofWorkspace,
-    set: { credential_sealed: "NULL::text", active: "false" },
+    credentials: {
+      sealed: ["credential_sealed"],
+      left: { credential_sealed: "NULL::text", active: "false" },
+    },
   },
   connector_documents: { move: under("connection_id", "connector_connections") },
   github_connections: {
     move: ofWorkspace,
-    set: {
-      token_sealed: "NULL::text",
-      webhook_secret_sealed: "NULL::text",
-      // The webhook GitHub holds delivers to the source's address.
-      webhook_id: "NULL::bigint",
-      webhook_url: "NULL::text",
-      webhook_created_at: "NULL::timestamptz",
-      active: "false",
+    credentials: {
+      sealed: ["token_sealed", "webhook_secret_sealed"],
+      // The webhook GitHub holds delivers to the source's address. Carried,
+      // its id goes with the token, so the new instance moves that webhook to
+      // its own address instead of making a second one.
+      left: {
+        token_sealed: "NULL::text",
+        webhook_secret_sealed: "NULL::text",
+        webhook_id: "NULL::bigint",
+        webhook_url: "NULL::text",
+        webhook_created_at: "NULL::timestamptz",
+        active: "false",
+      },
     },
   },
   github_pull_request_verdicts: { move: under("connection_id", "github_connections") },
@@ -203,6 +248,7 @@ export const WORKSPACE_MOVE_PLAN: Record<string, WorkspaceMoveRule> = {
     move: (t) =>
       `(${t}.braino_workspace_id = :ws OR ${t}.id IN (SELECT ${t}_m.installation_id FROM group_chat_mirrors ${t}_m WHERE ${t}_m.collection_id = ANY(:collections)))`,
     set: { bot_access_token: "NULL::text" },
+    credentials: { foreign: ["bot_access_token"] },
   },
   group_chat_channel_connections: { move: ofTeamChat },
   group_chat_user_links: { move: ofTeamChat },
@@ -218,6 +264,7 @@ export const WORKSPACE_MOVE_PLAN: Record<string, WorkspaceMoveRule> = {
       refresh_token: "NULL::text",
       needs_reauth_at: "coalesce(t.needs_reauth_at, now())",
     },
+    credentials: { foreign: ["access_token", "refresh_token"] },
   },
   notion_pages: { move: ofCollection },
   notion_links: { move: ofCollection },
@@ -289,7 +336,16 @@ function setOf(table: string, options: WorkspaceMoveOptions): Record<string, str
   if (!("move" in rule)) return {};
   const set = { ...(rule.set ?? {}) };
   if (table === "users" && options.passwords === "drop") set.password_hash = "NULL::text";
+  const left = rule.credentials?.left;
+  if (options.credentials === "leave" && left && left !== "no rows") Object.assign(set, left);
   return set;
+}
+
+/** Whether any row of a table that moves goes under these options. */
+function rowsGo(table: string, options: WorkspaceMoveOptions): boolean {
+  const rule = ruleOf(table);
+  if (!("move" in rule)) return false;
+  return !(options.credentials === "leave" && rule.credentials?.left === "no rows");
 }
 
 // ── The database's own description of itself ─────────────────────────────────
@@ -486,7 +542,13 @@ async function readMembership(
   const named = new Set(membership.members);
   const references: [table: string, column: string][] = [
     ...catalog.foreignKeys
-      .filter((key) => key.parent === "users" && key.columns.length === 1 && moving.has(key.table))
+      .filter(
+        (key) =>
+          key.parent === "users" &&
+          key.columns.length === 1 &&
+          moving.has(key.table) &&
+          rowsGo(key.table, options),
+      )
       .map((key): [string, string] => [key.table, key.columns[0] as string]),
     ...PEOPLE_NAMED_WITHOUT_A_KEY.filter(([table]) => catalog.tables.has(table)),
   ];
@@ -632,8 +694,24 @@ export interface WorkspaceMoveManifest {
    *  someone kept inside a JSON document. Names and counts only, for a person
    *  to look at before the move. */
   credentialLikeKeys: { table: string; column: string; key: string; times: number }[];
-  credentialsIncluded: false;
+  /** The credentials the workspace's connections hold, a line a column. */
+  credentials: WorkspaceMoveCredentials[];
+  credentialsIncluded: boolean;
   passwordHashesIncluded: boolean;
+}
+
+export interface WorkspaceMoveCredentials {
+  table: string;
+  column: string;
+  /** "sealed": the way every instance seals, so it can be carried.
+   *  "foreign": a form only the source's own software reads; it never goes. */
+  form: "sealed" | "foreign";
+  /** How many the workspace's rows hold. */
+  held: number;
+  /** How many went, sealed again with the target's key. */
+  carried: number;
+  /** How many the source's key did not open; null when no key was given. */
+  unreadable: number | null;
 }
 
 export interface WorkspaceMoveSink {
@@ -644,6 +722,9 @@ export interface WorkspaceMoveSink {
 export interface ExportWorkspaceOptions extends WorkspaceMoveOptions {
   /** Count and check without reading any row out. */
   checkOnly?: boolean;
+  /** Needed to carry credentials. A check given the source's key tries
+   *  opening each one and says how many it could not. */
+  keys?: WorkspaceMoveKeys;
   exportedAt?: string;
   onTable?: (table: string, rows: number) => void;
 }
@@ -676,7 +757,7 @@ async function danglingReferences(
   const moving = new Set(movingTables(catalog));
   const dangling: DanglingReference[] = [];
   for (const key of catalog.foreignKeys) {
-    if (!moving.has(key.table)) continue;
+    if (!moving.has(key.table) || !rowsGo(key.table, options)) continue;
     const set = setOf(key.table, options);
     if (key.columns.some((column) => column in set)) continue;
     const named = key.columns.map((column) => `t.${quoted(column)} IS NOT NULL`).join(" AND ");
@@ -698,6 +779,94 @@ async function danglingReferences(
 }
 
 /**
+ * Count the credentials the workspace's connections hold and, when they are
+ * carried, seal each one again: opened with the source's key and sealed with
+ * the target's, here in memory. `resealed` says, for each table, what stands
+ * in for each sealed column on the way out. Both forms of a sealed value are
+ * letters, digits, ".", "_" and "-" only, so they go into the statement as
+ * they are.
+ */
+async function readCredentials(
+  c: QueryClient,
+  catalog: Catalog,
+  membership: Membership,
+  options: ExportWorkspaceOptions,
+): Promise<{
+  credentials: WorkspaceMoveCredentials[];
+  resealed: Map<string, Record<string, string>>;
+}> {
+  const carry = options.credentials === "carry";
+  const keys = options.keys;
+  const credentials: WorkspaceMoveCredentials[] = [];
+  const resealed = new Map<string, Record<string, string>>();
+  for (const table of movingTables(catalog)) {
+    const rule = ruleOf(table) as MoveRule;
+    const columns = new Set(exportedColumns(catalog, table).map((column) => column.name));
+    const held = async (column: string): Promise<{ value: string; times: number }[]> => {
+      if (!columns.has(column)) {
+        throw new Error(`The workspace move plan names ${table}.${column}, which does not exist.`);
+      }
+      const statement = bind(
+        `SELECT t.${quoted(column)} AS value, count(*)::int AS times
+           FROM ${quoted(table)} t
+          WHERE ${scopeOf(table)("t")} AND t.${quoted(column)} IS NOT NULL
+          GROUP BY 1`,
+        membership,
+      );
+      return (await c.query<{ value: string; times: number }>(statement.sql, statement.params))
+        .rows;
+    };
+    const total = (rows: { times: number }[]) => rows.reduce((sum, row) => sum + row.times, 0);
+
+    for (const column of rule.credentials?.foreign ?? []) {
+      credentials.push({
+        table,
+        column,
+        form: "foreign",
+        held: total(await held(column)),
+        carried: 0,
+        unreadable: null,
+      });
+    }
+    for (const column of rule.credentials?.sealed ?? []) {
+      const rows = await held(column);
+      let unreadable = 0;
+      const pairs: string[] = [];
+      if (keys?.source) {
+        for (const row of rows) {
+          try {
+            if (!SEALED.test(row.value)) throw new Error("not a sealed value");
+            const secret = openIntegrationSecret(row.value, keys.source);
+            if (carry && keys.target) {
+              const again = sealIntegrationSecret(secret, keys.target);
+              if (!SEALED.test(again)) throw new Error("not a sealed value");
+              pairs.push(`WHEN '${row.value}' THEN '${again}'`);
+            }
+          } catch {
+            unreadable += row.times;
+          }
+        }
+      }
+      credentials.push({
+        table,
+        column,
+        form: "sealed",
+        held: total(rows),
+        carried: carry && keys?.source && keys.target ? total(rows) - unreadable : 0,
+        unreadable: keys?.source ? unreadable : null,
+      });
+      if (carry && pairs.length > 0) {
+        resealed.set(table, {
+          ...(resealed.get(table) ?? {}),
+          [column]: `CASE t.${quoted(column)} ${pairs.join(" ")} END`,
+        });
+      }
+    }
+  }
+  return { credentials, resealed };
+}
+
+/**
  * Read one workspace out of the database `c` is connected to, in one
  * read-only snapshot, so every table is read as of the same moment. Nothing
  * in the source changes.
@@ -711,7 +880,21 @@ export async function exportWorkspace(
   if (options.passwords !== "keep" && options.passwords !== "drop") {
     throw new Error('Say whether members keep their passwords: passwords "keep" or "drop".');
   }
+  if (options.credentials !== "carry" && options.credentials !== "leave") {
+    throw new Error(
+      'Say whether the connections\' credentials go: credentials "carry" or "leave".',
+    );
+  }
   const checkOnly = options.checkOnly ?? !sink;
+  if (
+    options.credentials === "carry" &&
+    !checkOnly &&
+    !(options.keys?.source && options.keys.target)
+  ) {
+    throw new Error(
+      "Carrying credentials takes both encryption keys: the source's, to open each one, and the target's, to seal it again.",
+    );
+  }
   await c.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
   try {
     for (const statement of TEXT_FORMS) await c.query(statement);
@@ -729,12 +912,24 @@ export async function exportWorkspace(
       );
     }
 
+    const { credentials, resealed } = await readCredentials(c, catalog, membership, options);
+    const unreadable = credentials.filter((credential) => credential.unreadable);
+    if (options.credentials === "carry" && !checkOnly && unreadable.length > 0) {
+      throw new Error(
+        `The source's encryption key does not open every credential, so they cannot be carried: ${unreadable
+          .map((u) => `${u.unreadable} of ${u.held} in ${u.table}.${u.column}`)
+          .join("; ")}. Check the key, or disconnect what holds them.`,
+      );
+    }
+
     const tables: Record<string, WorkspaceMoveTable> = {};
     for (const table of movingTables(catalog)) {
       const columns = exportedColumns(catalog, table).map((column) => column.name);
       const rule = ruleOf(table) as MoveRule;
       let read: TableRead;
-      if (checkOnly) {
+      if (!rowsGo(table, options)) {
+        read = { rows: 0, sha256: checkOnly ? "" : createHash("sha256").digest("hex") };
+      } else if (checkOnly) {
         const statement = bind(
           `SELECT count(*)::int AS rows ${rowsStatement(catalog, table, {}).from}`,
           membership,
@@ -742,8 +937,13 @@ export async function exportWorkspace(
         const counted = await c.query<{ rows: number }>(statement.sql, statement.params);
         read = { rows: counted.rows[0]?.rows ?? 0, sha256: "" };
       } else {
-        read = await readTable(c, catalog, table, membership, setOf(table, options), (lines) =>
-          (sink as WorkspaceMoveSink).write(table, lines),
+        read = await readTable(
+          c,
+          catalog,
+          table,
+          membership,
+          { ...setOf(table, options), ...(resealed.get(table) ?? {}) },
+          (lines) => (sink as WorkspaceMoveSink).write(table, lines),
         );
       }
       tables[table] = { ...read, columns, shared: rule.shared === true };
@@ -783,6 +983,7 @@ export async function exportWorkspace(
 
     const credentialLikeKeys: WorkspaceMoveManifest["credentialLikeKeys"] = [];
     for (const table of movingTables(catalog)) {
+      if (!rowsGo(table, options)) continue;
       const set = setOf(table, options);
       for (const column of exportedColumns(catalog, table)) {
         if (column.type !== "jsonb" || column.name in set) continue;
@@ -820,7 +1021,7 @@ export async function exportWorkspace(
       workspace,
       postgresVersion: version.rows[0]?.version ?? "",
       migrations,
-      options: { passwords: options.passwords },
+      options: { passwords: options.passwords, credentials: options.credentials },
       counts: {
         collections: membership.collections.length,
         members: membership.members.length,
@@ -837,7 +1038,8 @@ export async function exportWorkspace(
       embeddings,
       historyLeftBehind,
       credentialLikeKeys,
-      credentialsIncluded: false,
+      credentials,
+      credentialsIncluded: credentials.some((credential) => credential.carried > 0),
       passwordHashesIncluded: options.passwords === "keep",
     };
   } catch (error) {
@@ -1085,7 +1287,7 @@ export async function verifyWorkspaceMove(
     for (const statement of TEXT_FORMS) await c.query(statement);
     const catalog = await readCatalog(c);
     // The stand-ins were applied on the way out; here every row reads as it is.
-    const asHeld: WorkspaceMoveOptions = { passwords: "keep" };
+    const asHeld: WorkspaceMoveOptions = { passwords: "keep", credentials: "carry" };
     const membership = await readMembership(c, catalog, manifest.workspace.id, asHeld);
     const comparison: WorkspaceMoveComparison[] = [];
     for (const [table, moved] of Object.entries(manifest.tables)) {
@@ -1104,4 +1306,47 @@ export async function verifyWorkspaceMove(
     await c.query("ROLLBACK").catch(() => undefined);
     throw error;
   }
+}
+
+export interface CarriedCredentialsCheck {
+  table: string;
+  column: string;
+  held: number;
+  /** How many of them the target's key opens. */
+  opened: number;
+}
+
+/**
+ * Try the target's own encryption key on every credential that was carried
+ * into it: one it cannot open would leave its connection broken. Reads only.
+ */
+export async function verifyCarriedCredentials(
+  c: QueryClient,
+  manifest: WorkspaceMoveManifest,
+  encryptionKey: string,
+): Promise<CarriedCredentialsCheck[]> {
+  const checks: CarriedCredentialsCheck[] = [];
+  for (const credential of manifest.credentials) {
+    if (credential.form !== "sealed") continue;
+    const rows = await c.query<{ value: string }>(
+      `SELECT ${quoted(credential.column)} AS value FROM ${quoted(credential.table)}
+        WHERE ${quoted(credential.column)} IS NOT NULL`,
+    );
+    let opened = 0;
+    for (const row of rows.rows) {
+      try {
+        openIntegrationSecret(row.value, encryptionKey);
+        opened += 1;
+      } catch {
+        // Counted by its absence.
+      }
+    }
+    checks.push({
+      table: credential.table,
+      column: credential.column,
+      held: rows.rows.length,
+      opened,
+    });
+  }
+  return checks;
 }

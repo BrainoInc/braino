@@ -1,6 +1,7 @@
 // One workspace out of a database that holds two, into a database that holds
 // none: everything of it arrives exactly, nothing of the other one does, and
-// no credential crosses.
+// a credential crosses only when asked to, sealed again for the target.
+import { openIntegrationSecret, sealIntegrationSecret } from "@braino/shared/integration-secret";
 import type { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
   type WorkspaceMoveSource,
   exportWorkspace,
   importWorkspace,
+  verifyCarriedCredentials,
   verifyWorkspaceMove,
 } from "../workspace-move.js";
 import { freshDb } from "./fresh-db.js";
@@ -38,9 +40,44 @@ class Memory implements WorkspaceMoveSink, WorkspaceMoveSource {
   }
 }
 
+const SOURCE_KEY = "the-source-instance-encryption-key-0123456789";
+const TARGET_KEY = "the-target-instance-encryption-key-9876543210";
+const KEYS = { source: SOURCE_KEY, target: TARGET_KEY };
+const SEALED_COLUMNS: [table: string, column: string][] = [
+  ["plugin_installation_secrets", "value_sealed"],
+  ["connector_connections", "credential_sealed"],
+  ["github_connections", "token_sealed"],
+  ["github_connections", "webhook_secret_sealed"],
+  ["hook_tokens", "token_sealed"],
+];
+
+async function sealedValues(db: PGlite, where = ""): Promise<string[]> {
+  const values: string[] = [];
+  for (const [table, column] of SEALED_COLUMNS) {
+    const rows = await db.query<{ value: string }>(
+      `SELECT ${column} AS value FROM ${table} t WHERE ${column} IS NOT NULL ${where}`,
+    );
+    values.push(...rows.rows.map((row) => row.value));
+  }
+  return values;
+}
+
+/** Two workspaces, each credential sealed the way an instance seals it: what
+ *  the seed wrote in its place becomes the secret, after "plain:". */
 async function source(): Promise<PGlite> {
   const db = await freshDb();
   await db.exec(MIGRATIONS + sharedPeopleSql + workspaceSql("acme") + workspaceSql("other"));
+  for (const [table, column] of SEALED_COLUMNS) {
+    const rows = await db.query<{ value: string }>(
+      `SELECT DISTINCT ${column} AS value FROM ${table}`,
+    );
+    for (const { value } of rows.rows) {
+      await db.query(`UPDATE ${table} SET ${column} = $1 WHERE ${column} = $2`, [
+        sealIntegrationSecret(`plain:${value}`, SOURCE_KEY),
+        value,
+      ]);
+    }
+  }
   return db;
 }
 
@@ -52,11 +89,16 @@ async function target(): Promise<PGlite> {
 
 async function moved(
   passwords: "keep" | "drop" = "keep",
+  credentials: "carry" | "leave" = "leave",
 ): Promise<{ from: PGlite; to: PGlite; manifest: WorkspaceMoveManifest; files: Memory }> {
   const from = await source();
   const to = await target();
   const files = new Memory();
-  const manifest = await exportWorkspace(from, "acme", files, { passwords });
+  const manifest = await exportWorkspace(from, "acme", files, {
+    passwords,
+    credentials,
+    ...(credentials === "carry" ? { keys: KEYS } : {}),
+  });
   await importWorkspace(to, manifest, files);
   return { from, to, manifest, files };
 }
@@ -93,9 +135,9 @@ describe("the workspace move plan", () => {
   it("stops at a table it does not name", async () => {
     const db = await source();
     await db.exec("CREATE TABLE later_addition (workspace_id text)");
-    await expect(exportWorkspace(db, "acme", new Memory(), { passwords: "keep" })).rejects.toThrow(
-      "later_addition",
-    );
+    await expect(
+      exportWorkspace(db, "acme", new Memory(), { passwords: "keep", credentials: "leave" }),
+    ).rejects.toThrow("later_addition");
   });
 });
 
@@ -105,7 +147,11 @@ describe("moving a workspace", () => {
     const before = await everyRow(from);
     const to = await target();
     const files = new Memory();
-    const manifest = await exportWorkspace(from, "acme", files, { passwords: "keep" });
+    const manifest = await exportWorkspace(from, "acme", files, {
+      passwords: "keep",
+      credentials: "carry",
+      keys: KEYS,
+    });
     expect(await everyRow(from)).toBe(before);
 
     const moving = Object.entries(manifest.tables);
@@ -150,13 +196,31 @@ describe("moving a workspace", () => {
   });
 
   it("carries no credential, and marks each connection to be connected again", async () => {
-    const { to, files, manifest } = await moved();
-    const secret = /sealed\.|xoxb|secret_notion|refresh_notion|totp-secret|digest-acme|recovery-/;
+    const { from, to, files, manifest } = await moved();
+    const secret = /plain:|xoxb|secret_notion|refresh_notion|totp-secret|digest-acme|recovery-/;
     expect(files.text()).not.toMatch(secret);
     expect(await everyRow(to)).not.toMatch(secret);
+    const held = await sealedValues(from);
+    expect(held.length).toBeGreaterThanOrEqual(10);
+    for (const value of held) {
+      expect(files.text()).not.toContain(value);
+      expect(await everyRow(to)).not.toContain(value);
+    }
     expect(manifest.credentialsIncluded).toBe(false);
+    expect(
+      manifest.credentials.map((c) => [c.table, c.column, c.form, c.held, c.carried, c.unreadable]),
+    ).toEqual([
+      ["connector_connections", "credential_sealed", "sealed", 1, 0, null],
+      ["github_connections", "token_sealed", "sealed", 1, 0, null],
+      ["github_connections", "webhook_secret_sealed", "sealed", 1, 0, null],
+      ["group_chat_installations", "bot_access_token", "foreign", 1, 0, null],
+      ["notion_mirrors", "access_token", "foreign", 1, 0, null],
+      ["notion_mirrors", "refresh_token", "foreign", 1, 0, null],
+      ["plugin_installation_secrets", "value_sealed", "sealed", 1, 0, null],
+    ]);
+    expect(manifest.tables.plugin_installation_secrets?.rows).toBe(0);
+    expect(await count(to, "plugin_installation_secrets")).toBe(0);
     for (const table of [
-      "plugin_installation_secrets",
       "passkeys",
       "authenticator_apps",
       "oauth_clients",
@@ -181,6 +245,82 @@ describe("moving a workspace", () => {
     // What was copied in from each connection is the workspace's and went.
     expect(await count(to, "notion_pages")).toBe(2);
     expect(await count(to, "group_chat_messages")).toBe(1);
+  });
+
+  it("carries each connection's credential sealed again for the target when asked to", async () => {
+    const { from, to, files, manifest } = await moved("keep", "carry");
+    // Neither the secrets nor what the source sealed them as is in the files.
+    expect(files.text()).not.toMatch(/plain:/);
+    for (const value of await sealedValues(from)) expect(files.text()).not.toContain(value);
+
+    // The target's own key opens each one, to the secret the source held; the
+    // source's key opens none of them.
+    const carried = await sealedValues(to);
+    expect(carried).toHaveLength(4);
+    expect(carried.map((value) => openIntegrationSecret(value, TARGET_KEY)).sort()).toEqual([
+      "plain:v1.sealed.acme.connector",
+      "plain:v1.sealed.acme.github",
+      "plain:v1.sealed.acme.hook",
+      "plain:v1.sealed.acme.secret",
+    ]);
+    for (const value of carried) {
+      expect(() => openIntegrationSecret(value, SOURCE_KEY)).toThrow();
+    }
+    expect(manifest.credentialsIncluded).toBe(true);
+    expect(
+      manifest.credentials.map((c) => [c.table, c.column, c.held, c.carried, c.unreadable]),
+    ).toEqual([
+      ["connector_connections", "credential_sealed", 1, 1, 0],
+      ["github_connections", "token_sealed", 1, 1, 0],
+      ["github_connections", "webhook_secret_sealed", 1, 1, 0],
+      ["group_chat_installations", "bot_access_token", 1, 0, null],
+      ["notion_mirrors", "access_token", 1, 0, null],
+      ["notion_mirrors", "refresh_token", 1, 0, null],
+      ["plugin_installation_secrets", "value_sealed", 1, 1, 0],
+    ]);
+    expect(await verifyCarriedCredentials(to, manifest, TARGET_KEY)).toEqual(
+      manifest.credentials
+        .filter((c) => c.form === "sealed")
+        .map((c) => ({ table: c.table, column: c.column, held: 1, opened: 1 })),
+    );
+    expect(
+      (await verifyCarriedCredentials(to, manifest, SOURCE_KEY)).map((check) => check.opened),
+    ).toEqual([0, 0, 0, 0]);
+    expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
+
+    // Each connection arrives as it was, with the webhook GitHub holds for it.
+    expect(
+      (
+        await to.query(
+          `SELECT (SELECT active FROM connector_connections) AS connector,
+                  (SELECT active FROM github_connections) AS github,
+                  (SELECT webhook_id::text FROM github_connections) AS hook,
+                  (SELECT webhook_url FROM github_connections) AS webhook,
+                  (SELECT name FROM plugin_installation_secrets) AS secret`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        connector: true,
+        github: true,
+        hook: "9007199254740993",
+        webhook: "https://source.test/api/v1/github/webhooks/ghconn_acme",
+        secret: "api_key",
+      },
+    ]);
+
+    // What no instance's code would open still stays, and so do the agents'.
+    expect(
+      (
+        await to.query(
+          `SELECT (SELECT bot_access_token FROM group_chat_installations) AS bot,
+                  (SELECT access_token FROM notion_mirrors) AS notion,
+                  (SELECT refresh_token FROM notion_mirrors) AS refresh`,
+        )
+      ).rows,
+    ).toEqual([{ bot: null, notion: "moved:no-credential", refresh: null }]);
+    expect(await count(to, "hook_tokens")).toBe(0);
+    expect(await everyRow(to)).not.toMatch(/other|xoxb|secret_notion|refresh_notion/);
   });
 
   it("carries members whole and anyone else history names as a name only", async () => {
@@ -270,7 +410,10 @@ describe("what a move refuses", () => {
   it("a target that already holds a workspace", async () => {
     const from = await source();
     const files = new Memory();
-    const manifest = await exportWorkspace(from, "acme", files, { passwords: "keep" });
+    const manifest = await exportWorkspace(from, "acme", files, {
+      passwords: "keep",
+      credentials: "leave",
+    });
     const to = await target();
     await to.exec("INSERT INTO workspaces (id, handle, name) VALUES ('w', 'w', 'W')");
     await expect(importWorkspace(to, manifest, files)).rejects.toThrow("already holds rows");
@@ -280,7 +423,10 @@ describe("what a move refuses", () => {
   it("a target whose schema is not the source's", async () => {
     const from = await source();
     const files = new Memory();
-    const manifest = await exportWorkspace(from, "acme", files, { passwords: "keep" });
+    const manifest = await exportWorkspace(from, "acme", files, {
+      passwords: "keep",
+      credentials: "leave",
+    });
     const to = await target();
     await to.exec("INSERT INTO schema_migrations (version, name, checksum) VALUES (2, '002', 'x')");
     await expect(importWorkspace(to, manifest, files)).rejects.toThrow("Start the target on");
@@ -289,7 +435,10 @@ describe("what a move refuses", () => {
   it("an export whose files are not what its manifest says", async () => {
     const from = await source();
     const files = new Memory();
-    const manifest = await exportWorkspace(from, "acme", files, { passwords: "keep" });
+    const manifest = await exportWorkspace(from, "acme", files, {
+      passwords: "keep",
+      credentials: "leave",
+    });
     files.tables.set("nodes", [(files.tables.get("nodes") ?? []).flat().slice(1)]);
     const to = await target();
     await expect(importWorkspace(to, manifest, files)).rejects.toThrow("damaged or incomplete");
@@ -303,13 +452,47 @@ describe("what a move refuses", () => {
         VALUES ('edge_across', 'collection_acme_records', 'supports',
                 'decision_acme_1', 'decision', 'decision_other_1', 'decision');
     `);
-    const checked = await exportWorkspace(from, "acme", null, { passwords: "keep" });
+    const checked = await exportWorkspace(from, "acme", null, {
+      passwords: "keep",
+      credentials: "leave",
+    });
     expect(checked.dangling).toEqual([
       { table: "edges", constraint: "edges_to_fk", parent: "nodes", rows: 1 },
     ]);
     await expect(
-      exportWorkspace(from, "acme", new Memory(), { passwords: "keep" }),
+      exportWorkspace(from, "acme", new Memory(), { passwords: "keep", credentials: "leave" }),
     ).rejects.toThrow("1 of edges");
+  });
+
+  it("carrying credentials without both keys, or with a key that does not open them", async () => {
+    const from = await source();
+    const carry = { passwords: "keep", credentials: "carry" } as const;
+    await expect(exportWorkspace(from, "acme", new Memory(), carry)).rejects.toThrow(
+      "both encryption keys",
+    );
+    const wrong = { source: "not-the-key-the-source-sealed-them-with", target: TARGET_KEY };
+    const files = new Memory();
+    const refused = await exportWorkspace(from, "acme", files, { ...carry, keys: wrong }).then(
+      () => null,
+      (error: Error) => error.message,
+    );
+    expect(refused).toContain("does not open every credential");
+    expect(refused).toContain("1 of 1 in connector_connections.credential_sealed");
+    for (const value of await sealedValues(from)) expect(refused).not.toContain(value);
+    expect(files.tables.size).toBe(0);
+
+    // A check says the same without stopping, and a move says which way.
+    const checked = await exportWorkspace(from, "acme", null, {
+      passwords: "keep",
+      credentials: "leave",
+      keys: { source: wrong.source },
+    });
+    expect(checked.credentials.filter((c) => c.form === "sealed").map((c) => c.unreadable)).toEqual(
+      [1, 1, 1, 1],
+    );
+    await expect(
+      exportWorkspace(from, "acme", new Memory(), { passwords: "keep" } as never),
+    ).rejects.toThrow('credentials "carry" or "leave"');
   });
 
   it("names the JSON keys that read like a credential's", async () => {
@@ -318,7 +501,10 @@ describe("what a move refuses", () => {
       `UPDATE collections SET data = data || '{"nested":[{"installation_token":"x"}]}'
         WHERE id = 'collection_acme_code'`,
     );
-    const checked = await exportWorkspace(from, "acme", null, { passwords: "keep" });
+    const checked = await exportWorkspace(from, "acme", null, {
+      passwords: "keep",
+      credentials: "leave",
+    });
     expect(checked.credentialLikeKeys).toEqual([
       { table: "collections", column: "data", key: "installation_token", times: 1 },
     ]);

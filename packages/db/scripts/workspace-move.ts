@@ -12,13 +12,15 @@ import {
   type WorkspaceMoveSource,
   exportWorkspace,
   importWorkspace,
+  verifyCarriedCredentials,
   verifyWorkspaceMove,
 } from "../src/workspace-move.js";
 
 function usage(): never {
   throw new Error(`Usage:
   pnpm move:workspace check  --workspace <handle-or-id>
-  pnpm move:workspace export --workspace <handle-or-id> --passwords keep|drop --out <directory>
+  pnpm move:workspace export --workspace <handle-or-id> --passwords keep|drop
+                             --credentials carry|leave --out <directory>
   pnpm move:workspace import --in <directory>
   pnpm move:workspace verify --in <directory>
 
@@ -30,9 +32,18 @@ import and verify use the target, an instance with the source's schema and no
 workspace yet:
   BRAINO_MOVE_TARGET_DATABASE_URL (and _CA, _CERT, _KEY likewise).
 
-The exported directory holds the workspace's content, and its members'
-password hashes when asked to keep them. Keep it off shared disks and delete
-it once the move is verified.`);
+--credentials carry takes both instances' encryption keys (each one's
+DOCO_ENCRYPTION_KEY, the value itself or the path of a file that holds it):
+  BRAINO_MOVE_SOURCE_ENCRYPTION_KEY opens each credential of a connection,
+  BRAINO_MOVE_TARGET_ENCRYPTION_KEY seals it again for the new instance.
+Neither key is written anywhere, and the source's is never given to the
+target. check tries the source's key when it is set; verify tries the
+target's on what was carried.
+
+The exported directory holds the workspace's content, its members' password
+hashes when asked to keep them, and its connections' credentials when asked to
+carry them, sealed so only the target opens them. Keep it off shared disks and
+delete it once the move is verified.`);
 }
 
 function option(args: string[], name: string): string | undefined {
@@ -47,6 +58,17 @@ async function pemOrFile(value: string | undefined): Promise<string | undefined>
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
   return trimmed.includes("-----BEGIN") ? trimmed : readFile(resolve(trimmed), "utf8");
+}
+
+/** An encryption key from the environment: the value, or the file it names. */
+async function keyOrFile(name: string): Promise<string | undefined> {
+  const value = process.env[name]?.trim();
+  if (!value) return undefined;
+  try {
+    return (await readFile(resolve(value), "utf8")).trim();
+  } catch {
+    return value;
+  }
 }
 
 async function connect(
@@ -151,6 +173,7 @@ function report(manifest: WorkspaceMoveManifest): void {
             ),
           ]
         : ["No JSON key in a moved row reads like a credential's."]),
+      ...credentialLines(manifest),
       ...(manifest.dangling.length > 0
         ? [
             "",
@@ -164,12 +187,46 @@ function report(manifest: WorkspaceMoveManifest): void {
   );
 }
 
+function credentialLines(manifest: WorkspaceMoveManifest): string[] {
+  const held = manifest.credentials.filter((credential) => credential.held > 0);
+  if (held.length === 0) return ["The workspace's connections hold no credential."];
+  return [
+    "",
+    "Credentials the workspace's connections hold:",
+    ...held.map((credential) => {
+      const where = `  ${credential.table}.${credential.column}: ${credential.held}`;
+      if (credential.form === "foreign") {
+        return `${where}, in a form only the source's own software reads; never carried.`;
+      }
+      const tried =
+        credential.unreadable === null
+          ? ""
+          : credential.unreadable === 0
+            ? " the source's key opens every one;"
+            : ` the source's key does NOT open ${credential.unreadable};`;
+      const went =
+        credential.carried > 0
+          ? `${credential.carried} carried, sealed again for the target.`
+          : "none carried.";
+      return `${where};${tried} ${went}`;
+    }),
+  ];
+}
+
 async function checkCommand(args: string[]): Promise<void> {
   const workspace = option(args, "--workspace");
   if (!workspace) usage();
   const { pool, client } = await connect("SOURCE");
   try {
-    report(await exportWorkspace(client, workspace, null, { passwords: "keep", checkOnly: true }));
+    const source = await keyOrFile("BRAINO_MOVE_SOURCE_ENCRYPTION_KEY");
+    report(
+      await exportWorkspace(client, workspace, null, {
+        passwords: "keep",
+        credentials: "leave",
+        checkOnly: true,
+        ...(source ? { keys: { source } } : {}),
+      }),
+    );
   } finally {
     client.release();
     await pool.end();
@@ -179,8 +236,23 @@ async function checkCommand(args: string[]): Promise<void> {
 async function exportCommand(args: string[]): Promise<void> {
   const workspace = option(args, "--workspace");
   const passwords = option(args, "--passwords");
+  const credentials = option(args, "--credentials");
   const out = option(args, "--out");
-  if (!workspace || !out || (passwords !== "keep" && passwords !== "drop")) usage();
+  if (
+    !workspace ||
+    !out ||
+    (passwords !== "keep" && passwords !== "drop") ||
+    (credentials !== "carry" && credentials !== "leave")
+  ) {
+    usage();
+  }
+  const source = await keyOrFile("BRAINO_MOVE_SOURCE_ENCRYPTION_KEY");
+  const target = await keyOrFile("BRAINO_MOVE_TARGET_ENCRYPTION_KEY");
+  if (credentials === "carry" && !(source && target)) {
+    throw new Error(
+      "--credentials carry requires BRAINO_MOVE_SOURCE_ENCRYPTION_KEY and BRAINO_MOVE_TARGET_ENCRYPTION_KEY.",
+    );
+  }
   const directory = resolve(out);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if ((await readdir(directory)).length > 0) {
@@ -191,6 +263,8 @@ async function exportCommand(args: string[]): Promise<void> {
   try {
     const manifest = await exportWorkspace(client, workspace, sink, {
       passwords,
+      credentials,
+      ...(credentials === "carry" && source && target ? { keys: { source, target } } : {}),
       onTable: (table, rows) => process.stderr.write(`exported ${table}: ${rows}\n`),
     });
     await sink.close();
@@ -256,6 +330,30 @@ async function verifyCommand(args: string[]): Promise<void> {
       ].join("\n")}\n`,
     );
     if (different.length > 0) process.exitCode = 1;
+    if (manifest.credentialsIncluded) {
+      const key = await keyOrFile("BRAINO_MOVE_TARGET_ENCRYPTION_KEY");
+      if (!key) {
+        throw new Error(
+          "Credentials were carried: set BRAINO_MOVE_TARGET_ENCRYPTION_KEY so verify can try the target's key on them.",
+        );
+      }
+      const checks = await verifyCarriedCredentials(client, manifest, key);
+      const closed = checks.filter((check) => check.opened !== check.held);
+      process.stdout.write(
+        `${[
+          ...checks
+            .filter((check) => check.held > 0)
+            .map(
+              (check) =>
+                `${check.table}.${check.column}: the target's key opens ${check.opened} of ${check.held}`,
+            ),
+          closed.length === 0
+            ? "The target's key opens every carried credential."
+            : "The target's key does NOT open every carried credential.",
+        ].join("\n")}\n`,
+      );
+      if (closed.length > 0) process.exitCode = 1;
+    }
   } finally {
     client.release();
     await pool.end();
