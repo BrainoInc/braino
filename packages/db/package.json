@@ -26,6 +26,7 @@
     "build": "node scripts/embed-migrations.mjs && tsc -p tsconfig.json && cp src/schema.sql dist/schema.sql",
     "migrate": "node dist/migrate.js",
     "snapshot:retrieval": "tsx scripts/retrieval-snapshot.ts",
+    "move:workspace": "tsx scripts/workspace-move.ts",
     "typecheck": "node scripts/embed-migrations.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.scripts.json",
     "test": "node scripts/embed-migrations.mjs && vitest run --passWithNoTests"
   },
