@@ -128,6 +128,27 @@ describe("Braino GitHub App setup", () => {
     expect(JSON.stringify(result)).not.toContain("access_token");
   });
 
+  it("offers each repository the App can see that the workspace doesn't bring yet", async () => {
+    mocks.resolveWorkspaceGithubPlugin.mockResolvedValue(plugin);
+    mocks.repositories.mockResolvedValue(
+      ["BrainoInc/braino", "BrainoInc/hosted-braino", "BrainoInc/plugin-gateway"].map(
+        (fullName) => ({ fullName, defaultBranch: "main" }),
+      ),
+    );
+    mocks.listGithubConnections.mockResolvedValue([
+      { id: "github_braino", repository: "brainoinc/braino", active: true, gatewayConnected: true },
+    ]);
+
+    const result = await loader({
+      request: new Request("https://meta.braino.dev/integrations/github-app"),
+    });
+
+    expect(result.repositories.map((repository) => repository.fullName)).toEqual([
+      "BrainoInc/hosted-braino",
+      "BrainoInc/plugin-gateway",
+    ]);
+  });
+
   it("clears a legacy PAT only after the gateway sync succeeds", async () => {
     mocks.resolveWorkspaceGithubPlugin.mockResolvedValue(plugin);
     mocks.connectGithubRepositoryWithPlugin.mockResolvedValue({ id: "github_connection" });

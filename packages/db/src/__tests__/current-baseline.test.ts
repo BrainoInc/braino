@@ -61,6 +61,7 @@ describe("current database baseline", () => {
       "031_marketplace_ratings.sql",
       "032_hook_briefings.sql",
       "033_github_auditor_optional.sql",
+      "034_github_several_repositories.sql",
     ]);
     expect(schemaSql).not.toMatch(/\bapplied_migrations\b/);
     expect(schemaSql).not.toMatch(/\bschema_applied\b/);

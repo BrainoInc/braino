@@ -86,10 +86,22 @@ export async function loader({ request }: { request: Request }) {
     );
     installUrl = url.toString();
   }
+  // A workspace brings as many repositories as it connects: the picker offers
+  // the rest, and a repository still on a legacy token, to move to the App.
+  const brought = new Set(
+    connections
+      .filter((connection) => connection.active && connection.gatewayConnected)
+      .map((connection) => connection.repository.toLowerCase()),
+  );
+  const repositories = plugin
+    ? (await plugin.repositories()).filter(
+        (repository) => !brought.has(repository.fullName.toLowerCase()),
+      )
+    : [];
   return {
     workspace,
     connections,
-    repositories: plugin ? await plugin.repositories() : [],
+    repositories,
     connected: Boolean(plugin),
     installUrl,
     secure: origin.startsWith("https://"),
@@ -415,7 +427,10 @@ export default function GithubAppPage() {
   const t = useT();
   const data = useLoaderData() as Awaited<ReturnType<typeof loader>>;
   const actionData = useActionData() as { error?: string } | undefined;
-  const active = data.connections.find((connection) => connection.active);
+  // A repository still on a legacy token moves to the App before any other joins.
+  const legacy = data.connections.find(
+    (connection) => connection.active && !connection.gatewayConnected,
+  );
   // What the gateway callback reported when it sent the owner back here.
   const [searchParams] = useSearchParams();
   const outcome = githubAppOutcome(searchParams);
@@ -470,14 +485,14 @@ export default function GithubAppPage() {
           {t("The plugin host and secret key must be configured before connecting GitHub.")}
         </p>
       ) : null}
-      {active && !active.gatewayConnected ? (
+      {legacy ? (
         <p
           role="alert"
           className="rounded-md border border-destructive p-3 text-sm text-destructive"
         >
           {t(
             "Braino no longer syncs {repository} from a personal access token. Install the Braino GitHub App and choose Migrate and sync to resume. Everything already imported is kept, and the first sync brings it up to date.",
-            { repository: active.repository },
+            { repository: legacy.repository },
           )}
         </p>
       ) : null}
@@ -512,7 +527,7 @@ export default function GithubAppPage() {
                 {t("Use your own GitHub App instead")}
               </Link>
             </div>
-          ) : data.connected && (!active || !active.gatewayConnected) ? (
+          ) : data.connected && data.repositories.length > 0 ? (
             <Form method="post" className="flex flex-wrap items-end gap-3">
               <input type="hidden" name="intent" value="connect_repository" />
               <label className="min-w-64 flex-1 text-xs">
@@ -520,7 +535,7 @@ export default function GithubAppPage() {
                 <select
                   name="repository"
                   required
-                  defaultValue={active?.repository ?? ""}
+                  defaultValue={legacy?.repository ?? ""}
                   className="w-full rounded-md px-3 py-2 font-mono text-sm"
                 >
                   <option value="" disabled>
@@ -537,7 +552,7 @@ export default function GithubAppPage() {
                 type="submit"
                 className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
               >
-                {active ? t("Migrate and sync") : t("Connect and sync")}
+                {legacy ? t("Migrate and sync") : t("Connect and sync")}
               </button>
             </Form>
           ) : null}

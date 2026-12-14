@@ -642,19 +642,14 @@ async function saveGithubConnection(
 ): Promise<GithubConnectionSummary> {
   return withClient(async (client) => {
     await requireOwner(client, input.workspaceId, input.userId);
+    // One connection per repository; connecting one again picks it back up.
     const current = await client.query<ConnectionRow>(
-      "SELECT * FROM github_connections WHERE workspace_id = $1",
-      [input.workspaceId],
+      `SELECT * FROM github_connections
+        WHERE workspace_id = $1 AND lower(repository) = lower($2)`,
+      [input.workspaceId, input.repository],
     );
     const existing = current.rows[0];
     if (existing) {
-      if (existing.repository !== input.repository) {
-        throw new GithubConnectionError(
-          `This workspace is already connected to ${existing.repository}.`,
-          "source_already_connected",
-          409,
-        );
-      }
       await client.query(
         `UPDATE github_connections
             SET token_sealed = COALESCE($2, token_sealed),
@@ -693,16 +688,24 @@ async function saveGithubConnection(
         userId: input.userId,
         templateHandle: "codebase",
       });
+      // The codebase keeps a repository's files only while its connections
+      // name it (code_repo_connected), so each repository joins the list.
       await client.query(
         `UPDATE collections
             SET data = jsonb_set(
               data || '{"github_integration": {}}'::jsonb,
               '{github_integration,connections}',
-              jsonb_build_array(jsonb_build_object('repo', $2::text)),
+              COALESCE(
+                CASE jsonb_typeof(data->'github_integration'->'connections')
+                  WHEN 'array' THEN data->'github_integration'->'connections'
+                END,
+                '[]'::jsonb
+              ) || jsonb_build_array(jsonb_build_object('repo', $2::text)),
               true
             ),
                 updated_at = now()
-          WHERE id = $1`,
+          WHERE id = $1
+            AND NOT code_repo_connected(data->'github_integration', $2::text)`,
         [code.collectionId, input.repository],
       );
       const id = `github_${generateUlid()}`;
