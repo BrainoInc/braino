@@ -150,6 +150,26 @@ describe("the workspace move plan", () => {
     expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
   });
 
+  it("verifies a source whose columns are in another order than the target's", async () => {
+    const db = await source();
+    // As an upgrade leaves it: a column dropped and added again moves to the end.
+    await db.exec(
+      `ALTER TABLE collection_summaries RENAME COLUMN model_id TO model_id_old;
+       ALTER TABLE collection_summaries ADD COLUMN model_id text;
+       UPDATE collection_summaries SET model_id = model_id_old;
+       ALTER TABLE collection_summaries DROP COLUMN model_id_old;`,
+    );
+    const files = new Memory();
+    const manifest = await exportWorkspace(db, "acme", files, {
+      passwords: "keep",
+      credentials: "leave",
+    });
+    expect(manifest.tables.collection_summaries?.columns.at(-1)).toBe("model_id");
+    const to = await target();
+    await importWorkspace(to, manifest, files);
+    expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
+  });
+
   it("leaves behind an empty column the schema dropped, and stops if it holds data", async () => {
     const db = await source();
     await db.exec("ALTER TABLE users ADD COLUMN owner_id text");

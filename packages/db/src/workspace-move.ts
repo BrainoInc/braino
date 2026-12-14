@@ -634,8 +634,18 @@ function rowsStatement(
   catalog: Catalog,
   table: string,
   set: Record<string, string>,
+  order?: string[],
 ): { select: string; from: string } {
-  const columns = exportedColumns(catalog, table);
+  // A database built by many upgrades holds a table's columns in another
+  // order than a new one does: read back in the order they were exported.
+  const held = exportedColumns(catalog, table);
+  const columns = order
+    ? order.map((name) => {
+        const column = held.find((c) => c.name === name);
+        if (!column) throw new Error(`The target's ${table} has no column ${name}.`);
+        return column;
+      })
+    : held;
   for (const column of Object.keys(set)) {
     if (!columns.some((c) => c.name === column)) {
       throw new Error(`The workspace move plan sets ${table}.${column}, which does not exist.`);
@@ -673,8 +683,9 @@ async function readTable(
   membership: Membership,
   set: Record<string, string>,
   onRows?: (lines: string[]) => Promise<void>,
+  order?: string[],
 ): Promise<TableRead> {
-  const statement = rowsStatement(catalog, table, set);
+  const statement = rowsStatement(catalog, table, set, order);
   const hash = createHash("sha256");
   let rows = 0;
   const cursor = bind(
@@ -1348,7 +1359,7 @@ export async function verifyWorkspaceMove(
     const membership = await readMembership(c, catalog, manifest.workspace.id, asHeld);
     const comparison: WorkspaceMoveComparison[] = [];
     for (const [table, moved] of Object.entries(manifest.tables)) {
-      const read = await readTable(c, catalog, table, membership, {});
+      const read = await readTable(c, catalog, table, membership, {}, undefined, moved.columns);
       comparison.push({
         table,
         exported: moved.rows,
