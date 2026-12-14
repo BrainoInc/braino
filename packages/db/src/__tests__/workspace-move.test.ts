@@ -132,6 +132,24 @@ describe("the workspace move plan", () => {
     expect(Object.keys(WORKSPACE_MOVE_PLAN).sort()).toEqual(tables);
   });
 
+  it("leaves behind a table an older release dropped from the schema", async () => {
+    const db = await source();
+    await db.exec(
+      `CREATE TABLE guidance_policies (id text PRIMARY KEY, collection_id text REFERENCES collections(id));
+       INSERT INTO guidance_policies SELECT 'old_' || id, id FROM collections;`,
+    );
+    const files = new Memory();
+    const manifest = await exportWorkspace(db, "acme", files, {
+      passwords: "keep",
+      credentials: "leave",
+    });
+    expect(manifest.stayed.guidance_policies).toMatch(/dropped/);
+    expect(manifest.tables.guidance_policies).toBeUndefined();
+    const to = await target();
+    await importWorkspace(to, manifest, files);
+    expect((await verifyWorkspaceMove(to, manifest)).filter((row) => !row.same)).toEqual([]);
+  });
+
   it("stops at a table it does not name", async () => {
     const db = await source();
     await db.exec("CREATE TABLE later_addition (workspace_id text)");

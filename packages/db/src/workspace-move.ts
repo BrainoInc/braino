@@ -308,6 +308,19 @@ export const WORKSPACE_MOVE_PLAN: Record<string, WorkspaceMoveRule> = {
   leads: { stay: OPERATOR },
 };
 
+/** Tables the schema no longer has, which a database that has been upgraded
+ *  through many releases may still hold. No code reads them and a new
+ *  instance does not have them, so their rows stay. */
+const DROPPED = "The schema dropped this table; no release reads it any more.";
+export const WORKSPACE_MOVE_LEFTOVERS: Record<string, StayRule> = {
+  // Collapsed into `policies`.
+  guidance_policies: { stay: DROPPED },
+  node_authoring_policies: { stay: DROPPED },
+  // How migrations were recorded before schema_migrations.
+  applied_migrations: { stay: DROPPED },
+  schema_oneshots: { stay: DROPPED },
+};
+
 /** Columns that name a person without a foreign key: whoever they name goes
  *  too, as a name, so history still says who did what. */
 const PEOPLE_NAMED_WITHOUT_A_KEY: [table: string, column: string][] = [
@@ -320,7 +333,7 @@ const PEOPLE_NAMED_WITHOUT_A_KEY: [table: string, column: string][] = [
 ];
 
 function ruleOf(table: string): WorkspaceMoveRule {
-  const rule = WORKSPACE_MOVE_PLAN[table];
+  const rule = WORKSPACE_MOVE_PLAN[table] ?? WORKSPACE_MOVE_LEFTOVERS[table];
   if (!rule) throw new Error(`The workspace move plan does not name the table ${table}.`);
   return rule;
 }
@@ -506,7 +519,9 @@ async function ids(c: QueryClient, sql: string, membership: Membership): Promise
 }
 
 function movingTables(catalog: Catalog): string[] {
-  const unknown = [...catalog.tables.keys()].filter((table) => !WORKSPACE_MOVE_PLAN[table]);
+  const unknown = [...catalog.tables.keys()].filter(
+    (table) => !WORKSPACE_MOVE_PLAN[table] && !WORKSPACE_MOVE_LEFTOVERS[table],
+  );
   if (unknown.length > 0) {
     throw new Error(
       `The workspace move plan does not name these tables, so it cannot say whose their rows are: ${unknown.join(", ")}.`,
