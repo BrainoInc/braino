@@ -2,27 +2,52 @@
   "protocolVersion": 2,
   "id": "braino.resend",
   "name": "Resend email",
-  "version": "0.1.0",
-  "capabilities": { "email.send": 1 },
-  "permissions": { "network": ["api.resend.com"] },
+  "version": "0.1.1",
+  "capabilities": {
+    "email.send": 1
+  },
+  "permissions": {
+    "network": [
+      "api.resend.com",
+      "*.braino.dev"
+    ]
+  },
   "configurationSchema": {
     "type": "object",
     "properties": {
       "sender": {
         "type": "string",
         "title": "From",
-        "examples": ["Braino <hello@example.com>"]
+        "examples": [
+          "Braino <hello@example.com>"
+        ]
+      },
+      "gateway_url": {
+        "type": "string",
+        "title": "Braino gateway",
+        "description": "Set only when Braino hosts this instance: the api_key secret is then the instance's gateway secret."
+      },
+      "instance_id": {
+        "type": "string",
+        "title": "Hosted instance id"
       }
     },
-    "required": ["sender"],
+    "required": [
+      "sender"
+    ],
     "additionalProperties": false
   },
   "secretSchema": {
     "type": "object",
     "properties": {
-      "api_key": { "type": "string", "title": "Resend API key" }
+      "api_key": {
+        "type": "string",
+        "title": "Resend API key"
+      }
     },
-    "required": ["api_key"],
+    "required": [
+      "api_key"
+    ],
     "additionalProperties": false
   }
 }

@@ -2,16 +2,36 @@
   "protocolVersion": 2,
   "id": "braino.voyage-embedding",
   "name": "Voyage embeddings",
-  "version": "0.1.0",
-  "capabilities": { "embedding.embed": 1 },
-  "permissions": { "network": ["api.voyageai.com"] },
+  "version": "0.1.1",
+  "capabilities": {
+    "embedding.embed": 1
+  },
+  "permissions": {
+    "network": [
+      "api.voyageai.com",
+      "*.braino.dev"
+    ]
+  },
   "configurationSchema": {
     "type": "object",
     "properties": {
       "model": {
         "type": "string",
         "default": "voyage-4",
-        "examples": ["voyage-4", "voyage-4-large", "voyage-4-lite"]
+        "examples": [
+          "voyage-4",
+          "voyage-4-large",
+          "voyage-4-lite"
+        ]
+      },
+      "gateway_url": {
+        "type": "string",
+        "title": "Braino gateway",
+        "description": "Set only when Braino hosts this instance: the api_key secret is then the instance's gateway secret."
+      },
+      "instance_id": {
+        "type": "string",
+        "title": "Hosted instance id"
       }
     },
     "additionalProperties": false
@@ -19,9 +39,13 @@
   "secretSchema": {
     "type": "object",
     "properties": {
-      "api_key": { "type": "string" }
+      "api_key": {
+        "type": "string"
+      }
     },
-    "required": ["api_key"],
+    "required": [
+      "api_key"
+    ],
     "additionalProperties": false
   }
 }
