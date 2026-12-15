@@ -288,16 +288,19 @@ describe("the supported self-hosted stack", () => {
     );
 
     expect(chatManifest.capabilities).toEqual({ "chat.complete": 1 });
-    expect(chatManifest.permissions.network).toEqual(["api.anthropic.com"]);
+    expect(chatManifest.permissions.network).toEqual(["api.anthropic.com", "*.braino.dev"]);
     expect(chatManifest.configurationSchema.properties.model.default).toBe("claude-sonnet-4-6");
     expect(chatManifest.secretSchema.required).toEqual(["api_key"]);
     expect(embeddingManifest.capabilities).toEqual({ "embedding.embed": 1 });
-    expect(embeddingManifest.permissions.network).toEqual(["api.voyageai.com"]);
+    expect(embeddingManifest.permissions.network).toEqual(["api.voyageai.com", "*.braino.dev"]);
     expect(embeddingManifest.configurationSchema.properties.model.default).toBe("voyage-4");
     expect(embeddingManifest.secretSchema.required).toEqual(["api_key"]);
     expect(chatSource).toContain("https://api.anthropic.com/v1/messages");
     expect(chatSource).toContain('"anthropic-version"');
     expect(chatSource).toContain('"x-api-key"');
+    // In an instance Braino hosts, both send to Braino's gateway instead, signed.
+    expect(chatSource).toContain("/v1/hosted/{instance}/anthropic/messages");
+    expect(embeddingSource).toContain("/v1/hosted/{instance}/voyage/embeddings");
     expect(embeddingSource).toContain("https://api.voyageai.com/v1/embeddings");
     expect(embeddingSource).toContain("input_type: input.input_type.as_deref()");
     expect(dockerfile).toContain("plugins/anthropic-chat");
@@ -341,11 +344,13 @@ describe("the supported self-hosted stack", () => {
     const workflow = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
 
     expect(manifest.capabilities).toEqual({ "email.send": 1 });
-    expect(manifest.permissions.network).toEqual(["api.resend.com"]);
+    // Its own API, and Braino's gateway when Braino hosts the instance.
+    expect(manifest.permissions.network).toEqual(["api.resend.com", "*.braino.dev"]);
     expect(manifest.configurationSchema.required).toEqual(["sender"]);
     expect(manifest.secretSchema.required).toEqual(["api_key"]);
     expect(source).toContain("https://api.resend.com/emails");
     expect(source).toContain('"authorization"');
+    expect(source).toContain("/v1/hosted/{instance}/resend/emails");
     expect(workflow).toContain("plugins/resend/Cargo.toml");
   });
 

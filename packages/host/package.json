@@ -1,6 +1,6 @@
 {
   "name": "@braino/host",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "type": "module",
   "description": "Postgres-backed workspace, collection, user, and template services.",
   "license": "MPL-2.0",
