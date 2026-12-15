@@ -7,10 +7,7 @@
     "embedding.embed": 1
   },
   "permissions": {
-    "network": [
-      "api.voyageai.com",
-      "*.braino.dev"
-    ]
+    "network": ["api.voyageai.com", "*.braino.dev"]
   },
   "configurationSchema": {
     "type": "object",
@@ -18,11 +15,7 @@
       "model": {
         "type": "string",
         "default": "voyage-4",
-        "examples": [
-          "voyage-4",
-          "voyage-4-large",
-          "voyage-4-lite"
-        ]
+        "examples": ["voyage-4", "voyage-4-large", "voyage-4-lite"]
       },
       "gateway_url": {
         "type": "string",
@@ -43,9 +36,7 @@
         "type": "string"
       }
     },
-    "required": [
-      "api_key"
-    ],
+    "required": ["api_key"],
     "additionalProperties": false
   }
 }

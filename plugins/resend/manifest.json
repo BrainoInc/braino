@@ -7,10 +7,7 @@
     "email.send": 1
   },
   "permissions": {
-    "network": [
-      "api.resend.com",
-      "*.braino.dev"
-    ]
+    "network": ["api.resend.com", "*.braino.dev"]
   },
   "configurationSchema": {
     "type": "object",
@@ -18,9 +15,7 @@
       "sender": {
         "type": "string",
         "title": "From",
-        "examples": [
-          "Braino <hello@example.com>"
-        ]
+        "examples": ["Braino <hello@example.com>"]
       },
       "gateway_url": {
         "type": "string",
@@ -32,9 +27,7 @@
         "title": "Hosted instance id"
       }
     },
-    "required": [
-      "sender"
-    ],
+    "required": ["sender"],
     "additionalProperties": false
   },
   "secretSchema": {
@@ -45,9 +38,7 @@
         "title": "Resend API key"
       }
     },
-    "required": [
-      "api_key"
-    ],
+    "required": ["api_key"],
     "additionalProperties": false
   }
 }
