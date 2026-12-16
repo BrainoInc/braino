@@ -110,6 +110,41 @@ setup_status=$(curl --silent --show-error -o "$runtime/setup-response" -w '%{htt
   --data-urlencode 'password=conformance-owner-password')
 [[ "$setup_status" == "302" || "$setup_status" == "303" ]]
 
+# Two-factor sign-in (decision_01M9ZGPJ63P6Z2W25G513750AW): the owner sets up a
+# second factor before any other page. The password just chosen still counts,
+# so a code from the authenticator app the page offers is all it takes.
+factor_gate=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/")
+[[ "$factor_gate" == "302 $origin/secure-account?next=%2F" ]]
+curl --fail --silent --show-error -b "$cookies" -c "$cookies" \
+  "$origin/secure-account?change=authenticator&next=%2F" >"$runtime/secure-account.html"
+totp_code=$(node -e '
+  const crypto = require("node:crypto");
+  const html = require("node:fs").readFileSync(process.argv[1], "utf8");
+  const key = /<code[^>]*>([A-Z2-7 ]{20,})<\/code>/.exec(html)?.[1]?.replace(/ /g, "");
+  if (!key) process.exit(1);
+  let bits = "";
+  for (const c of key) bits += "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0");
+  const secret = Buffer.from(bits.match(/.{8}/g).map((b) => Number.parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = crypto.createHmac("sha1", secret).update(counter).digest();
+  const n = (mac.readUInt32BE(mac[mac.length - 1] & 15) & 0x7fffffff) % 1000000;
+  process.stdout.write(String(n).padStart(6, "0"));
+' "$runtime/secure-account.html")
+factor_status=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" -c "$cookies" -X POST "$origin/secure-account" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'change=authenticator' \
+  --data-urlencode 'next=/' \
+  --data-urlencode "code=$totp_code")
+[[ "$factor_status" == "302 $origin/recovery-codes" ]]
+curl --fail --silent --show-error -b "$cookies" "$origin/recovery-codes" >"$runtime/recovery-codes.html"
+grep -q 'Save your recovery codes' "$runtime/recovery-codes.html"
+codes_saved=$(curl --silent --show-error -o /dev/null -w '%{http_code}' \
+  -b "$cookies" -c "$cookies" -X POST "$origin/recovery-codes")
+[[ "$codes_saved" == "302" || "$codes_saved" == "303" ]]
+
 # A fresh workspace is sent to Defaults. The chat and embedding providers are
 # chosen and verified independently before Braino opens the workspace.
 model_gate=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
