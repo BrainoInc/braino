@@ -1,14 +1,36 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-const COOKIE_NAME = "braino_session";
-const SESSION_SECONDS = 60 * 60 * 24 * 30;
+// A person's sign-in rides on signed cookies, passes, each sealing who and
+// their account's stamp as it stood when it was set
+// (decision_01M64JV7YNX6WXPSS3QRBZBSP7, decision_01M9ZGQHTMAHMRWWKJAF2JNMKE): a pass counts only while the stamp is
+// still the account's, so a new password or second factor, or one removed,
+// ends every pass made before it.
+//
+// - session: signs the person in, for 30 days.
+// - password: this browser just took their password, and /sign-in/confirm asks
+//   for their second factor, for 10 minutes.
+// - device: they had Braino remember this browser, so their password alone
+//   signs them in on it, for 60 days.
+//
+// Each pass names its purpose, and none is read as another: a password pass
+// copied into the session cookie signs no one in. A session sealed before
+// passes named one (they had no purpose) still counts as a session, so nobody
+// is signed out by the upgrade (decision_01M644G6E43RGT50NFWW92CM08).
+const PASSES = {
+  session: { cookie: "braino_session", seconds: 60 * 60 * 24 * 30 },
+  password: { cookie: "braino_sign_in", seconds: 60 * 10 },
+  device: { cookie: "braino_device", seconds: 60 * 60 * 24 * 60 },
+} as const;
+
+export type PassKind = keyof typeof PASSES;
 
 interface SessionEnvironment {
   DOCO_ENCRYPTION_KEY?: string;
   BRAINO_PUBLIC_HOST?: string;
 }
 
-interface SessionPayload {
+interface PassPayload {
+  purpose?: PassKind;
   sub: string;
   stamp: string;
   exp: number;
@@ -35,45 +57,81 @@ function secure(env: SessionEnvironment): boolean {
   return env.BRAINO_PUBLIC_HOST?.trim().startsWith("https://") ?? false;
 }
 
+/** The attributes every cookie this app sets for sign-in carries. */
+export function cookieAttributes(env: SessionEnvironment = process.env): string {
+  return ["Path=/", "HttpOnly", "SameSite=Lax", ...(secure(env) ? ["Secure"] : [])].join("; ");
+}
+
+/** The Set-Cookie value of the `kind` pass for `identity`. */
+export function createPassCookie(
+  kind: PassKind,
+  identity: SessionIdentity,
+  env: SessionEnvironment = process.env,
+  now = new Date(),
+): string {
+  const { cookie, seconds } = PASSES[kind];
+  const data: PassPayload = {
+    purpose: kind,
+    sub: identity.userId,
+    stamp: identity.stamp,
+    exp: Math.floor(now.getTime() / 1000) + seconds,
+  };
+  const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
+  return `${cookie}=${payload}.${signature(payload, env)}; ${cookieAttributes(env)}; Max-Age=${seconds}`;
+}
+
+export function clearPassCookie(kind: PassKind, env: SessionEnvironment = process.env): string {
+  return `${PASSES[kind].cookie}=; ${cookieAttributes(env)}; Max-Age=0`;
+}
+
+export function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [found, ...value] = part.trim().split("=");
+    if (found === name) return value.join("=") || null;
+  }
+  return null;
+}
+
+/**
+ * The `kind` pass the request carries, or null when it carries none, a forged,
+ * tampered or expired one, or one sealed for another purpose. Whether its
+ * stamp is still the account's is the caller's to say.
+ */
+export function readPass(
+  request: Request,
+  kind: PassKind,
+  env: SessionEnvironment = process.env,
+  now = new Date(),
+): SessionIdentity | null {
+  try {
+    const value = readCookie(request, PASSES[kind].cookie);
+    if (!value) return null;
+    const [payload, supplied] = value.split(".");
+    if (!payload || !supplied) return null;
+    const expected = Buffer.from(signature(payload, env));
+    const actual = Buffer.from(supplied);
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as PassPayload;
+    // Sessions from before passes named their purpose have none.
+    if ((parsed.purpose ?? "session") !== kind) return null;
+    if (!parsed.sub || !parsed.stamp || !Number.isFinite(parsed.exp)) return null;
+    if (parsed.exp <= Math.floor(now.getTime() / 1000)) return null;
+    return { userId: parsed.sub, stamp: parsed.stamp };
+  } catch {
+    return null;
+  }
+}
+
 export function createSessionCookie(
   identity: SessionIdentity,
   env: SessionEnvironment = process.env,
   now = new Date(),
 ): string {
-  const data: SessionPayload = {
-    sub: identity.userId,
-    stamp: identity.stamp,
-    exp: Math.floor(now.getTime() / 1000) + SESSION_SECONDS,
-  };
-  const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
-  const value = `${payload}.${signature(payload, env)}`;
-  return [
-    `${COOKIE_NAME}=${value}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${SESSION_SECONDS}`,
-    ...(secure(env) ? ["Secure"] : []),
-  ].join("; ");
+  return createPassCookie("session", identity, env, now);
 }
 
 export function clearSessionCookie(env: SessionEnvironment = process.env): string {
-  return [
-    `${COOKIE_NAME}=`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    "Max-Age=0",
-    ...(secure(env) ? ["Secure"] : []),
-  ].join("; ");
-}
-
-function cookieValue(request: Request): string | null {
-  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name === COOKIE_NAME) return value.join("=") || null;
-  }
-  return null;
+  return clearPassCookie("session", env);
 }
 
 export function readSessionIdentity(
@@ -81,19 +139,5 @@ export function readSessionIdentity(
   env: SessionEnvironment = process.env,
   now = new Date(),
 ): SessionIdentity | null {
-  try {
-    const value = cookieValue(request);
-    if (!value) return null;
-    const [payload, supplied] = value.split(".");
-    if (!payload || !supplied) return null;
-    const expected = Buffer.from(signature(payload, env));
-    const actual = Buffer.from(supplied);
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessionPayload;
-    if (!parsed.sub || !parsed.stamp || !Number.isFinite(parsed.exp)) return null;
-    if (parsed.exp <= Math.floor(now.getTime() / 1000)) return null;
-    return { userId: parsed.sub, stamp: parsed.stamp };
-  } catch {
-    return null;
-  }
+  return readPass(request, "session", env, now);
 }

@@ -3,14 +3,14 @@ import { AccountLinkError, consumePasswordResetLink, getPasswordResetLink } from
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { NarrowPageMain } from "@braino/ui";
-import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, Link, useActionData, useLoaderData } from "react-router";
 import { hashPassword, passwordError } from "~/lib/password.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
-import { createSessionCookie } from "~/lib/session.server";
+import { accountById, afterPassword } from "~/lib/second-factor.server";
 import { requestTranslator } from "~/locales/catalog";
 
 function rawText(form: FormData, name: string): string {
@@ -53,14 +53,12 @@ export async function action({
         passwordHash,
       }),
     );
-    return redirect("/", {
-      headers: {
-        "Set-Cookie": createSessionCookie({
-          userId: reset.user.id,
-          stamp: reset.user.stamp,
-        }),
-      },
-    });
+    // An emailed link proves only the inbox, so it replaces the password and
+    // never the second factor, which still confirms the sign-in
+    // (decision_01M64JV7YNX6WXPSS3QRBZBSP7).
+    const account = await accountById(reset.user.id);
+    if (!account) return { error: t("This account link is invalid or has expired.") };
+    return afterPassword(request, account, "/");
   } catch (error) {
     if (error instanceof AccountLinkError) return { error: t(error.message) };
     throw error;

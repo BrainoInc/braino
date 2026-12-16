@@ -3,14 +3,14 @@ import { AccountLinkError, acceptWorkspaceInvitation, getWorkspaceInvitation } f
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { NarrowPageMain } from "@braino/ui";
-import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, Link, useActionData, useLoaderData } from "react-router";
 import { hashPassword, passwordError } from "~/lib/password.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
-import { createSessionCookie } from "~/lib/session.server";
+import { signedIn } from "~/lib/second-factor.server";
 import { requestTranslator } from "~/locales/catalog";
 
 function rawText(form: FormData, name: string): string {
@@ -59,14 +59,9 @@ export async function action({
         passwordHash,
       }),
     );
-    return redirect("/", {
-      headers: {
-        "Set-Cookie": createSessionCookie({
-          userId: accepted.user.id,
-          stamp: accepted.user.stamp,
-        }),
-      },
-    });
+    // The new member sets up a second factor next, without typing the password
+    // just chosen again (decision_01M644G6E43RGT50NFWW92CM08).
+    return signedIn(accepted.user.id, "/", { passwordGiven: true });
   } catch (error) {
     if (error instanceof AccountLinkError) return { error: t(error.message) };
     throw error;

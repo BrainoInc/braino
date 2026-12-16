@@ -17,6 +17,7 @@ import {
   Scripts,
   ScrollRestoration,
   isRouteErrorResponse,
+  redirect,
   useLoaderData,
   useRouteError,
   useRouteLoaderData,
@@ -38,6 +39,15 @@ interface RootData {
   theme: Theme;
 }
 
+/**
+ * The pages someone signed in without a second factor may still open; every
+ * other page sends them to /secure-account first, to come back after
+ * (decision_01M644G6E43RGT50NFWW92CM08). Signing out posts to /, whose action
+ * runs before this loader. Resource routes (the API, MCP, webhooks) never run
+ * it, so agents and integrations keep answering.
+ */
+export const UNSECURED_PAGES = ["/secure-account", "/recovery-codes", "/sign-in/confirm"];
+
 export async function loader({ request }: { request: Request }): Promise<RootData> {
   const locale = localeFromRequest(request);
   const theme = themeFromCookies(request.headers.get("cookie"));
@@ -47,6 +57,10 @@ export async function loader({ request }: { request: Request }): Promise<RootDat
     return { locale, theme, initialized: false, user: null, isOwner: false, modelsReady: false };
   }
   const user = await getCurrentUser(request);
+  const url = new URL(request.url);
+  if (user && !user.hasSecondFactor && !UNSECURED_PAGES.includes(url.pathname)) {
+    throw redirect(`/secure-account?next=${encodeURIComponent(`${url.pathname}${url.search}`)}`);
+  }
   const modelsReady = (
     await withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id))
   ).ready;

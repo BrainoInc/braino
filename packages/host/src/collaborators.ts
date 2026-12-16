@@ -174,3 +174,46 @@ export async function removeWorkspaceCollaborator(
     throw error;
   }
 }
+
+/**
+ * Clear a collaborator's passkeys, authenticator app and recovery codes, for
+ * someone who lost every second factor, and end their sessions and remembered
+ * devices. Only an owner may, never on their own account: their next sign-in
+ * with their password sets up a new second factor before anything else
+ * (decision_01M644G6E43RGT50NFWW92CM08, decision_01M9ZGQHTMAHMRWWKJAF2JNMKE). An instance may have no way to send
+ * email, so this, and not an emailed link, is how a lost second factor is
+ * replaced.
+ */
+export async function resetCollaboratorSecondFactor(
+  client: PoolClient,
+  input: { workspaceId: string; actorId: string; userId: string },
+): Promise<void> {
+  if (input.actorId === input.userId) {
+    throw new WorkspaceAccessError(
+      "Ask another owner to reset your own second factor.",
+      "cannot_change_own_access",
+      409,
+    );
+  }
+  await client.query("BEGIN");
+  try {
+    await requireWorkspaceOwner(client, input.workspaceId, input.actorId);
+    const member = await client.query(
+      "SELECT 1 FROM workspace_users WHERE workspace_id = $1 AND user_id = $2",
+      [input.workspaceId, input.userId],
+    );
+    if (!member.rows[0]) {
+      throw new WorkspaceAccessError("Collaborator not found.", "collaborator_not_found", 404);
+    }
+    await client.query("DELETE FROM passkeys WHERE user_id = $1", [input.userId]);
+    await client.query("DELETE FROM authenticator_apps WHERE user_id = $1", [input.userId]);
+    await client.query(
+      "UPDATE users SET stamp = gen_random_uuid()::text, updated_at = now() WHERE id = $1",
+      [input.userId],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}

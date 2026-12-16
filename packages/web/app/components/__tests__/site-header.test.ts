@@ -22,6 +22,7 @@ const user = {
   email: "alice@example.com",
   username: "alice",
   name: "Alice Rojas",
+  hasSecondFactor: true,
 };
 
 function render(path = "/", isOwner = true): string {
@@ -43,7 +44,7 @@ describe("SiteHeader", () => {
     expect(markup).toMatch(/<a[^>]*href="\/extensions"[^>]*>Extensions<\/a>/);
     expect(markup).toMatch(/<a[^>]*href="\/admin"[^>]*>Admin<\/a>/);
     expect(markup).toMatch(
-      /<a[^>]*class="[^"]*neu-button[^"]*max-w-48 truncate[^"]*"[^>]*href="\/collaborators"[^>]*>Alice Rojas<\/a>/,
+      /<a[^>]*class="[^"]*neu-button[^"]*max-w-48 truncate[^"]*"[^>]*href="\/secure-account"[^>]*>Alice Rojas<\/a>/,
     );
     expect(markup).not.toContain("@alice");
     expect(markup).toContain(">Sign out</button>");

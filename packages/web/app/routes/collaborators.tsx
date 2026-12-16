@@ -8,6 +8,7 @@ import {
   listWorkspaceCollaborators,
   listWorkspaceInvitations,
   removeWorkspaceCollaborator,
+  resetCollaboratorSecondFactor,
   resolveWorkspaceEmailPlugin,
   revokeWorkspaceInvitation,
   updateWorkspaceCollaborator,
@@ -182,6 +183,14 @@ export async function action({ request }: { request: Request }): Promise<Respons
           userId: text(form, "user_id"),
         }),
       );
+    } else if (intent === "reset_second_factor") {
+      await withClient((client) =>
+        resetCollaboratorSecondFactor(client, {
+          workspaceId: state.workspace.id,
+          actorId: user.id,
+          userId: text(form, "user_id"),
+        }),
+      );
     } else {
       return { error: t("Unknown collaborator action.") };
     }
@@ -318,6 +327,17 @@ export default function Collaborators() {
                     <RoleSelect value={person.role} />
                     <WriteTypeSelect selected={person.write_types} />
                     <div className="flex items-end gap-2 sm:col-span-2 sm:justify-end">
+                      <button
+                        type="submit"
+                        name="intent"
+                        value="reset_second_factor"
+                        title={t(
+                          "For someone who lost their passkeys and authenticator app: they set up a new one the next time they sign in with their password.",
+                        )}
+                        className="neu-button rounded-md px-3 py-2 text-xs font-semibold"
+                      >
+                        {t("Reset second factor")}
+                      </button>
                       <button
                         type="submit"
                         name="intent"
