@@ -104,7 +104,8 @@ function NavButtons({
         </>
       ) : null}
       <NavLink
-        to="/collaborators"
+        to="/secure-account"
+        title={t("Passkeys and authenticator app")}
         className={cn(navButtonClass, "max-w-48 truncate")}
         onClick={onNavigate}
       >

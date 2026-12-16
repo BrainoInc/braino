@@ -6,6 +6,9 @@ export interface CurrentUser {
   email: string;
   username: string;
   name: string;
+  /** Whether they have a passkey or an authenticator app yet; without one,
+   *  the root sends them to /secure-account (decision_01M644G6E43RGT50NFWW92CM08). */
+  hasSecondFactor: boolean;
 }
 
 export async function getCurrentUser(request: Request): Promise<CurrentUser | null> {
@@ -13,7 +16,10 @@ export async function getCurrentUser(request: Request): Promise<CurrentUser | nu
   if (!identity) return null;
   return withClient(async (client) => {
     const result = await client.query<CurrentUser>(
-      `SELECT id, email, username, coalesce(name, username) AS name
+      `SELECT id, email, username, coalesce(name, username) AS name,
+              (EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = users.id) OR
+               EXISTS (SELECT 1 FROM authenticator_apps a WHERE a.user_id = users.id))
+                AS "hasSecondFactor"
          FROM users
         WHERE id = $1 AND stamp = $2 AND deactivated_at IS NULL`,
       [identity.userId, identity.stamp],

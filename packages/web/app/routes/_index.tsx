@@ -25,7 +25,8 @@ import {
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
 import { safeReturnPath } from "~/lib/safe-return-path";
-import { clearSessionCookie, createSessionCookie } from "~/lib/session.server";
+import { accountById, afterPassword, signedIn } from "~/lib/second-factor.server";
+import { clearSessionCookie } from "~/lib/session.server";
 import { type SetupLink, readSetupLink } from "~/lib/setup-link";
 import { setupTokenError } from "~/lib/setup-token.server";
 import { passwordAttemptBuckets } from "~/lib/sign-in.server";
@@ -174,14 +175,9 @@ export async function action({ request }: { request: Request }) {
       );
       // A deployment that names its models has them in use before the owner's first page.
       await applyManagedModels({ now: true });
-      return redirect("/", {
-        headers: {
-          "Set-Cookie": createSessionCookie({
-            userId: initialized.owner.id,
-            stamp: initialized.owner.stamp,
-          }),
-        },
-      });
+      // Signed in with the password just chosen, which the root then holds at
+      // /secure-account until the owner sets up a second factor.
+      return signedIn(initialized.owner.id, "/", { passwordGiven: true });
     } catch (caught) {
       return formError(caught instanceof Error ? t(caught.message) : t("Setup failed."));
     }
@@ -220,14 +216,11 @@ export async function action({ request }: { request: Request }) {
       return formError(t("Email or password is incorrect."));
     }
     await withClient((client) => clearPasswordSignInAttempts(client, attemptBuckets));
-    return redirect(safeReturnPath(text(form, "next")), {
-      headers: {
-        "Set-Cookie": createSessionCookie({
-          userId: signIn.account.id,
-          stamp: signIn.account.stamp,
-        }),
-      },
-    });
+    // The first of two steps (decision_01M64JTHX33N5YJG802NW7Q0YD): the second
+    // factor comes next, on a remembered device not at all.
+    const account = await accountById(signIn.account.id);
+    if (!account) return formError(t("Email or password is incorrect."));
+    return afterPassword(request, account, safeReturnPath(text(form, "next")));
   }
 
   return formError(t("Unknown action."));

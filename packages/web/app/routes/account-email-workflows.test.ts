@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   acceptWorkspaceInvitation: vi.fn(),
+  accountById: vi.fn(),
+  afterPassword: vi.fn(),
   consumePasswordResetLink: vi.fn(),
   createPasswordResetLink: vi.fn(),
   createWorkspaceInvitation: vi.fn(),
@@ -43,8 +45,17 @@ vi.mock("~/lib/password.server", () => ({
   hashPassword: mocks.hashPassword,
   passwordError: mocks.passwordError,
 }));
-vi.mock("~/lib/session.server", () => ({
-  createSessionCookie: ({ userId }: { userId: string }) => `braino_session=${userId}; Path=/`,
+vi.mock("~/lib/second-factor.server", () => ({
+  accountById: mocks.accountById,
+  afterPassword: mocks.afterPassword,
+  signedIn: async (userId: string, next: string, options: { passwordGiven?: boolean }) =>
+    new Response(null, {
+      status: 302,
+      headers: {
+        Location: next,
+        "Set-Cookie": `braino_session=${userId}; Path=/${options.passwordGiven ? ", braino_sign_in=given" : ""}`,
+      },
+    }),
 }));
 vi.mock("~/locales/catalog", () => ({
   metaTranslator: () => (value: string) => value,
@@ -199,14 +210,29 @@ describe("password recovery", () => {
       {},
       expect.objectContaining({ token: "invite-secret", passwordHash: "scrypt$new$key" }),
     );
+    // Signed in with the password just chosen, which the second factor's setup
+    // doesn't ask for again.
     expect((response as Response).headers.get("set-cookie")).toContain("user_writer");
+    expect((response as Response).headers.get("set-cookie")).toContain("braino_sign_in=given");
   });
 
-  it("resets the password, revokes old sessions, and signs in the account", async () => {
+  it("resets the password, then asks for the second factor as signing in does", async () => {
     mocks.consumePasswordResetLink.mockResolvedValue({
       workspaceId: "workspace_meta",
       user: { id: "user_owner", email: "owner@example.com", stamp: "reset-stamp" },
     });
+    const account = {
+      id: "user_owner",
+      email: "owner@example.com",
+      stamp: "reset-stamp",
+      passwordHash: "scrypt$new$key",
+      hasPasskey: true,
+      hasAuthenticator: false,
+    };
+    mocks.accountById.mockResolvedValue(account);
+    mocks.afterPassword.mockResolvedValue(
+      new Response(null, { status: 302, headers: { Location: "/sign-in/confirm" } }),
+    );
     const response = await resetPasswordAction({
       request: post("https://meta.braino.dev/reset-password/reset-secret", {
         password: "a sufficiently long replacement",
@@ -218,6 +244,8 @@ describe("password recovery", () => {
       {},
       expect.objectContaining({ token: "reset-secret", passwordHash: "scrypt$new$key" }),
     );
-    expect((response as Response).headers.get("set-cookie")).toContain("user_owner");
+    // An emailed link proves only the inbox: it never stands in for the second factor.
+    expect(mocks.afterPassword).toHaveBeenCalledWith(expect.any(Request), account, "/");
+    expect((response as Response).headers.get("location")).toBe("/sign-in/confirm");
   });
 });

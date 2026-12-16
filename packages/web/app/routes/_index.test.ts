@@ -45,6 +45,15 @@ vi.mock("~/lib/session.server", () => ({
   clearSessionCookie: mocks.clearSessionCookie,
   createSessionCookie: () => "braino_session=test; Path=/",
 }));
+vi.mock("~/lib/second-factor.server", () => ({
+  accountById: vi.fn(),
+  afterPassword: vi.fn(),
+  signedIn: async (_userId: string, next: string) =>
+    new Response(null, {
+      status: 302,
+      headers: { Location: next, "Set-Cookie": "braino_session=test; Path=/" },
+    }),
+}));
 vi.mock("~/lib/setup-token.server", () => ({ setupTokenError: mocks.setupTokenError }));
 vi.mock("~/lib/sign-in.server", () => ({ passwordAttemptBuckets: vi.fn() }));
 

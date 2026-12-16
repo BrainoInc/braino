@@ -44,6 +44,46 @@ restore succeeds. If the archive's `.env` differs from the local file, restore
 refuses to continue. Review both files, then use `--force` to replace the local
 configuration; the previous file is retained as `.env.before-restore.<time>`.
 
+## Sign-in and second factors
+
+Everyone signs in with their email and password, then a second factor on a page
+of its own: a passkey, a code from an authenticator app, or one of the ten
+one-use recovery codes that setting up the app gives. A device someone asks
+Braino to remember skips the second step for 60 days. Two-factor sign-in is
+always on, with no setting to turn it off; an account without a second factor
+sets one up right after signing in, before any other page.
+
+Passkeys belong to this instance's domain: `BRAINO_PUBLIC_HOST` when it is
+set, otherwise the host the browser used. Passkeys made for another instance,
+or for Hosted Braino, never work here, and changing `BRAINO_PUBLIC_HOST` to a
+new domain stops every existing passkey. People then sign in with their
+authenticator app or a recovery code, or an owner resets their second factor.
+
+A lost second factor never waits on email, which an instance may not send:
+
+- Someone with an authenticator app signs in with a recovery code.
+- An owner chooses **Reset second factor** for that person on
+  **Collaborators**. It removes their passkeys, authenticator app and recovery
+  codes and signs them out; their password then signs them in, and they set up
+  a new second factor before anything else.
+- An owner can't reset their own. When the only owner has lost theirs, the
+  operator resets it in the database, then the owner signs in with their
+  password and sets up a new one:
+
+```sh
+docker compose exec postgres psql -U braino -d braino -v email=owner@example.com <<'SQL'
+BEGIN;
+DELETE FROM passkeys WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower(:'email'));
+DELETE FROM authenticator_apps WHERE user_id = (SELECT id FROM users WHERE lower(email) = lower(:'email'));
+UPDATE users SET stamp = gen_random_uuid()::text, updated_at = now() WHERE lower(email) = lower(:'email');
+COMMIT;
+SQL
+```
+
+The password reset link that `/forgot-password` emails, when the workspace has
+an email provider, replaces the password only: the second factor still
+confirms the sign-in.
+
 ## Upgrade
 
 Set `BRAINO_IMAGE`, `BRAINO_CODELINKER_IMAGE`, and `BRAINO_PLUGIN_HOST_IMAGE` in `.env` to the exact,
