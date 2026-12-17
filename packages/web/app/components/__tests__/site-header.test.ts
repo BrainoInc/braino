@@ -40,7 +40,7 @@ describe("SiteHeader", () => {
     expect(markup).toContain("Private beta test");
     expect(markup).toMatch(/<a[^>]*href="\/"[^>]*>Workspace<\/a>/);
     expect(markup).toMatch(/<a[^>]*href="\/collaborators"[^>]*>Collaborators<\/a>/);
-    expect(markup).toMatch(/<a[^>]*href="\/mcp-tokens"[^>]*>Agent access<\/a>/);
+    expect(markup).toMatch(/<a[^>]*href="\/agents\/connect"[^>]*>Agent access<\/a>/);
     expect(markup).toMatch(/<a[^>]*href="\/extensions"[^>]*>Extensions<\/a>/);
     expect(markup).toMatch(/<a[^>]*href="\/admin"[^>]*>Admin<\/a>/);
     expect(markup).toMatch(

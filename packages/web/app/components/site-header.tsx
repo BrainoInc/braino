@@ -90,7 +90,7 @@ function NavButtons({
       <NavLink to="/collaborators" className={navLinkClass} onClick={onNavigate}>
         {t("Collaborators")}
       </NavLink>
-      <NavLink to="/mcp-tokens" className={navLinkClass} onClick={onNavigate}>
+      <NavLink to="/agents/connect" className={navLinkClass} onClick={onNavigate}>
         {t("Agent access")}
       </NavLink>
       {isOwner ? (
