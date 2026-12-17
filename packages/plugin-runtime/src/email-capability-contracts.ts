@@ -14,7 +14,17 @@ export interface EmailMessage {
   text?: string;
   html?: string;
   replyTo?: readonly string[];
+  /**
+   * Extra headers, only the list-unsubscribe pair (RFC 2369, RFC 8058) that
+   * lets a mail client unsubscribe its reader in one click. A provider that
+   * can't set headers sends the message without them.
+   */
+  headers?: Readonly<Partial<Record<EmailHeaderName, string>>>;
 }
+
+/** The headers a plugin may be asked to set. */
+export const EMAIL_HEADER_NAMES = ["List-Unsubscribe", "List-Unsubscribe-Post"] as const;
+export type EmailHeaderName = (typeof EMAIL_HEADER_NAMES)[number];
 
 export interface EmailSendResponse {
   externalId: string;
@@ -88,21 +98,42 @@ function optionalBody(value: unknown, label: string): string | undefined {
   return value;
 }
 
+function optionalHeaders(value: unknown): EmailMessage["headers"] {
+  if (value === undefined) return undefined;
+  const headers = object(value, "Email headers", "input");
+  const result: Partial<Record<EmailHeaderName, string>> = {};
+  for (const [name, header] of Object.entries(headers)) {
+    const known = EMAIL_HEADER_NAMES.find((allowed) => allowed === name);
+    if (!known) throw new PluginContractError("Email headers are invalid.", "input");
+    if (typeof header !== "string" || !header.trim() || header.length > 2_000) {
+      throw new PluginContractError("Email headers are invalid.", "input");
+    }
+    // No line breaks: a header value must never start another header.
+    if (/[\r\n]/.test(header)) {
+      throw new PluginContractError("Email headers are invalid.", "input");
+    }
+    result[known] = header;
+  }
+  return result;
+}
+
 function parseSendInput(value: unknown): EmailMessage {
   const input = object(value, "Email input", "input");
-  exactKeys(input, ["to", "subject", "text", "html", "replyTo"], "Email input", "input");
+  exactKeys(input, ["to", "subject", "text", "html", "replyTo", "headers"], "Email input", "input");
   const bodyText = optionalBody(input.text, "Email text");
   const html = optionalBody(input.html, "Email HTML");
   if (!bodyText && !html) {
     throw new PluginContractError("Email must contain text or HTML.", "input");
   }
   const replyTo = optionalAddresses(input.replyTo);
+  const headers = optionalHeaders(input.headers);
   return {
     to: addresses(input.to, "Email to"),
     subject: text(input.subject, "Email subject", "input"),
     ...(bodyText ? { text: bodyText } : {}),
     ...(html ? { html } : {}),
     ...(replyTo ? { replyTo } : {}),
+    ...(headers ? { headers } : {}),
   };
 }
 

@@ -12,9 +12,12 @@ import {
   publishTimesEdition,
   rankTimesCandidates,
   rankTimesCandidatesWithChat,
+  readTimesSubscriptionToken,
   renderTimesEmail,
   renderTimesTeamChat,
+  setTimesSubscription,
   timesPeriodStart,
+  timesSubscriptionToken,
 } from "../times.js";
 
 let db: PGlite;
@@ -485,9 +488,25 @@ describe("Braino Times", () => {
       subject: "The Acme Times · Thursday, November 12, 2026",
       text: expect.stringContaining("https://braino.example/times/2026-11-12"),
       html: expect.stringMatching(
-        /supported-color-schemes.*prefers-color-scheme:dark.*class="groove".*masthead\.png\?t=.*class="key"/s,
+        /supported-color-schemes.*prefers-color-scheme:dark.*class="groove".*masthead\.png\?t=.*class="key".*Switch to weekly.*Unsubscribe/s,
       ),
+      headers: {
+        "List-Unsubscribe": expect.stringMatching(
+          /^<https:\/\/braino\.example\/digest\/unsubscribe\?t=.+>$/,
+        ),
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
     });
+    // The member's own link names their membership, and only theirs.
+    const sent = emailSend.mock.calls[0]?.[0] as { headers: Record<string, string> };
+    const token = new URL(sent.headers["List-Unsubscribe"].slice(1, -1)).searchParams.get("t");
+    expect(readTimesSubscriptionToken(token ?? "", input.encryptionKey)).toEqual({
+      workspaceId: initialized.workspace.id,
+      userId: initialized.owner.id,
+    });
+    expect(
+      readTimesSubscriptionToken(token ?? "", "another-key-with-more-than-thirty-two-chars"),
+    ).toBeNull();
     // The paper goes to #braino, Señor Braino's channel, as on hosted Braino.
     expect(teamChatConnect).toHaveBeenCalledWith({ introductionChannel: "braino" });
     expect(teamChatSend).toHaveBeenCalledTimes(1);
@@ -513,6 +532,33 @@ describe("Braino Times", () => {
       { transport: "email", recipient: initialized.owner.id, external_id: "email_1" },
       { transport: "team_chat", recipient: "braino", external_id: "message_1" },
     ]);
+  });
+
+  it("switches a member between daily, weekly and off from their link", async () => {
+    const initialized = await initializedWorkspace();
+    const key = "times-test-key-with-more-than-thirty-two-characters";
+    const member = { workspaceId: initialized.workspace.id, userId: initialized.owner.id };
+    const read = readTimesSubscriptionToken(timesSubscriptionToken(member, key), key);
+    expect(read).toEqual(member);
+    // A masthead token can't stand in for a subscription token.
+    expect(readTimesSubscriptionToken("not-a-token", key)).toBeNull();
+
+    await expect(setTimesSubscription(client(), { ...member, setting: "weekly" })).resolves.toEqual(
+      { workspaceHandle: "acme", title: "The Acme Times" },
+    );
+    const digest = async () =>
+      (
+        await db.query<{ digest: string }>(
+          "SELECT digest FROM workspace_users WHERE workspace_id = $1 AND user_id = $2",
+          [member.workspaceId, member.userId],
+        )
+      ).rows[0]?.digest;
+    expect(await digest()).toBe("weekly");
+    await setTimesSubscription(client(), { ...member, setting: "off" });
+    expect(await digest()).toBe("off");
+    await expect(
+      setTimesSubscription(client(), { ...member, userId: "user_gone", setting: "daily" }),
+    ).resolves.toBeNull();
   });
 
   it("retries a failed destination without resending successful ones", async () => {
