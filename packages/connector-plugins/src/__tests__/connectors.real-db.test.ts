@@ -4,6 +4,7 @@ import {
   createCollectionInWorkspace,
   initializeSingleWorkspace,
   listConnectorConnections,
+  listConnectorConnectionsDue,
   syncConnectorConnection,
 } from "@braino/host";
 import type { PGlite } from "@electric-sql/pglite";
@@ -246,6 +247,48 @@ describe("self-hosted connectors", () => {
       "SELECT lifecycle FROM nodes WHERE prose LIKE '%Launch moved to Tuesday%'",
     );
     expect(retired.rows).toEqual([{ lifecycle: "retired" }]);
+  });
+
+  it("lists a connector for the scheduler's re-sync until a sync brings it up to date", async () => {
+    const setup = await fixture();
+    const state: SlackState = { edited: false, includeAnnouncement: false };
+    const connection = await connectConnector(scope, {
+      workspaceId: setup.workspace.id,
+      userId: setup.owner.id,
+      credential: accessToken,
+      encryptionKey,
+      adapter: slackConnector,
+      fetcher: fakeSlack(state),
+    });
+    await db.query("UPDATE connector_connections SET last_synced_at = NULL WHERE id = $1", [
+      connection.id,
+    ]);
+    const due = (staleBefore: Date) =>
+      listConnectorConnectionsDue(client(), { workspaceId: setup.workspace.id, staleBefore });
+
+    expect(await due(new Date())).toEqual([{ id: connection.id, provider: "slack" }]);
+    await syncConnectorConnection(scope, {
+      connectionId: connection.id,
+      encryptionKey,
+      adapter: slackConnector,
+      fetcher: fakeSlack(state),
+    });
+    expect(await due(new Date(Date.now() - 60 * 60_000))).toEqual([]);
+    expect(await due(new Date(Date.now() + 1_000))).toEqual([
+      { id: connection.id, provider: "slack" },
+    ]);
+
+    // A sync that is running isn't started again; a deactivated one isn't synced.
+    await db.query(
+      "UPDATE connector_connections SET sync_token = 'running', sync_started_at = now() WHERE id = $1",
+      [connection.id],
+    );
+    expect(await due(new Date(Date.now() + 1_000))).toEqual([]);
+    await db.query(
+      "UPDATE connector_connections SET sync_token = NULL, active = false WHERE id = $1",
+      [connection.id],
+    );
+    expect(await due(new Date(Date.now() + 1_000))).toEqual([]);
   });
 
   it("reuses the workspace's canonical provider collection", async () => {

@@ -915,3 +915,26 @@ export async function runConnectorSync(
     throw error;
   }
 }
+
+/**
+ * The workspace's connectors the scheduler syncs again (ported from hosted
+ * Braino's mirror-sync crons): active built-in connectors with a credential,
+ * not synced since `staleBefore` and with no sync running. Plugin connectors
+ * sync through their grants (syncPluginCollection).
+ */
+export async function listConnectorConnectionsDue(
+  client: PoolClient,
+  input: { workspaceId: string; staleBefore: Date },
+): Promise<{ id: string; provider: string }[]> {
+  const found = await client.query<{ id: string; provider: string }>(
+    `SELECT id, provider FROM connector_connections
+      WHERE workspace_id = $1 AND active AND plugin_installation_id IS NULL
+        AND credential_sealed IS NOT NULL
+        AND (last_synced_at IS NULL OR last_synced_at < $2)
+        AND (sync_token IS NULL OR sync_started_at IS NULL
+             OR sync_started_at < now() - interval '30 minutes')
+      ORDER BY last_synced_at NULLS FIRST, id`,
+    [input.workspaceId, input.staleBefore],
+  );
+  return found.rows;
+}

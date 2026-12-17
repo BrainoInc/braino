@@ -392,6 +392,16 @@ describe("the supported self-hosted stack", () => {
     expect(scheduler).toContain("BRAINO_TEAM_CHAT_POLL_MS");
   });
 
+  it("syncs connectors again and sweeps collection relationships on a schedule", () => {
+    const scheduler = readFileSync(resolve(root, "runtime/scheduler.mjs"), "utf8");
+
+    expect(scheduler).toContain("listConnectorConnectionsDue");
+    expect(scheduler).toContain("syncConnectorConnection");
+    expect(scheduler).toContain("BRAINO_CONNECTOR_SYNC_MS");
+    expect(scheduler).toContain("configuredCollectionRelationshipModel()");
+    expect(scheduler).toContain("sweepCollectionRelationships");
+  });
+
   it("fails CI on high or critical dependency advisories", () => {
     const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
