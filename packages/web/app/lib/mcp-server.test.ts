@@ -37,7 +37,7 @@ describe("stateless MCP protocol", () => {
     expect(tools).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          name: "get_profile",
+          name: "braino_profile",
           _meta: expect.objectContaining({
             "openai/profile": true,
             securitySchemes: [{ type: "oauth2", scopes: ["braino:mcp"] }],
