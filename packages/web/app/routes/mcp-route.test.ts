@@ -25,7 +25,7 @@ describe("mixed-auth MCP transport", () => {
 
   it("challenges an anonymous tool call against only this instance", async () => {
     const response = await call("tools/call", {
-      name: "list_workspaces",
+      name: "braino_list_workspaces",
       arguments: {},
     });
     const body = (await response.json()) as {

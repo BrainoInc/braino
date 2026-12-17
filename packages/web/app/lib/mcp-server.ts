@@ -1,8 +1,10 @@
 import { recordQueryEvent, withClient, withTransaction } from "@braino/db";
 import {
+  DEFAULT_COLLECTION_TEMPLATES,
   MCP_OAUTH_SCOPE,
   type McpPrincipal,
   applyChangeset,
+  createCollectionInWorkspace,
   createWorkspaceBrief,
   hookAgent,
   recordBriefFeedback,
@@ -10,6 +12,7 @@ import {
   searchWorkspaceRecords,
   unbriefedHookNote,
 } from "@braino/host";
+import { NODE_CATALOG } from "@braino/shared";
 
 type RpcId = string | number | null;
 
@@ -23,9 +26,43 @@ interface RpcMessage {
 const OAUTH_SECURITY = [{ type: "oauth2", scopes: [MCP_OAUTH_SCOPE] }] as const;
 const AUTH_META = { securitySchemes: OAUTH_SECURITY } as const;
 
+// A tool's display title and behavior hints, as hosted Braino gives them
+// (BrainoInc/hosted-braino#2011, decision_01M9WZ62G2V5MN2VYDA6EAZNBE): MCP
+// 2025-11-25 reads the title at the top level, older clients from the
+// annotations, so both carry it. Every tool stays inside this instance's one
+// workspace, never an arbitrary web target.
+function hints(title: string, readOnlyHint: boolean, destructiveHint: boolean, idempotent = false) {
+  return {
+    title,
+    annotations: {
+      title,
+      readOnlyHint,
+      destructiveHint,
+      idempotentHint: readOnlyHint || idempotent,
+      openWorldHint: false,
+    },
+  };
+}
+const readOnly = (title: string) => hints(title, true, false);
+const additive = (title: string) => hints(title, false, false);
+const destructive = (title: string) => hints(title, false, true);
+
+/** The plural types hosted's braino_capture names, read as core's node types. */
+const NODE_TYPE_BY_SEGMENT = new Map<string, string>(
+  Object.values(NODE_CATALOG)
+    .filter((entry) => entry.capture === "generic")
+    .flatMap((entry) => [
+      [entry.segment, entry.type],
+      [entry.type, entry.type],
+    ]),
+);
+
+const TEMPLATE_NAMES = DEFAULT_COLLECTION_TEMPLATES.map((template) => template.name);
+
 const TOOLS = [
   {
-    name: "get_profile",
+    name: "braino_profile",
+    ...readOnly("Show connected profile"),
     description:
       "Return the signed-in Braino profile represented by this connection. Use it to identify the connected self-hosted instance and account.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -41,17 +78,36 @@ const TOOLS = [
       required: ["id"],
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     _meta: { ...AUTH_META, "openai/profile": true },
   },
   {
-    name: "list_workspaces",
-    description: "List the one workspace this Braino deployment serves.",
+    name: "braino_whoami",
+    ...readOnly("Show connection access"),
+    description:
+      "Who this connection acts as, the workspace it reaches with your role, every collection you can use there with your role in each, and the workspace's constitution.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: {
+          type: "string",
+          description: "The project's workspace handle (from .braino/workspace). Optional.",
+        },
+      },
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
+  {
+    name: "braino_list_workspaces",
+    ...readOnly("List workspaces"),
+    description:
+      "List the one workspace this Braino deployment serves, with your role in it and the Agents chats collection where a chat's Log goes (every member writes there, a reader too).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     _meta: AUTH_META,
   },
   {
     name: "braino_brief",
+    ...readOnly("Get a brief"),
     description:
       "Get binding rules, prior decisions, work in motion, and background before acting.",
     inputSchema: {
@@ -70,18 +126,8 @@ const TOOLS = [
     _meta: AUTH_META,
   },
   {
-    name: "braino_get",
-    description: "Read one workspace record by its full Braino id.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-      additionalProperties: false,
-    },
-    _meta: AUTH_META,
-  },
-  {
     name: "braino_search",
+    ...readOnly("Search records"),
     description:
       "Search workspace records deterministically without a model or embedding provider.",
     inputSchema: {
@@ -96,22 +142,8 @@ const TOOLS = [
     _meta: AUTH_META,
   },
   {
-    name: "braino_changeset",
-    description: "Apply one atomic, policy-checked changeset to a collection.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        collection_handle: { type: "string" },
-        operations: { type: "array", items: { type: "object" }, minItems: 1 },
-        reason: { type: "string" },
-      },
-      required: ["collection_handle", "operations"],
-      additionalProperties: false,
-    },
-    _meta: AUTH_META,
-  },
-  {
     name: "braino_feedback",
+    ...additive("Judge a result"),
     description: "Tell Braino whether a previous brief helped and, optionally, what was better.",
     inputSchema: {
       type: "object",
@@ -127,9 +159,144 @@ const TOOLS = [
     },
     _meta: AUTH_META,
   },
+  {
+    name: "braino_get",
+    ...readOnly("Read a record"),
+    description: "Read one workspace record by its full Braino id.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
+  {
+    name: "braino_capture",
+    ...additive("Capture a record"),
+    description: [
+      "Create a decision, intent, action, rule, log, evaluation, reference, state,",
+      "or idea in a collection. Requires writer access or a matching per-type",
+      "write grant. A Log's body is { prose, verb, happened_at, outputs }; the",
+      "collection's api/authoring-contract.json defines every type. To replace a",
+      "node, use braino_changeset's supersede op. Superseding the chat's one-line",
+      "Log, once what came of it changes, revises that Log in place: a Log is never retired.",
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection: { type: "string", description: "Handle of the collection to write to." },
+        type: {
+          type: "string",
+          description:
+            "Node type: decision | intent | action | rule | log | eval | reference | state | idea. The plural is accepted too.",
+        },
+        body: {
+          type: "object",
+          description:
+            "The node's `prose` plus its type's fields (e.g. a Log: { prose, verb, happened_at, outputs }).",
+          additionalProperties: true,
+        },
+      },
+      required: ["collection", "type", "body"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
+  {
+    name: "braino_relate",
+    ...additive("Relate records"),
+    description: [
+      "Create an edge between two nodes in a collection (e.g. supports,",
+      "constrained_by, attributed_to, derived_from, flows_to, relates_to).",
+      "Needs write access to the edge type. An ACTIVE edge can only connect",
+      "ACTIVE nodes; omit `lifecycle` and the edge is active when both ends",
+      "are, else drafting.",
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection: { type: "string", description: "Handle of the collection." },
+        edge_type: {
+          type: "string",
+          description: "Edge type, e.g. supports | constrained_by | attributed_to | flows_to.",
+        },
+        from_id: { type: "string", description: "Source node id." },
+        to_id: { type: "string", description: "Target node id." },
+        label: { type: "string", description: "Optional flows_to branch label." },
+        condition: { type: "string", description: "Optional flows_to gateway condition." },
+        lifecycle: {
+          type: "string",
+          enum: ["drafting", "queued", "active"],
+          description: "Optional starting stage.",
+        },
+      },
+      required: ["collection", "edge_type", "from_id", "to_id"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
+  {
+    name: "braino_changeset",
+    ...destructive("Apply a changeset"),
+    description: "Apply one atomic, policy-checked changeset to a collection.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection_handle: { type: "string" },
+        operations: { type: "array", items: { type: "object" }, minItems: 1 },
+        reason: { type: "string" },
+      },
+      required: ["collection_handle", "operations"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
+  {
+    name: "braino_create_collection",
+    ...additive("Create a collection"),
+    description: [
+      "Create a collection in this workspace from one of Braino's templates. Each",
+      "collection holds one kind of the project's knowledge. Needs the owner role,",
+      "both yours and this connection's.",
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: { type: "string", description: "The workspace's handle. Optional." },
+        name: {
+          type: "string",
+          description: "Requested collection handle, e.g. 'acme-bugs'. A taken one gets a suffix.",
+        },
+        template: {
+          type: "string",
+          enum: TEMPLATE_NAMES,
+          description: "Template for the collection's kind of knowledge.",
+        },
+        goal: {
+          type: "string",
+          description: "One sentence on what the collection is for. Default: the template's.",
+        },
+        privacy: { type: "string", enum: ["private", "public"], description: "Default private." },
+      },
+      required: ["name", "template"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
 ] as const;
 
 export const MCP_TOOL_NAMES = TOOLS.map((tool) => tool.name);
+
+/**
+ * The names core's MCP server gave two tools before it took hosted's
+ * (`braino_profile`, `braino_list_workspaces`): a client that listed the
+ * tools before still calls them by their old names.
+ */
+const TOOL_ALIASES: Record<string, string> = {
+  get_profile: "braino_profile",
+  list_workspaces: "braino_list_workspaces",
+};
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -141,6 +308,10 @@ function object(value: unknown): Record<string, unknown> {
 function string(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(`${label} is required.`);
   return value.trim();
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function boolean(value: unknown, label: string): boolean {
@@ -158,9 +329,46 @@ function toolResult(value: object) {
   };
 }
 
-async function callTool(name: string, rawArguments: unknown, principal: McpPrincipal) {
+/** A workspace handle the caller named must be this connection's. */
+async function requireOwnWorkspace(principal: McpPrincipal, named: unknown): Promise<string> {
+  const handle = await withClient(async (client) => {
+    const found = await client.query<{ handle: string }>(
+      "SELECT handle FROM workspaces WHERE id = $1",
+      [principal.workspaceId],
+    );
+    return found.rows[0]?.handle ?? null;
+  });
+  if (!handle) throw new Error("This connection's workspace was not found.");
+  const asked = optionalString(named);
+  if (asked && asked !== handle && asked !== principal.workspaceId) {
+    throw new Error(`This Braino serves one workspace, ${handle}; ${asked} is not on it.`);
+  }
+  return handle;
+}
+
+async function changeset(
+  principal: McpPrincipal,
+  collectionHandle: string,
+  operations: unknown[],
+  reason: string | null,
+  tool: string,
+) {
+  return withClient((client) =>
+    applyChangeset(client, {
+      collectionHandle,
+      actorId: principal.userId,
+      operations,
+      source: "mcp",
+      reason,
+      metadata: { auth: "bearer", client: principal.label ?? "MCP client", tool },
+    }),
+  );
+}
+
+async function callTool(requested: string, rawArguments: unknown, principal: McpPrincipal) {
+  const name = TOOL_ALIASES[requested] ?? requested;
   const args = object(rawArguments ?? {});
-  if (name === "get_profile") {
+  if (name === "braino_profile") {
     const profile = await withClient(async (client) => {
       const found = await client.query<{
         id: string;
@@ -186,10 +394,16 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
       nickname: `${profile.name} · ${profile.workspace_name}`,
     });
   }
-  if (name === "list_workspaces") {
+  if (name === "braino_list_workspaces") {
     const workspace = await withClient(async (client) => {
       const found = await client.query(
-        `SELECT w.id, w.handle, w.name, w.constitution, wu.role
+        `SELECT w.id, w.handle, w.name, w.constitution, wu.role,
+                coalesce((
+                  SELECT array_agg(c.handle ORDER BY c.created_at)
+                    FROM collections c
+                   WHERE c.workspace_id = w.id AND c.deleted_at IS NULL
+                     AND c.data->>'template_handle' = 'agents-chats'
+                ), '{}') AS agents_chats
            FROM workspaces w
            JOIN workspace_users wu ON wu.workspace_id = w.id
           WHERE w.id = $1 AND wu.user_id = $2`,
@@ -198,6 +412,59 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
       return found.rows[0] ?? null;
     });
     return toolResult({ workspaces: workspace ? [workspace] : [] });
+  }
+  if (name === "braino_whoami") {
+    await requireOwnWorkspace(principal, args.workspace);
+    const reach = await withClient(async (client) => {
+      const who = await client.query<{
+        id: string;
+        name: string;
+        email: string;
+        workspace_id: string;
+        workspace_handle: string;
+        workspace_name: string;
+        constitution: string;
+        role: string;
+      }>(
+        `SELECT u.id, coalesce(u.name, u.username) AS name, u.email,
+                w.id AS workspace_id, w.handle AS workspace_handle, w.name AS workspace_name,
+                w.constitution, wu.role
+           FROM users u
+           JOIN workspace_users wu ON wu.user_id = u.id
+           JOIN workspaces w ON w.id = wu.workspace_id
+          WHERE u.id = $1 AND w.id = $2`,
+        [principal.userId, principal.workspaceId],
+      );
+      const row = who.rows[0];
+      if (!row) return null;
+      const collections = await client.query(
+        `SELECT c.handle, c.goal, c.visibility,
+                coalesce(c.data->>'template_handle', '') AS template,
+                coalesce(cu.role, wu.role) AS role
+           FROM collections c
+           LEFT JOIN collection_users cu ON cu.collection_id = c.id AND cu.user_id = $2
+           LEFT JOIN workspace_users wu ON wu.workspace_id = c.workspace_id AND wu.user_id = $2
+          WHERE c.workspace_id = $1 AND c.deleted_at IS NULL
+            AND (cu.user_id IS NOT NULL OR wu.user_id IS NOT NULL)
+          ORDER BY c.handle`,
+        [principal.workspaceId, principal.userId],
+      );
+      return { row, collections: collections.rows };
+    });
+    if (!reach) throw new Error("Connected Braino profile not found.");
+    const { row, collections } = reach;
+    return toolResult({
+      user: { id: row.id, name: row.name, email: row.email },
+      connection: { label: principal.label, role: principal.role },
+      workspace: {
+        id: row.workspace_id,
+        handle: row.workspace_handle,
+        name: row.workspace_name,
+        role: row.role,
+        constitution: row.constitution,
+        collections,
+      },
+    });
   }
   if (name === "braino_brief") {
     const touching = Array.isArray(args.touching)
@@ -271,21 +538,91 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
     });
     return toolResult({ query, results });
   }
+  if (name === "braino_capture") {
+    const typeName = string(args.type, "type").toLowerCase();
+    const nodeType = NODE_TYPE_BY_SEGMENT.get(typeName);
+    if (!nodeType) throw new Error(`Unknown node type "${typeName}".`);
+    const result = await changeset(
+      principal,
+      string(args.collection, "collection"),
+      [{ op: "create", node_type: nodeType, body: object(args.body) }],
+      null,
+      "braino_capture",
+    );
+    return toolResult(result);
+  }
+  if (name === "braino_relate") {
+    const result = await changeset(
+      principal,
+      string(args.collection, "collection"),
+      [
+        {
+          op: "relate",
+          relation_kind: string(args.edge_type, "edge_type"),
+          from: string(args.from_id, "from_id"),
+          to: string(args.to_id, "to_id"),
+          ...(optionalString(args.label) ? { label: optionalString(args.label) } : {}),
+          ...(optionalString(args.condition) ? { condition: optionalString(args.condition) } : {}),
+          ...(optionalString(args.lifecycle) ? { lifecycle: optionalString(args.lifecycle) } : {}),
+        },
+      ],
+      null,
+      "braino_relate",
+    );
+    return toolResult(result);
+  }
   if (name === "braino_changeset") {
     if (!Array.isArray(args.operations) || args.operations.length === 0) {
       throw new Error("operations must be a non-empty array.");
     }
-    const result = await withClient((client) =>
-      applyChangeset(client, {
-        collectionHandle: string(args.collection_handle, "collection_handle"),
-        actorId: principal.userId,
-        operations: args.operations,
-        source: "mcp",
-        reason: typeof args.reason === "string" ? args.reason.trim() || null : null,
-        metadata: { auth: "bearer", client: principal.label ?? "MCP client" },
-      }),
+    // Hosted's braino_changeset names the collection `collection`.
+    const handle = string(args.collection_handle ?? args.collection, "collection_handle");
+    const result = await changeset(
+      principal,
+      handle,
+      args.operations,
+      typeof args.reason === "string" ? args.reason.trim() || null : null,
+      "braino_changeset",
     );
     return toolResult(result);
+  }
+  if (name === "braino_create_collection") {
+    await requireOwnWorkspace(principal, args.workspace);
+    const role = await withClient(async (client) => {
+      const found = await client.query<{ role: string }>(
+        "SELECT role FROM workspace_users WHERE workspace_id = $1 AND user_id = $2",
+        [principal.workspaceId, principal.userId],
+      );
+      return found.rows[0]?.role ?? null;
+    });
+    if (role !== "owner" || principal.role !== "owner") {
+      throw new Error("Creating a collection needs the owner role, yours and this connection's.");
+    }
+    const template = string(args.template, "template");
+    if (!TEMPLATE_NAMES.includes(template)) throw new Error(`Unknown template "${template}".`);
+    const privacy = optionalString(args.privacy) ?? "private";
+    if (privacy !== "private" && privacy !== "public") {
+      throw new Error('privacy must be "private" or "public".');
+    }
+    const goal = optionalString(args.goal);
+    const created = await createCollectionInWorkspace({
+      workspaceId: principal.workspaceId,
+      requestedHandle: string(args.name, "name"),
+      createdByUserId: principal.userId,
+      visibility: privacy,
+      templateHandle: template,
+      autoSuffix: true,
+      ...(goal ? { goal } : {}),
+    });
+    return toolResult({
+      collection: {
+        id: created.collectionId,
+        handle: created.handle,
+        goal: created.goal,
+        template,
+        visibility: privacy,
+      },
+    });
   }
   if (name === "braino_feedback") {
     await withClient((client) =>
@@ -301,7 +638,7 @@ async function callTool(name: string, rawArguments: unknown, principal: McpPrinc
     );
     return toolResult({ ok: true });
   }
-  throw new Error(`Unknown tool: ${name}`);
+  throw new Error(`Unknown tool: ${requested}`);
 }
 
 /** What the request around a message says: how to ask for sign-in, this instance's origin, and the hook's agent. */

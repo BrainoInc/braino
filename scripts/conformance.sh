@@ -201,7 +201,7 @@ curl --fail --silent --show-error \
   -H 'Content-Type: application/json' \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
   "$origin/mcp" >"$runtime/mcp-tools.json"
-grep -q '"get_profile"' "$runtime/mcp-tools.json"
+grep -q '"braino_profile"' "$runtime/mcp-tools.json"
 grep -q '"securitySchemes"' "$runtime/mcp-tools.json"
 second_setup_status=$(curl --silent --show-error -o "$runtime/second-setup-response" \
   -w '%{http_code}' -b "$cookies" -X POST "$origin/?index" \

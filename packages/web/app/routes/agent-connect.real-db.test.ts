@@ -140,7 +140,7 @@ describe("braino connect against Open Braino", () => {
     const tokens = JSON.parse(readFileSync(join(home, ".braino", "hook-tokens.json"), "utf8"));
     expect(tokens.acme).toMatch(/^braino_at_/);
     const workspaces = await rpc(tokens.acme, "tools/call", {
-      name: "list_workspaces",
+      name: "braino_list_workspaces",
       arguments: {},
     });
     // MCP requires structuredContent to be an object: ChatGPT and Claude Code
