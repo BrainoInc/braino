@@ -1,6 +1,5 @@
 import { CAPTURE_SCHEMAS, RELATION_CATALOG } from "@braino/shared";
-import { getCollectionForUser } from "~/lib/collection-access.server.js";
-import { getCurrentUser } from "~/lib/current-user.server.js";
+import { getApiPrincipal, lookupCollection } from "~/lib/api-auth.server";
 
 export async function loader({
   request,
@@ -9,10 +8,14 @@ export async function loader({
   request: Request;
   params: { collectionHandle?: string };
 }) {
-  const user = await getCurrentUser(request);
+  const user = await getApiPrincipal(request);
   if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
-  const collection = await getCollectionForUser(params.collectionHandle ?? "", user.id);
-  if (!collection) return Response.json({ error: "Collection not found." }, { status: 404 });
+  const handle = params.collectionHandle ?? "";
+  const found = await lookupCollection(user, handle);
+  if (found.state !== "ok" || found.collection.handle !== handle) {
+    return Response.json({ error: "Collection not found." }, { status: 404 });
+  }
+  const { collection } = found;
   return Response.json({
     ok: true,
     collection_id: collection.id,

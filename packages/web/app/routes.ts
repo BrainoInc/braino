@@ -80,6 +80,29 @@ export default [
   route("api/v1/workspaces/:workspaceHandle/usage.json", "routes/api.workspace-usage.ts"),
   route("api/v1/workspaces.json", "routes/api.v1.workspaces[.]json.ts"),
   route("api/v1/collections.json", "routes/api.v1.collections[.]json.ts"),
+  // Data portability and agent identity (from hosted Braino). Each JSON route
+  // takes the session cookie or an MCP token bearer (lib/api-auth.server).
+  route("api/v1/whoami.json", "routes/api.v1.whoami[.]json.ts"),
+  route("api/v1/agent-bootstrap.json", "routes/api.v1.agent-bootstrap[.]json.ts"),
+  // ID-based lookup: the collection id never changes across renames.
+  route(
+    "api/v1/collections/:collectionId.json",
+    "routes/api.v1.collections.$collectionId[.]json.ts",
+  ),
+  route(
+    "api/v1/collections/:collectionHandle/snapshot.json",
+    "routes/api.v1.collections.$collectionHandle.snapshot[.]json.ts",
+  ),
+  route(
+    "workspaces/:workspaceHandle/export.json",
+    "routes/workspaces.$workspaceHandle.export[.]json.ts",
+  ),
+  // Stable collection-id links. Handles can change; this resolves the id to
+  // the current handle at click/request time and preserves any suffix.
+  route("by-id/:collectionId", "routes/by-id.$collectionId.ts", { id: "by-id-collection" }),
+  route("by-id/:collectionId/*", "routes/by-id.$collectionId.ts", {
+    id: "by-id-collection-splat",
+  }),
   route("api/v1/webhooks/:token", "routes/api.v1.webhooks.$token.ts"),
   route("api/v1/github/webhooks/:connectionId", "routes/api.v1.github.webhooks.$connectionId.ts"),
   route("api/v1/plugins/slack/events", "routes/api.v1.plugins.slack.events.ts"),
@@ -92,6 +115,7 @@ export default [
     ":collectionHandle/api/changesets.json",
     "routes/$collectionHandle.api.changesets[.]json.ts",
   ),
+  route(":collectionHandle/status.json", "routes/$collectionHandle.status[.]json.ts"),
   route(":collectionHandle", "routes/$collectionHandle.tsx"),
   route(":collectionHandle/code/*", "routes/$collectionHandle.code.$.tsx"),
   route(":collectionHandle/settings", "routes/$collectionHandle.settings.tsx"),

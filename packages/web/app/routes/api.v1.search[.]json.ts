@@ -1,10 +1,10 @@
 import { withClient } from "@braino/db";
 import { getSingleWorkspaceState } from "@braino/host";
-import { getCurrentUser } from "~/lib/current-user.server";
+import { getApiPrincipal } from "~/lib/api-auth.server";
 import { searchAsWorkspaceMember } from "~/lib/workspace-search.server";
 
 export async function loader({ request }: { request: Request }) {
-  const user = await getCurrentUser(request);
+  const user = await getApiPrincipal(request);
   if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) return Response.json({ error: "Finish setup first." }, { status: 409 });
@@ -16,7 +16,7 @@ export async function loader({ request }: { request: Request }) {
   const results = await searchAsWorkspaceMember({
     source: "api",
     workspaceId: state.workspace.id,
-    userId: user.id,
+    userId: user.userId,
     query,
     ...(limit === undefined ? {} : { limit }),
   });

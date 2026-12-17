@@ -1,10 +1,10 @@
 import { workspaceUsageResponse } from "@braino/host";
-import { getCurrentUser } from "~/lib/current-user.server";
+import { getApiPrincipal } from "~/lib/api-auth.server";
 
 export async function loader({
   request,
   params,
 }: { request: Request; params: { workspaceHandle: string } }) {
-  const user = await getCurrentUser(request);
-  return workspaceUsageResponse(new URL(request.url), params.workspaceHandle, user?.id ?? null);
+  const user = await getApiPrincipal(request);
+  return workspaceUsageResponse(new URL(request.url), params.workspaceHandle, user?.userId ?? null);
 }

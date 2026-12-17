@@ -1,8 +1,8 @@
 import { withClient } from "@braino/db";
-import { getCurrentUser } from "~/lib/current-user.server.js";
+import { getApiPrincipal } from "~/lib/api-auth.server";
 
 export async function loader({ request }: { request: Request }) {
-  const user = await getCurrentUser(request);
+  const user = await getApiPrincipal(request);
   if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
   const collections = await withClient(async (client) => {
     const result = await client.query<{
@@ -17,7 +17,7 @@ export async function loader({ request }: { request: Request }) {
          JOIN workspace_users wu ON wu.workspace_id = w.id
         WHERE wu.user_id = $1 AND c.deleted_at IS NULL
         ORDER BY c.handle`,
-      [user.id],
+      [user.userId],
     );
     return result.rows;
   });
