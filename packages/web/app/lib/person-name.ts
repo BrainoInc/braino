@@ -20,3 +20,8 @@ export function guessName(emailOrUsername: string): string {
     .join(" ")
     .slice(0, MAX_NAME_LENGTH);
 }
+
+/** A person's profile, /users/<username> (routes/users.$username.tsx). */
+export function profilePath(username: string): string {
+  return `/users/${encodeURIComponent(username)}`;
+}

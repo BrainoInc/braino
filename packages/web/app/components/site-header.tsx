@@ -6,6 +6,7 @@ import { ThemeMenu } from "~/components/theme-menu";
 import { VersionPill } from "~/components/version-pill";
 import { cn } from "~/lib/cn";
 import type { CurrentUser } from "~/lib/current-user.server";
+import { profilePath } from "~/lib/person-name";
 import type { Theme } from "~/lib/theme";
 
 interface SiteHeaderProps {
@@ -104,9 +105,9 @@ function NavButtons({
         </>
       ) : null}
       <NavLink
-        to="/secure-account"
-        title={t("Passkeys and authenticator app")}
-        className={cn(navButtonClass, "max-w-48 truncate")}
+        to={profilePath(user.username)}
+        title={t("Your profile")}
+        className={({ isActive }) => cn(navLinkClass({ isActive }), "max-w-48 truncate")}
         onClick={onNavigate}
       >
         {user.name}
