@@ -24,6 +24,21 @@ describe("email capability contracts", () => {
     });
   });
 
+  it("carries the list-unsubscribe headers for one-click unsubscribe", () => {
+    const headers = {
+      "List-Unsubscribe": "<https://braino.example/digest/unsubscribe?t=x>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+    expect(
+      parseEmailCapabilityInput("email.send", {
+        to: ["person@example.com"],
+        subject: "The Acme Times",
+        text: "Body",
+        headers,
+      }),
+    ).toEqual({ to: ["person@example.com"], subject: "The Acme Times", text: "Body", headers });
+  });
+
   it("accepts text, HTML, or both and canonicalizes the delivery receipt", () => {
     const request = parseEmailCapabilityInput("email.send", {
       to: ["person@example.com"],
@@ -44,6 +59,19 @@ describe("email capability contracts", () => {
     [
       { to: ["person@example.com"], subject: "Hello", text: "Body", from: "x@example.com" },
       "unknown",
+    ],
+    [
+      { to: ["person@example.com"], subject: "Hello", text: "Body", headers: { Bcc: "x@y.z" } },
+      "headers",
+    ],
+    [
+      {
+        to: ["person@example.com"],
+        subject: "Hello",
+        text: "Body",
+        headers: { "List-Unsubscribe": "<https://x.example>\r\nBcc: x@y.z" },
+      },
+      "headers",
     ],
   ])("rejects malformed email input", (input, message) => {
     expect(() => parseEmailCapabilityInput("email.send", input)).toThrow(

@@ -4,6 +4,7 @@ extern crate alloc;
 
 use alloc::{
     alloc::{alloc, handle_alloc_error, realloc, Layout},
+    collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -68,6 +69,8 @@ struct EmailInput {
     text: Option<String>,
     html: Option<String>,
     reply_to: Option<Vec<String>>,
+    /// Only List-Unsubscribe and List-Unsubscribe-Post: the host checks them.
+    headers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Serialize)]
@@ -81,6 +84,8 @@ struct ResendRequest<'a> {
     html: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_to: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headers: Option<&'a BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +123,7 @@ fn send(input: EmailInput) -> Result<String, String> {
         text: input.text.as_deref(),
         html: input.html.as_deref(),
         reply_to: input.reply_to.as_deref(),
+        headers: input.headers.as_ref(),
     })
     .map_err(|_| "email request could not be encoded".to_string())?;
     let (url, credential) = match hosted_gateway() {

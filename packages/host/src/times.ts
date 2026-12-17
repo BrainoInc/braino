@@ -9,7 +9,7 @@ import type {
   TeamChatMessage,
   TeamChatSendResponse,
 } from "@braino/plugin-runtime";
-import { sealIntegrationSecret } from "@braino/shared/integration-secret";
+import { openIntegrationSecret, sealIntegrationSecret } from "@braino/shared/integration-secret";
 
 export const DEFAULT_TIMES_TIME_ZONE = "America/Los_Angeles";
 export const TIMES_STORY_LIMIT = 15;
@@ -498,6 +498,82 @@ function cadenceDue(cadence: string, at: Date, timeZone: string): boolean {
   return new Intl.DateTimeFormat("en", { timeZone, weekday: "short" }).format(at) === "Mon";
 }
 
+/** How often a member gets the Times by email (workspace_users.digest). */
+export type TimesSubscriptionSetting = "daily" | "weekly" | "off";
+
+/**
+ * The token in a member's Times links (ported from hosted Braino's digest
+ * links, decision_01M652ETR2916951514W1EKQCG): it names the membership, so
+ * switching between daily and weekly, or unsubscribing, takes one click
+ * without signing in, and a mail client's one-click unsubscribe works.
+ */
+export function timesSubscriptionToken(
+  member: { workspaceId: string; userId: string },
+  encryptionKey: string,
+): string {
+  return sealIntegrationSecret(
+    JSON.stringify(["times-subscription", member.workspaceId, member.userId]),
+    encryptionKey,
+  );
+}
+
+/** The membership a Times link names, or null if it was cut short or tampered with. */
+export function readTimesSubscriptionToken(
+  token: string,
+  encryptionKey: string,
+): { workspaceId: string; userId: string } | null {
+  try {
+    const [kind, workspaceId, userId] = JSON.parse(
+      openIntegrationSecret(token, encryptionKey),
+    ) as unknown[];
+    if (kind !== "times-subscription") return null;
+    if (typeof workspaceId !== "string" || typeof userId !== "string") return null;
+    return { workspaceId, userId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sets how often a member gets the Times by email. Returns the workspace's
+ * handle and its paper's title, or null when they are no longer a member.
+ */
+export async function setTimesSubscription(
+  client: PoolClient,
+  input: { workspaceId: string; userId: string; setting: TimesSubscriptionSetting },
+): Promise<{ workspaceHandle: string; title: string } | null> {
+  const { rows } = await client.query<{ handle: string; name: string }>(
+    `UPDATE workspace_users wu SET digest = $3
+       FROM workspaces w
+      WHERE w.id = wu.workspace_id AND wu.workspace_id = $1 AND wu.user_id = $2
+      RETURNING w.handle, w.name`,
+    [input.workspaceId, input.userId, input.setting],
+  );
+  const row = rows[0];
+  return row ? { workspaceHandle: row.handle, title: `The ${row.name} Times` } : null;
+}
+
+/** A member's links: the switch between daily and weekly, and unsubscribe. */
+export interface TimesSubscriptionLinks {
+  setting: "daily" | "weekly";
+  switchUrl: string;
+  unsubscribeUrl: string;
+}
+
+function timesSubscriptionLinks(
+  baseUrl: string,
+  setting: "daily" | "weekly",
+  token: string,
+): TimesSubscriptionLinks {
+  const base = baseUrl.replace(/\/+$/, "");
+  const query = new URLSearchParams({ t: token });
+  return {
+    setting,
+    switchUrl: `${base}/digest/${setting === "daily" ? "weekly" : "daily"}?${query}`,
+    unsubscribeUrl: `${base}/digest/unsubscribe?${query}`,
+  };
+}
+
 function timesUrl(baseUrl: string, day: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/times/${day}`;
 }
@@ -683,7 +759,8 @@ export function renderTimesEmail(
   numbers: TimesEditionNumbers,
   timeZone = "UTC",
   mastheadUrl?: string,
-): { subject: string; text: string; html: string } {
+  subscription?: TimesSubscriptionLinks,
+): { subject: string; text: string; html: string; headers?: Record<string, string> } {
   const [lead, ...rest] = edition.stories.slice(0, 3);
   const briefs = edition.stories.slice(3, 8);
   const date = editionDate(edition, timeZone);
@@ -751,7 +828,11 @@ ${heading("Top queryers")}${actorList(numbers.topQueryers)}
 ${heading("Top contributors")}${actorList(numbers.topContributors)}
 ${heading("Top integrations")}${integrationList}
 <p style="margin:24px 0 16px"><a href="${htmlText(editionUrl)}" class="key" style="display:inline-block;padding:10px 16px;border-radius:6px;background-color:${EMAIL_PRIMARY};color:#fff;text-decoration:none;font-weight:700;box-shadow:5px 5px 12px rgba(23,22,18,.11),-5px -5px 12px #fff">Read it on the web</a></p>
-<p class="muted" style="margin:32px 0 0;font-size:12px;color:${EMAIL_MUTED}">${htmlText(edition.title)} is printed by Braino.</p>
+<p class="muted" style="margin:32px 0 0;font-size:12px;color:${EMAIL_MUTED}">${htmlText(edition.title)} is printed by Braino.${
+    subscription
+      ? ` You get it ${subscription.setting === "daily" ? "every day" : "every Monday"}. <a href="${htmlText(subscription.switchUrl)}" class="primary" style="color:${EMAIL_PRIMARY}">${subscription.setting === "daily" ? "Switch to weekly" : "Switch to daily"}</a> · <a href="${htmlText(subscription.unsubscribeUrl)}" class="primary" style="color:${EMAIL_PRIMARY}">Unsubscribe</a>`
+      : ""
+  }</p>
 </td></tr></table></td></tr></table></body></html>`;
   const storyText = (item: TimesStory, brief = false) =>
     [
@@ -770,8 +851,26 @@ ${heading("Top integrations")}${integrationList}
     `Top contributors\n${numbers.topContributors.length ? numbers.topContributors.map((row) => `- ${actorName(row)}: ${count(row.count)}`).join("\n") : "None yesterday."}`,
     `Top integrations\n${numbers.topIntegrations.length ? numbers.topIntegrations.map((row) => `- ${row.name}: ${count(row.count)}`).join("\n") : "None yesterday."}`,
     `Read it on the web: ${editionUrl}`,
+    ...(subscription
+      ? [
+          `You get ${edition.title} ${subscription.setting === "daily" ? "every day" : "every Monday"}. ${subscription.setting === "daily" ? "Switch to weekly" : "Switch to daily"}: ${subscription.switchUrl}\nUnsubscribe: ${subscription.unsubscribeUrl}`,
+        ]
+      : []),
   ].join("\n\n");
-  return { subject: `${edition.title} · ${date}`, text: `${text}\n`, html };
+  return {
+    subject: `${edition.title} · ${date}`,
+    text: `${text}\n`,
+    html,
+    // A mail client's own unsubscribe button POSTs to the link (RFC 8058).
+    ...(subscription
+      ? {
+          headers: {
+            "List-Unsubscribe": `<${subscription.unsubscribeUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        }
+      : {}),
+  };
 }
 
 async function claimDelivery(
@@ -873,15 +972,28 @@ export async function deliverDueTimesEdition(
     timeZone: workspaceRow.times_timezone,
     member: true,
   });
-  const emailMessage = renderTimesEmail(
-    edition,
-    input.baseUrl,
-    numbers,
-    workspaceRow.times_timezone,
-    input.encryptionKey
-      ? timesMastheadUrl(input.baseUrl, edition.title, input.encryptionKey)
-      : undefined,
-  );
+  const mastheadUrl = input.encryptionKey
+    ? timesMastheadUrl(input.baseUrl, edition.title, input.encryptionKey)
+    : undefined;
+  // Each member's copy carries their own links to switch or unsubscribe.
+  const emailFor = (member: { user_id: string; digest: string }) =>
+    renderTimesEmail(
+      edition,
+      input.baseUrl,
+      numbers,
+      workspaceRow.times_timezone,
+      mastheadUrl,
+      input.encryptionKey && (member.digest === "daily" || member.digest === "weekly")
+        ? timesSubscriptionLinks(
+            input.baseUrl,
+            member.digest,
+            timesSubscriptionToken(
+              { workspaceId: input.workspaceId, userId: member.user_id },
+              input.encryptionKey,
+            ),
+          )
+        : undefined,
+    );
   const teamChatMessage = renderTimesTeamChat(
     edition,
     input.baseUrl,
@@ -916,7 +1028,7 @@ export async function deliverDueTimesEdition(
       try {
         const receipt = await input.email.send({
           to: [member.email],
-          ...emailMessage,
+          ...emailFor(member),
         });
         await finishDelivery(client, {
           workspaceId: input.workspaceId,
