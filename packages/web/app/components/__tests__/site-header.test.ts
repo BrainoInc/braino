@@ -23,6 +23,7 @@ const user = {
   username: "alice",
   name: "Alice Rojas",
   hasSecondFactor: true,
+  hasName: true,
 };
 
 function render(path = "/", isOwner = true): string {

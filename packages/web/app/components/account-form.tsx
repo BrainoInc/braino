@@ -61,13 +61,17 @@ export function passkeyProblem(err: unknown): string {
  * fields to the page's action with what the provider signed as `response`. It
  * posts them as they are when it asks for no passkey, or when an authenticator
  * or recovery code typed in its `code` field stands in for the passkey to use.
+ * `approval` names the phone approval a passkey is used for on
+ * /sign-in/approve, where the phone has taken no password.
  */
 export function AccountForm({
   passkey,
+  approval,
   submitLabel,
   children,
 }: {
   passkey: "use" | "add" | null;
+  approval?: string | undefined;
   submitLabel: string;
   children: React.ReactNode;
 }) {
@@ -95,7 +99,7 @@ export function AccountForm({
       const answer = await fetch("/passkey-options", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: passkey }),
+        body: JSON.stringify({ kind: passkey, ...(approval ? { approval } : {}) }),
       });
       const body = (await answer.json()) as { options?: unknown; error?: string };
       if (!answer.ok || !body.options) {
