@@ -73,6 +73,7 @@ export default [
   route("oauth/device_authorization", "routes/oauth.device-authorization.ts"),
   route("oauth/revoke", "routes/oauth.revoke.ts"),
   route("healthz", "routes/healthz.ts"),
+  route("healthz/qdrant", "routes/healthz.qdrant.ts"),
   route("search", "routes/search.tsx"),
   route("api/v1/search.json", "routes/api.v1.search[.]json.ts"),
   route("api/v1/workspaces/:workspaceHandle/usage.json", "routes/api.workspace-usage.ts"),

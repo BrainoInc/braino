@@ -33,7 +33,14 @@ cp .env.example .env
 # Fill all five secrets in .env with independent `openssl rand -base64 32` values.
 docker compose up -d --build
 curl --fail http://localhost:3000/healthz
+curl --fail http://localhost:3000/healthz/qdrant
 ```
+
+`/healthz` checks PostgreSQL and `/healthz/qdrant` checks the retrieval index;
+point an uptime monitor at both. The `scheduler` service also syncs Slack,
+Notion and Google Drive connectors again once their last sync is an hour old
+(`BRAINO_CONNECTOR_SYNC_MS`), and, when `OPENROUTER_API_KEY` is set, works out
+how the workspace's collections relate, a small batch a minute.
 
 `BRAINO_SETUP_TOKEN` is a per-deployment bootstrap secret, not a default
 embedded in the image or a Braino Cloud credential. Generate it yourself—or

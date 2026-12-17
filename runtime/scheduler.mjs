@@ -1,8 +1,10 @@
+import { connectorPlugin } from "@braino/connector-plugins";
 import { withClient } from "@braino/db";
 import {
   answerWorkspaceQuestion,
   deliverDueTimesEdition,
   getSingleWorkspaceState,
+  listConnectorConnectionsDue,
   pluginHostConnectionFromEnv,
   processNextTeamChatEvent,
   publishDueTimesEdition,
@@ -10,9 +12,15 @@ import {
   resolveWorkspaceEmailPlugin,
   resolveWorkspaceEmbeddingProvider,
   resolveWorkspaceTeamChatPlugin,
+  syncConnectorConnection,
 } from "@braino/host";
 import { listPluginCollectionGrants, syncPluginCollection } from "@braino/host/marketplace";
-import { syncQueuedEmbeddings, syncRetrievalSourceBatch } from "@braino/index";
+import {
+  configuredCollectionRelationshipModel,
+  sweepCollectionRelationships,
+  syncQueuedEmbeddings,
+  syncRetrievalSourceBatch,
+} from "@braino/index";
 import { QdrantVectorStore } from "@braino/index/qdrant-vector-store";
 
 const pollMs = Number(process.env.BRAINO_TIMES_POLL_MS ?? 60_000);
@@ -22,6 +30,11 @@ if (!Number.isFinite(pollMs) || pollMs < 1_000) {
 const teamChatPollMs = Number(process.env.BRAINO_TEAM_CHAT_POLL_MS ?? 1_000);
 if (!Number.isFinite(teamChatPollMs) || teamChatPollMs < 250) {
   throw new Error("BRAINO_TEAM_CHAT_POLL_MS must be at least 250 milliseconds.");
+}
+
+const connectorSyncMs = Number(process.env.BRAINO_CONNECTOR_SYNC_MS ?? 60 * 60_000);
+if (!Number.isFinite(connectorSyncMs) || connectorSyncMs < 60_000) {
+  throw new Error("BRAINO_CONNECTOR_SYNC_MS must be at least 60000 milliseconds.");
 }
 
 const baseUrl = (process.env.BRAINO_PUBLIC_HOST ?? "http://localhost:3000").replace(/\/+$/, "");
@@ -222,7 +235,76 @@ async function syncMarketplace() {
     syncingPlugins = false;
   }
 }
+
+// Built-in connectors (Slack, Notion, Google Drive) sync again on their own
+// once their last sync is older than BRAINO_CONNECTOR_SYNC_MS (an hour by
+// default), as hosted Braino's mirror crons do; the Sync button still syncs
+// at once. One at a time, oldest first.
+let resyncing = false;
+async function resyncConnectors() {
+  if (resyncing) return;
+  resyncing = true;
+  try {
+    const state = await withClient(getSingleWorkspaceState);
+    if (!state.initialized) return;
+    const due = await withClient((client) =>
+      listConnectorConnectionsDue(client, {
+        workspaceId: state.workspace.id,
+        staleBefore: new Date(Date.now() - connectorSyncMs),
+      }),
+    );
+    for (const connection of due) {
+      try {
+        const synced = await syncConnectorConnection(withClient, {
+          connectionId: connection.id,
+          encryptionKey: required("DOCO_ENCRYPTION_KEY"),
+          adapter: connectorPlugin(connection.provider).adapter,
+        });
+        console.log(
+          `[connectors] synced ${connection.provider}: ${synced.created} created, ${synced.updated} updated, ${synced.retired} retired`,
+        );
+      } catch (error) {
+        console.error(
+          "[connectors] sync failed",
+          connection.id,
+          error instanceof Error ? error.name : "error",
+        );
+      }
+    }
+  } catch (error) {
+    console.error("[connectors] could not list connectors", error);
+  } finally {
+    resyncing = false;
+  }
+}
+
+// How the workspace's collections relate (sweepCollectionRelationships): a
+// bounded batch a minute, as hosted Braino's collection-graph cron runs it,
+// when a relationship model is configured (OPENROUTER_API_KEY).
+const relationshipModel = configuredCollectionRelationshipModel();
+let sweeping = false;
+async function sweepRelationships() {
+  if (sweeping || !relationshipModel) return;
+  sweeping = true;
+  try {
+    const result = await withClient((client) =>
+      sweepCollectionRelationships(client, { model: relationshipModel, limit: 1 }),
+    );
+    if (result.processed > 0 || result.failures.length > 0) {
+      console.log(
+        `[relationships] processed ${result.processed}, accepted ${result.accepted}, rejected ${result.rejected}, failed ${result.failures.length}`,
+      );
+    }
+  } catch (error) {
+    console.error("[relationships] sweep failed", error);
+  } finally {
+    sweeping = false;
+  }
+}
+
 const marketplaceInterval = setInterval(syncMarketplace, 15 * 60_000);
+const connectorInterval = setInterval(resyncConnectors, 5 * 60_000);
+const relationshipInterval = setInterval(sweepRelationships, 60_000);
 await publish();
 await indexRetrieval();
 await drainTeamChat();
@@ -236,6 +318,8 @@ const teamChatInterval = setInterval(drainTeamChat, teamChatPollMs);
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     clearInterval(marketplaceInterval);
+    clearInterval(connectorInterval);
+    clearInterval(relationshipInterval);
     clearInterval(timesInterval);
     clearInterval(retrievalInterval);
     clearInterval(teamChatInterval);
