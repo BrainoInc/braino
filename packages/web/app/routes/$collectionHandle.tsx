@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@brai
 import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
-import { getCollectionForUser } from "~/lib/collection-access.server.js";
+import { getCollectionForOwner, getCollectionForUser } from "~/lib/collection-access.server.js";
 import { getCurrentUser } from "~/lib/current-user.server.js";
 import { requestTranslator } from "~/locales/catalog";
 
@@ -29,6 +29,7 @@ export async function loader({
   if (collection.template_handle === "codebase") {
     throw redirect(`/${collection.handle}/code`);
   }
+  const canManage = Boolean(await getCollectionForOwner(collection.handle, user.id));
   const data = await withClient(async (client) => {
     const nodes = await client.query<CollectionNode>(
       `SELECT id, node_type,
@@ -43,6 +44,7 @@ export async function loader({
     );
     return {
       collection,
+      canManage,
       nodes: nodes.rows,
       nodeTypes: Object.values(CAPTURE_SCHEMAS).map((schema) => ({
         value: schema.nodeType,
@@ -132,6 +134,16 @@ export default function CollectionPage() {
           </nav>
         }
         title={data.collection.handle}
+        actions={
+          data.canManage ? (
+            <Link
+              to={`/${data.collection.handle}/settings`}
+              className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold"
+            >
+              {t("Settings")}
+            </Link>
+          ) : null
+        }
       >
         <p className="max-w-3xl text-sm text-muted-foreground">{data.collection.goal}</p>
       </PageHeader>

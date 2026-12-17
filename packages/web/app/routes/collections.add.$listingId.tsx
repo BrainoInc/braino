@@ -1,21 +1,35 @@
 import { withClient } from "@braino/db";
+import { findAvailableCollectionHandle } from "@braino/host";
 import {
   addCollection,
   collectionAppNeeds,
   collectionCatalog,
   connectCollectionApp,
+  suggestedCollectionHandle,
 } from "@braino/host/marketplace";
+import { validateRequestedCollectionHandle } from "@braino/shared";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CollectionPage, PageMain, catalogCollection } from "@braino/ui";
+import { useState } from "react";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
+import {
+  HANDLE_FORMAT_HELP,
+  HANDLE_INPUT_PATTERN,
+  friendlyHandleValidationError,
+  handleValidityMessage,
+} from "~/lib/handle-format";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
-import { metaTranslator } from "~/locales/catalog";
+import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
 /**
  * /collections/add/<listing> — one collection before it is added, with Add.
  * A collection an app fills is then connected: Braino's own through their
  * integrations, a marketplace one right here (?connect=<collection id>), with
  * the keys its app's plugin asks for, then the first import.
+ *
+ * The owner picks its handle and visibility before adding it, as hosted
+ * Braino's /new-collection asks (packages/web/app/routes/new-collection.tsx):
+ * a taken handle is refused with a free one to use instead.
  */
 export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0] }) {
   return [{ title: metaTranslator(matches)("Add a collection") }];
@@ -27,7 +41,11 @@ async function owner(request: Request, listingId: string) {
     `/?${new URLSearchParams({ next: `/collections/add/${listingId}` })}`,
   );
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
-  return { workspaceId: setup.workspace.id, userId: setup.userId };
+  return {
+    workspaceId: setup.workspace.id,
+    userId: setup.userId,
+    workspaceHandle: setup.workspace.handle,
+  };
 }
 
 async function release(listingId: string) {
@@ -45,11 +63,17 @@ export async function loader({
   request,
   params,
 }: { request: Request; params: { listingId: string } }) {
-  await owner(request, params.listingId);
+  const { workspaceHandle } = await owner(request, params.listingId);
   const found = await release(params.listingId);
   const connect = new URL(request.url).searchParams.get("connect");
   return {
     collection: catalogCollection(found.collection, found.listing),
+    // The handle the form starts with: free, so adding it as offered works.
+    suggestedHandle: connect
+      ? ""
+      : await findAvailableCollectionHandle(
+          suggestedCollectionHandle(workspaceHandle, found.collection),
+        ),
     connect,
     needs: connect ? await collectionAppNeeds(found.collection) : null,
   };
@@ -96,9 +120,57 @@ export async function action({
     });
     throw redirect(handle ? `/${handle}` : "/");
   }
-  const added = await withClient((client) =>
-    addCollection(client, { ...principal, release: found }),
-  );
+  const t = await requestTranslator(request);
+  const requestedHandle = String(form.get("collection_handle") ?? "")
+    .trim()
+    .toLowerCase();
+  const visibility = form.get("visibility") === "public" ? "public" : "private";
+  if (!requestedHandle) {
+    return data(
+      { error: t("Collection handle is required."), suggestedHandle: null, visibility },
+      { status: 400 },
+    );
+  }
+  const handleError = validateRequestedCollectionHandle(requestedHandle);
+  if (handleError) {
+    return data(
+      {
+        error: friendlyHandleValidationError(t, handleError, "collection"),
+        suggestedHandle: null,
+        visibility,
+      },
+      { status: 400 },
+    );
+  }
+  let added: { collectionId: string; handle: string };
+  try {
+    added = await withClient((client) =>
+      addCollection(client, {
+        workspaceId: principal.workspaceId,
+        userId: principal.userId,
+        release: found,
+        requestedHandle,
+        visibility,
+      }),
+    );
+  } catch (e) {
+    const message = (e as Error).message;
+    if (message.includes("already taken")) {
+      const suggestion = await findAvailableCollectionHandle(requestedHandle);
+      return data(
+        {
+          error: t('Handle "{handle}" is already taken. Suggested: "{suggestion}".', {
+            handle: requestedHandle,
+            suggestion,
+          }),
+          suggestedHandle: suggestion,
+          visibility,
+        },
+        { status: 409 },
+      );
+    }
+    throw e;
+  }
   const { collection } = found;
   if (collection.fillsFrom && collection.template) {
     throw redirect(INTEGRATION_PAGES[collection.fillsFrom.app] ?? "/integrations");
@@ -110,9 +182,12 @@ export async function action({
 }
 
 export default function CollectionListingRoute() {
-  const { collection, connect, needs } = useLoaderData<typeof loader>();
-  const failed = useActionData<typeof action>()?.failed;
+  const { collection, connect, needs, suggestedHandle } = useLoaderData<typeof loader>();
+  const result = useActionData<typeof action>();
+  const failed = result && "failed" in result ? result.failed : undefined;
+  const added = result && "error" in result ? result : undefined;
   const t = useT();
+  const [handle, setHandle] = useState(suggestedHandle);
   return (
     <PageMain className="space-y-5 py-6">
       <nav
@@ -173,16 +248,73 @@ export default function CollectionListingRoute() {
         collection={collection}
         action={
           connect ? null : (
-            <Form method="post">
+            <Form method="post" className="space-y-4">
               <input type="hidden" name="intent" value="add" />
-              <button
-                type="submit"
-                className="neu-button bg-primary text-primary-foreground hover:opacity-90 rounded-md px-4 py-2 text-sm font-semibold"
-              >
-                {collection.app
-                  ? t("Add and connect {app}", { app: collection.app })
-                  : t("Add collection")}
-              </button>
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold uppercase text-muted-foreground">
+                  {t("Collection handle")}
+                </legend>
+                <input
+                  type="text"
+                  name="collection_handle"
+                  required
+                  pattern={HANDLE_INPUT_PATTERN}
+                  value={handle}
+                  onChange={(event) => setHandle(event.target.value.toLowerCase())}
+                  onInvalid={(event) => {
+                    event.currentTarget.setCustomValidity(
+                      handleValidityMessage(t, event.currentTarget.validity, "collection"),
+                    );
+                  }}
+                  onInput={(event) => event.currentTarget.setCustomValidity("")}
+                  title={t(HANDLE_FORMAT_HELP)}
+                  aria-describedby="add-collection-handle-help"
+                  className="w-[60ch] max-w-full rounded-md px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-primary"
+                />
+                <span
+                  id="add-collection-handle-help"
+                  className="block text-[11px] text-muted-foreground"
+                >
+                  {t(HANDLE_FORMAT_HELP)}
+                </span>
+              </fieldset>
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold uppercase text-muted-foreground">
+                  {t("Visibility")}
+                </legend>
+                <select
+                  name="visibility"
+                  defaultValue={added?.visibility ?? "private"}
+                  className="rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+                >
+                  <option value="private">{t("Private")}</option>
+                  <option value="public">{t("Public")}</option>
+                </select>
+              </fieldset>
+              {added?.error ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {added.error}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  className="neu-button bg-primary text-primary-foreground hover:opacity-90 rounded-md px-4 py-2 text-sm font-semibold"
+                >
+                  {collection.app
+                    ? t("Add and connect {app}", { app: collection.app })
+                    : t("Add collection")}
+                </button>
+                {added?.suggestedHandle ? (
+                  <button
+                    type="button"
+                    onClick={() => setHandle(added.suggestedHandle ?? "")}
+                    className="neu-button rounded-md px-4 py-2 text-sm"
+                  >
+                    {t('Use "{handle}" instead', { handle: added.suggestedHandle })}
+                  </button>
+                ) : null}
+              </div>
             </Form>
           )
         }

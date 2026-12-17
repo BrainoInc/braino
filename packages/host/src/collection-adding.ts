@@ -32,6 +32,14 @@ function listingTemplate(listing: Readonly<CollectionListing>): CollectionTempla
   };
 }
 
+/** The handle a collection is offered under: the workspace's handle, then what it keeps. */
+export function suggestedCollectionHandle(
+  workspaceHandle: string,
+  collection: Pick<CollectionListing, "name" | "template">,
+): string {
+  return `${workspaceHandle}-${handleSuffix(collection.template ?? collection.name)}`;
+}
+
 function handleSuffix(name: string): string {
   return (
     name
@@ -50,6 +58,12 @@ export async function addCollection(
     userId: string;
     release: CollectionRelease;
     visibility?: "private" | "public";
+    /**
+     * The handle the owner chose. Taken, it fails ("already taken") rather
+     * than picking another; left out, the suggested handle is used, with a
+     * number after it when it is taken.
+     */
+    requestedHandle?: string;
   },
 ): Promise<{ collectionId: string; handle: string }> {
   const member = await client.query<{ handle: string }>(
@@ -64,10 +78,11 @@ export async function addCollection(
   const created = await createCollectionInWorkspace(
     {
       workspaceId: input.workspaceId,
-      requestedHandle: `${workspaceHandle}-${handleSuffix(collection.template ?? collection.name)}`,
+      requestedHandle:
+        input.requestedHandle ?? suggestedCollectionHandle(workspaceHandle, collection),
       createdByUserId: input.userId,
       visibility: input.visibility ?? "private",
-      autoSuffix: true,
+      autoSuffix: input.requestedHandle === undefined,
       listingId: collection.id,
       ...(collection.template
         ? { templateHandle: collection.template }

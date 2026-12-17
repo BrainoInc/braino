@@ -488,3 +488,24 @@ export async function softDeleteCollection(opts: {
   }
   return { deletedPath: `postgres:collections/${deleted.handle}` };
 }
+
+/**
+ * A soft-deleted collection is kept this many days, then purged for good.
+ * (Hosted Braino: routes/admin.purge-deleted-collections.tsx, run by its cron;
+ * Open Braino's scheduler runs it, runtime/scheduler.mjs.)
+ */
+export const DELETED_COLLECTION_RETENTION_DAYS = 30;
+
+/**
+ * Hard-delete every collection soft-deleted more than
+ * `DELETED_COLLECTION_RETENTION_DAYS` before `now`, with every node, edge,
+ * immutable history row and grant in it (ON DELETE CASCADE).
+ */
+export async function purgeExpiredDeletedCollections(now: Date = new Date()): Promise<{
+  cutoff: Date;
+  purged: { id: string; handle: string }[];
+}> {
+  const cutoff = new Date(now.getTime() - DELETED_COLLECTION_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const { purgeCollectionsDeletedBefore } = await import("@braino/db");
+  return { cutoff, purged: await purgeCollectionsDeletedBefore(cutoff) };
+}

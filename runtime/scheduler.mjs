@@ -8,6 +8,7 @@ import {
   pluginHostConnectionFromEnv,
   processNextTeamChatEvent,
   publishDueTimesEdition,
+  purgeExpiredDeletedCollections,
   resolveWorkspaceChatProvider,
   resolveWorkspaceEmailPlugin,
   resolveWorkspaceEmbeddingProvider,
@@ -305,7 +306,28 @@ async function sweepRelationships() {
 const marketplaceInterval = setInterval(syncMarketplace, 15 * 60_000);
 const connectorInterval = setInterval(resyncConnectors, 5 * 60_000);
 const relationshipInterval = setInterval(sweepRelationships, 60_000);
+
+// A deleted collection is kept 30 days (DELETED_COLLECTION_RETENTION_DAYS),
+// then purged for good with everything in it. Hosted Braino runs the same
+// sweep from a cron (routes/admin.purge-deleted-collections.tsx).
+let purgingCollections = false;
+async function purgeDeletedCollections() {
+  if (purgingCollections) return;
+  purgingCollections = true;
+  try {
+    const { purged } = await purgeExpiredDeletedCollections();
+    if (purged.length > 0) {
+      console.log(`[collections] purged ${purged.length} deleted collection(s)`);
+    }
+  } catch (error) {
+    console.error("[collections] purge failed", error);
+  } finally {
+    purgingCollections = false;
+  }
+}
+const purgeInterval = setInterval(purgeDeletedCollections, 60 * 60_000);
 await publish();
+await purgeDeletedCollections();
 await indexRetrieval();
 await drainTeamChat();
 const timesInterval = setInterval(publish, pollMs);
@@ -320,6 +342,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     clearInterval(marketplaceInterval);
     clearInterval(connectorInterval);
     clearInterval(relationshipInterval);
+    clearInterval(purgeInterval);
     clearInterval(timesInterval);
     clearInterval(retrievalInterval);
     clearInterval(teamChatInterval);

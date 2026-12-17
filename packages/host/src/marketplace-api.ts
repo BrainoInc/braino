@@ -5,7 +5,11 @@ export {
   connectCollectionApp,
   publicMarketplaceDirectory,
 } from "./marketplace-management.js";
-export { addCollection, listingRecordMap } from "./collection-adding.js";
+export {
+  addCollection,
+  listingRecordMap,
+  suggestedCollectionHandle,
+} from "./collection-adding.js";
 export {
   BUILT_IN_COLLECTIONS,
   type CollectionRelease,

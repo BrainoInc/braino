@@ -402,6 +402,15 @@ describe("the supported self-hosted stack", () => {
     expect(scheduler).toContain("sweepCollectionRelationships");
   });
 
+  it("purges collections deleted more than the retention period ago", () => {
+    const scheduler = readFileSync(resolve(root, "runtime/scheduler.mjs"), "utf8");
+
+    expect(scheduler).toContain("purgeExpiredDeletedCollections");
+    expect(scheduler).toContain("await purgeDeletedCollections();");
+    expect(scheduler).toMatch(/setInterval\(purgeDeletedCollections, /);
+    expect(scheduler).toContain("clearInterval(purgeInterval);");
+  });
+
   it("fails CI on high or critical dependency advisories", () => {
     const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
