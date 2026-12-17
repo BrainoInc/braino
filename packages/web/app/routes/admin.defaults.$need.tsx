@@ -5,6 +5,7 @@ import {
   listPluginInstallations,
   removePluginInstallation,
 } from "@braino/host";
+import { providersManaged } from "@braino/host/marketplace";
 import {
   ModelPluginVerificationError,
   activateWorkspaceModelPlugin,
@@ -87,6 +88,7 @@ function modelState(installed: InstalledModelPlugin | undefined): OptionState {
 async function needContext(request: Request, params: Params) {
   const need = needFrom(params.need);
   if (!need) throw new Response("Not found", { status: 404 });
+  if (providersManaged() && need !== "team-chat") throw redirect("/admin");
   const setup = await loadModelSetup(request);
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
   // A model the deployment's environment sets is changed there; Defaults says so.
@@ -161,8 +163,9 @@ export async function loader({ request, params }: { request: Request; params: Pa
     options[0];
   return {
     need,
+    hosted: providersManaged(),
     workspace: setup.workspace,
-    ready: setup.ready,
+    ready: providersManaged() || setup.ready,
     saved: url.searchParams.get("saved") === "1",
     options,
     selected: await selection(request, context, option),
@@ -957,8 +960,12 @@ export default function NeedPage() {
             <span aria-hidden>›</span>
             <Link to="/admin">{t("Admin")}</Link>
             <span aria-hidden>›</span>
-            <Link to="/admin/defaults">{t("Defaults")}</Link>
-            <span aria-hidden>›</span>
+            {!data.hosted && (
+              <>
+                <Link to="/admin/defaults">{t("Defaults")}</Link>
+                <span aria-hidden>›</span>
+              </>
+            )}
             <span aria-current="page">{copy.title}</span>
           </nav>
         }

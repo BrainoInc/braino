@@ -1,5 +1,6 @@
 import { withClient } from "@braino/db";
 import { listPluginInstallations } from "@braino/host";
+import { providersManaged } from "@braino/host/marketplace";
 import { useT } from "@braino/shared/i18n/react";
 import {
   BUILT_IN_PLUGIN_BRANDS,
@@ -54,6 +55,7 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 }
 
 export async function loader({ request }: { request: Request }) {
+  if (providersManaged()) throw redirect("/admin");
   const setup = await loadModelSetup(request);
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
   const installations = await withClient((client) =>
@@ -135,6 +137,7 @@ export async function loader({ request }: { request: Request }) {
 
 /** Tries the models the environment names again, for an owner who was told one is not in use. */
 export async function action({ request }: { request: Request }) {
+  if (providersManaged()) throw redirect("/admin");
   const setup = await loadModelSetup(request);
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
   await applyManagedModels({ now: true });

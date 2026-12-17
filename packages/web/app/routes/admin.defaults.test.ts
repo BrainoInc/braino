@@ -199,6 +199,31 @@ async function redirected(sent: Promise<unknown>): Promise<string | null> {
 }
 
 describe("Defaults", () => {
+  it("keeps chat, search and email under host management on reads and writes, preserving team chat", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    try {
+      const path = "/admin/defaults";
+      expect(await redirected(indexLoader({ request: request(path) }))).toBe("/admin");
+      expect(await redirected(indexAction({ request: request(path, {}) }))).toBe("/admin");
+      for (const need of ["chat", "embedding", "email"]) {
+        const params = { need };
+        expect(await redirected(loader({ request: request(`${path}/${need}`), params }))).toBe(
+          "/admin",
+        );
+        expect(
+          await redirected(
+            action({ request: request(`${path}/${need}`, { intent: "remove" }), params }),
+          ),
+        ).toBe("/admin");
+      }
+      expect(mocks.applyManagedModels).not.toHaveBeenCalled();
+      await expect(
+        loader({ request: request("/admin/defaults/team-chat"), params: { need: "team-chat" } }),
+      ).resolves.toMatchObject({ need: "team-chat", hosted: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("lists each need with the provider the workspace uses for it", async () => {
     mocks.loadModelSetup.mockResolvedValue(
       setup({
