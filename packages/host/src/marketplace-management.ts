@@ -34,12 +34,18 @@ import {
 } from "./workspace-model-plugins.js";
 
 type Owner = { workspaceId: string; userId: string };
+// A managed host installs and verifies the workspace providers outside the web process.
+export function providersManaged() {
+  return process.env.BRAINO_MANAGED_PROVIDERS === "1";
+}
+
 function marketplaceCapability(manifest: Readonly<PluginManifest>) {
   // Sending mail is reserved for the email providers Braino ships.
   if (manifest.permissions.smtp) return null;
   if (Object.keys(manifest.capabilities).length !== 1) return null;
   if (manifest.capabilities["source.pull"] === 1) return "source.pull";
   if (
+    !providersManaged() &&
     manifest.capabilities["chat.complete"] === 1 &&
     fields(manifest.configurationSchema).some((f) => f.name === "model")
   )

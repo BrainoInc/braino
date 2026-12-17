@@ -6,6 +6,7 @@ import {
   getWorkspaceAdminOverview,
   updateWorkspaceSettings,
 } from "@braino/host";
+import { providersManaged } from "@braino/host/marketplace";
 import { type Translator, msg } from "@braino/shared/i18n";
 import { type ReactTranslator, useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
@@ -84,7 +85,7 @@ function deploymentStatus(
         : embeddingProvider
           ? t("{provider} embeddings", { provider: embeddingProvider })
           : t("automatic embeddings"),
-    models: plugins.ready ? t("Ready") : t("Setup required"),
+    models: plugins.ready ? t("Ready") : providersManaged() ? t("Waiting") : t("Setup required"),
     transport: publicHost.startsWith("https://")
       ? "HTTPS"
       : publicHost.startsWith("http://localhost") || publicHost.startsWith("http://127.0.0.1")
@@ -117,6 +118,7 @@ export async function loader({ request }: { request: Request }) {
     const models = await loadModelSetup(request);
     return {
       overview,
+      hosted: providersManaged(),
       deployment: deploymentStatus(
         request,
         {
@@ -496,11 +498,19 @@ export default function AdminPage() {
                 title={t("Sources")}
                 description={t("Connect sources, GitHub, and webhooks.")}
               />
-              <AdminLink
-                to="/admin/defaults"
-                title={t("Defaults")}
-                description={t("Choose the providers for chat, search, email and team chat.")}
-              />
+              {data.hosted ? (
+                <AdminLink
+                  to="/admin/defaults/team-chat"
+                  title={t("Team chat")}
+                  description={t("Let your team talk to Señor Braino from Slack.")}
+                />
+              ) : (
+                <AdminLink
+                  to="/admin/defaults"
+                  title={t("Defaults")}
+                  description={t("Choose the providers for chat, search, email and team chat.")}
+                />
+              )}
               <AdminLink
                 to="/extensions"
                 title={t("Extensions")}

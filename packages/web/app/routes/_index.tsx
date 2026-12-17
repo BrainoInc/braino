@@ -5,13 +5,14 @@ import {
   initializeSingleWorkspace,
   reservePasswordSignInAttempt,
 } from "@braino/host";
+import { providersManaged } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { NarrowPageMain, PageMain } from "@braino/ui";
 import { useEffect, useState } from "react";
-import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, Link, redirect, useActionData, useLoaderData, useRevalidator } from "react-router";
 import { Orbit } from "~/components/orbit";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
@@ -50,6 +51,7 @@ interface WorkspaceView {
 type LoaderData =
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
   | { screen: "setup"; modelsToChoose: number }
+  | { screen: "preparing" }
   | { screen: "signin"; workspaceName: string; next: string }
   | {
       screen: "dashboard";
@@ -69,6 +71,7 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 export async function loader({ request }: { request: Request }): Promise<LoaderData> {
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) {
+    if (providersManaged()) return { screen: "setup", modelsToChoose: 0 };
     const managed = await managedModels();
     return {
       screen: "setup",
@@ -86,6 +89,7 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
   const readiness = () =>
     withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id));
   let modelPlugins = await readiness();
+  if (!modelPlugins.ready && providersManaged()) return { screen: "preparing" };
   // The models this deployment's environment names may not be in use yet: the
   // app can start before the plugin service that tests them.
   if (!modelPlugins.ready && (await applyManagedModels())) modelPlugins = await readiness();
@@ -174,7 +178,7 @@ export async function action({ request }: { request: Request }) {
         }),
       );
       // A deployment that names its models has them in use before the owner's first page.
-      await applyManagedModels({ now: true });
+      if (!providersManaged()) await applyManagedModels({ now: true });
       // Signed in with the password just chosen, which the root then holds at
       // /secure-account until the owner sets up a second factor.
       return signedIn(initialized.owner.id, "/", { passwordGiven: true });
@@ -230,6 +234,7 @@ export default function Home() {
   const data = useLoaderData() as LoaderData;
   const actionData = useActionData() as { error?: string; tokenRefused?: boolean } | undefined;
 
+  if (data.screen === "preparing") return <PreparingWorkspace />;
   if (data.screen === "setup") {
     return (
       <Setup
@@ -243,6 +248,29 @@ export default function Home() {
     return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
   }
   return <WorkspaceHome data={data} />;
+}
+
+function PreparingWorkspace() {
+  const t = useT();
+  const { state, revalidate } = useRevalidator();
+  useEffect(() => {
+    if (state !== "idle") return;
+    const next = setTimeout(() => void revalidate(), 3000);
+    return () => clearTimeout(next);
+  }, [state, revalidate]);
+  return (
+    <NarrowPageMain className="py-6">
+      <Card>
+        <CardContent className="p-6">
+          <output className="text-sm">
+            {t(
+              "Your workspace will open automatically once Braino finishes setting up chat and search.",
+            )}
+          </output>
+        </CardContent>
+      </Card>
+    </NarrowPageMain>
+  );
 }
 
 function Breadcrumb({ children }: { children: React.ReactNode }) {

@@ -1,4 +1,5 @@
 export {
+  providersManaged,
   marketplaceView,
   marketplaceAction,
   collectionAppNeeds,

@@ -92,6 +92,16 @@ it("installs a reviewed chat provider and requires a successful test before swit
   const installed = await listing();
   if (!installed?.installationId) throw new Error("Expected chat installation");
   const id = { installationId: installed.installationId };
+  vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+  try {
+    expect(await listing()).toBeUndefined();
+    await expect(action("uninstall", id)).rejects.toThrow(/unknown plugin/i);
+    await expect(
+      action("install", { pluginId: release.manifest.id, releaseKey: initial.releaseKey }),
+    ).rejects.toThrow(/release changed/i);
+  } finally {
+    vi.unstubAllEnvs();
+  }
   expect(installed.configuration.model).toBe("fixture-model");
   expect(installed.active).toBe(false);
   await expect(action("activate", id)).rejects.toThrow(/verify/i);
