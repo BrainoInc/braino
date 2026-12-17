@@ -1,5 +1,5 @@
 import type { CollectionRole, PoolClient } from "@braino/db";
-import { WRITE_ALL, normalizeWriteTypes } from "@braino/shared";
+import { WRITE_ALL, generateUlid, normalizeWriteTypes } from "@braino/shared";
 
 const ROLES = new Set<CollectionRole>(["owner", "writer", "reader"]);
 
@@ -212,6 +212,104 @@ export async function resetCollaboratorSecondFactor(
       [input.userId],
     );
     await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/**
+ * An owner's reset of a collaborator who lost what they sign in with, ported
+ * from Hosted Braino's lib/account-reset.server.ts (there a superadmin's). It
+ * keeps the person, their history and access, moves the account to `email`, an
+ * address the owner checked outside Braino, removes their password, passkeys,
+ * authenticator app and any pending phone approval, and gives the account a new
+ * stamp, which ends every session and remembered device. The caller then
+ * emails the new address the link that chooses a new password; the second
+ * factor follows on the next sign-in. Returns the address, normalized.
+ */
+export async function resetCollaboratorAccount(
+  client: PoolClient,
+  input: { workspaceId: string; actorId: string; userId: string; email: string },
+): Promise<{ email: string; name: string }> {
+  if (input.actorId === input.userId) {
+    throw new WorkspaceAccessError(
+      "Ask another owner to reset your own account.",
+      "cannot_change_own_access",
+      409,
+    );
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new WorkspaceAccessError("Enter a valid email address.", "invalid_email");
+  }
+  await client.query("BEGIN");
+  try {
+    await requireWorkspaceOwner(client, input.workspaceId, input.actorId);
+    const member = await client.query<{
+      email: string | null;
+      name: string | null;
+      username: string | null;
+      had_password: boolean;
+      passkeys: number;
+      authenticator_apps: number;
+    }>(
+      `SELECT u.email, u.name, u.username, u.password_hash IS NOT NULL AS had_password,
+              (SELECT count(*)::int FROM passkeys p WHERE p.user_id = u.id) AS passkeys,
+              (SELECT count(*)::int FROM authenticator_apps a WHERE a.user_id = u.id)
+                AS authenticator_apps
+         FROM workspace_users wu JOIN users u ON u.id = wu.user_id
+        WHERE wu.workspace_id = $1 AND wu.user_id = $2 AND u.deactivated_at IS NULL
+        FOR UPDATE OF u`,
+      [input.workspaceId, input.userId],
+    );
+    const target = member.rows[0];
+    if (!target) {
+      throw new WorkspaceAccessError("Collaborator not found.", "collaborator_not_found", 404);
+    }
+    const used = await client.query(
+      "SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2 LIMIT 1",
+      [email, input.userId],
+    );
+    if (used.rows[0]) {
+      throw new WorkspaceAccessError(
+        "That email belongs to another Braino account.",
+        "email_taken",
+        409,
+      );
+    }
+    await client.query("DELETE FROM phone_approvals WHERE user_id = $1", [input.userId]);
+    await client.query("DELETE FROM authenticator_apps WHERE user_id = $1", [input.userId]);
+    await client.query("DELETE FROM passkeys WHERE user_id = $1", [input.userId]);
+    await client.query(
+      `UPDATE users
+          SET email = $2, password_hash = NULL,
+              stamp = gen_random_uuid()::text, updated_at = now()
+        WHERE id = $1`,
+      [input.userId, email],
+    );
+    await client.query(
+      `INSERT INTO audit_events
+         (event_id, at, by_user, workspace_id, entity_type, entity_id, op,
+          before_json, after_json, reason)
+       VALUES ($1, now(), $2, $3, 'user', $4, 'entity.update', $5::jsonb, $6::jsonb, $7)`,
+      [
+        `evt_${generateUlid()}`,
+        input.actorId,
+        input.workspaceId,
+        input.userId,
+        JSON.stringify({
+          email: target.email,
+          had_password: target.had_password,
+          passkeys: target.passkeys,
+          authenticator_apps: target.authenticator_apps,
+        }),
+        JSON.stringify({ email, credentials_cleared: true, sessions_invalidated: true }),
+        "Owner account reset",
+      ],
+    );
+    await client.query("COMMIT");
+    return { email, name: target.name?.trim() || target.username || email };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

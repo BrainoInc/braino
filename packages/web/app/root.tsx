@@ -46,7 +46,20 @@ interface RootData {
  * runs before this loader. Resource routes (the API, MCP, webhooks) never run
  * it, so agents and integrations keep answering.
  */
-export const UNSECURED_PAGES = ["/secure-account", "/recovery-codes", "/sign-in/confirm"];
+export const UNSECURED_PAGES = [
+  "/secure-account",
+  "/recovery-codes",
+  "/sign-in/confirm",
+  "/sign-in/approve",
+];
+
+/**
+ * Then anyone without a name gives it, so everything that names a person, and
+ * draws their initials where there's no room for a name, can (Alexander,
+ * 2026-11-16: "Every person needs to have a name."; ported from Hosted Braino's
+ * root).
+ */
+export const UNNAMED_PAGES = [...UNSECURED_PAGES, "/your-name", "/confirm-email"];
 
 export async function loader({ request }: { request: Request }): Promise<RootData> {
   const locale = localeFromRequest(request);
@@ -58,8 +71,12 @@ export async function loader({ request }: { request: Request }): Promise<RootDat
   }
   const user = await getCurrentUser(request);
   const url = new URL(request.url);
+  const here = encodeURIComponent(`${url.pathname}${url.search}`);
   if (user && !user.hasSecondFactor && !UNSECURED_PAGES.includes(url.pathname)) {
-    throw redirect(`/secure-account?next=${encodeURIComponent(`${url.pathname}${url.search}`)}`);
+    throw redirect(`/secure-account?next=${here}`);
+  }
+  if (user && !user.hasName && !UNNAMED_PAGES.includes(url.pathname)) {
+    throw redirect(`/your-name?next=${here}`);
   }
   const modelsReady = (
     await withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id))

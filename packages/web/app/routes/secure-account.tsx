@@ -3,7 +3,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@brai
 import { NarrowPageMain } from "@braino/ui";
 import { Form, Link, redirect } from "react-router";
 import { AccountError, AccountField, AccountForm } from "~/components/account-form";
+import { requestEmailChange } from "~/lib/email-change.server";
 import { listPasskeys, removePasskey } from "~/lib/passkeys.server";
+import { publicOrigin } from "~/lib/public-origin.server";
 import { unusedRecoveryCodes } from "~/lib/recovery-codes.server";
 import {
   MAX_FORM_BODY_BYTES,
@@ -18,6 +20,7 @@ import {
   type Steps,
   accountById,
   gavePassword,
+  hasSecondFactor,
   readChange,
   secureAccount,
   signedIn,
@@ -25,7 +28,8 @@ import {
 } from "~/lib/second-factor.server";
 import { readSessionIdentity } from "~/lib/session.server";
 import { authenticatorOf, authenticatorSetup, removeAuthenticator } from "~/lib/totp.server";
-import { metaTranslator } from "~/locales/catalog";
+import { canSendEmail } from "~/lib/workspace-email.server";
+import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
 /**
  * /secure-account — where a person sets up the second factor they sign in with
@@ -40,7 +44,11 @@ import { metaTranslator } from "~/locales/catalog";
  * the account has, to add another passkey (`?change=passkey`), set up or
  * replace the app (`?change=authenticator`), or remove either, never the last.
  * Adding asks for the password, unless this browser gave it in the last ten
- * minutes. Every save and removal gives the account a new stamp, which ends
+ * minutes. Changing the password (`?change=password`, from Hosted Braino's
+ * page) is confirmed with a second factor instead: a passkey, an authenticator
+ * code or a recovery code. Changing the email sends a link to the new address,
+ * which /confirm-email follows (decision_01M5EA9HVPXG0SF7FVZWCGXSQ1), once the
+ * workspace has an email plugin to send it with. Every save and removal gives the account a new stamp, which ends
  * every other session and forgets every remembered device, and signs this
  * browser in again (decision_01M64JV7YNX6WXPSS3QRBZBSP7).
  */
@@ -62,7 +70,10 @@ export async function loader({ request }: { request: Request }) {
   const account = await signedInAccount(request);
   const url = new URL(request.url);
   const next = safeReturnPath(url.searchParams.get("next"));
-  const change = readChange(url.searchParams.get("change"));
+  // Changing the password is confirmed with a second factor, so an account
+  // without one sets that up first.
+  const asked = readChange(url.searchParams.get("change"));
+  const change: Change = asked === "password" && !hasSecondFactor(account) ? null : asked;
   const steps = stepsFor(account, change, gavePassword(request, account));
   const app = await authenticatorOf(account.id);
   return {
@@ -70,6 +81,9 @@ export async function loader({ request }: { request: Request }) {
     email: account.email,
     change,
     steps,
+    hasPasskey: account.hasPasskey,
+    hasAuthenticator: account.hasAuthenticator,
+    canEmail: steps ? false : await canSendEmail(),
     backup: steps?.add === "authenticator" && account.hasPasskey && !account.hasAuthenticator,
     setup: steps?.add === "authenticator" ? authenticatorSetup(account.email, account.stamp) : null,
     passkeys: (await listPasskeys(account.id)).map((passkey) => ({
@@ -99,6 +113,16 @@ export async function action({ request }: { request: Request }) {
   const account = await signedInAccount(request);
   const next = safeReturnPath(String(form.get("next") ?? ""));
   const intent = String(form.get("intent") ?? "");
+  if (intent === "email") {
+    const t = await requestTranslator(request);
+    const sent = await requestEmailChange(
+      account.id,
+      String(form.get("email") ?? ""),
+      publicOrigin(request),
+      t,
+    );
+    return "error" in sent ? { error: sent.error } : { emailSent: sent.sent };
+  }
   if (intent === "remove-passkey" || intent === "remove-authenticator") {
     const removed =
       intent === "remove-passkey"
@@ -109,7 +133,13 @@ export async function action({ request }: { request: Request }) {
   }
   const steps = stepsFor(account, readChange(form.get("change")), gavePassword(request, account));
   if (!steps) return { error: SIGN_IN_AGAIN };
-  const saved = await secureAccount(request, account, steps, form);
+  const saved = await secureAccount(
+    request,
+    account,
+    steps,
+    form,
+    await requestTranslator(request),
+  );
   if ("error" in saved) return saved;
   // After a passkey, an authenticator app as a backup for computers without
   // it, which may wait; it doesn't ask again for the password.
@@ -149,7 +179,7 @@ export default function SecureAccount({
   actionData,
 }: {
   loaderData: Page;
-  actionData?: { error?: string } | undefined;
+  actionData?: { error?: string; emailSent?: string } | undefined;
 }) {
   const t = useT();
   const error = actionData?.error && t(actionData.error);
@@ -166,7 +196,7 @@ export default function SecureAccount({
           <StepsForm page={loaderData} steps={loaderData.steps} error={error} />
         </Card>
       ) : (
-        <Factors page={loaderData} error={error} />
+        <Factors page={loaderData} error={error} emailSent={actionData?.emailSent} />
       )}
     </NarrowPageMain>
   );
@@ -178,31 +208,48 @@ function StepsForm({ page, steps, error }: { page: Page; steps: Steps; error?: s
   const t = useT();
   const added = steps.add;
   const firstFactor = page.passkeys.length === 0 && !page.authenticator;
+  const factors = confirmWith(page);
+  const passkey = added === "passkey" ? "add" : !added && page.hasPasskey ? "use" : null;
   return (
     <>
       <CardHeader>
         <CardTitle>
-          {added === "passkey" ? t("Add a passkey") : t("Set up an authenticator app")}
+          {added === "passkey"
+            ? t("Add a passkey")
+            : added === "authenticator"
+              ? t("Set up an authenticator app")
+              : t("Choose a new password")}
         </CardTitle>
         <CardDescription>
-          {page.backup
-            ? t("A code from it signs you in on computers that don't have your passkey.")
-            : firstFactor
-              ? t(
-                  "Braino signs you in with your email, your password and a passkey or a code from an authenticator app. Set one up to keep going.",
-                )
-              : steps.password === "current"
+          {!added
+            ? t(
+                "Then confirm with {factors, select, all {your passkey, authenticator app or a recovery code} authenticator {your authenticator app or a recovery code} other {your passkey}}. You'll be signed out everywhere else.",
+                { factors },
+              )
+            : page.backup
+              ? t("A code from it signs you in on computers that don't have your passkey.")
+              : firstFactor
                 ? t(
-                    "Confirm with your password, then set up {added, select, authenticator {an authenticator app} other {a passkey}}. You'll be signed out everywhere else.",
-                    { added },
+                    "Braino signs you in with your email, your password and a passkey or a code from an authenticator app. Set one up to keep going.",
                   )
-                : t("You'll be signed out everywhere else.")}
+                : steps.password === "current"
+                  ? t(
+                      "Confirm with your password, then set up {added, select, authenticator {an authenticator app} other {a passkey}}. You'll be signed out everywhere else.",
+                      { added },
+                    )
+                  : t("You'll be signed out everywhere else.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <AccountForm
-          passkey={added === "passkey" ? "add" : null}
-          submitLabel={added === "passkey" ? t("Add passkey") : t("Set up authenticator app")}
+          passkey={passkey}
+          submitLabel={
+            added === "passkey"
+              ? t("Add passkey")
+              : added === "authenticator"
+                ? t("Set up authenticator app")
+                : t("Save password")
+          }
         >
           <input type="hidden" name="next" value={page.next} />
           {page.change ? <input type="hidden" name="change" value={page.change} /> : null}
@@ -214,7 +261,17 @@ function StepsForm({ page, steps, error }: { page: Page; steps: Steps; error?: s
             autoComplete="username"
             hidden
           />
-          {steps.password === "current" ? (
+          {steps.password === "new" ? (
+            <AccountField
+              label={t("New password")}
+              type="password"
+              name="new_password"
+              required
+              minLength={12}
+              maxLength={200}
+              autoComplete="new-password"
+            />
+          ) : steps.password === "current" ? (
             <AccountField
               label={t("Your password")}
               type="password"
@@ -273,6 +330,21 @@ function StepsForm({ page, steps, error }: { page: Page; steps: Steps; error?: s
               />
             </>
           ) : null}
+          {!added && page.hasAuthenticator ? (
+            <AccountField
+              label={t("Authenticator or recovery code")}
+              name="code"
+              required={!page.hasPasskey}
+              maxLength={19}
+              autoComplete="one-time-code"
+              spellCheck={false}
+            />
+          ) : null}
+          {!added && page.hasAuthenticator && page.hasPasskey ? (
+            <p className="text-xs text-muted-foreground">
+              {t("Using a passkey? Leave the code empty.")}
+            </p>
+          ) : null}
         </AccountForm>
         <AccountError error={error} />
         {page.backup || !firstFactor ? (
@@ -287,12 +359,85 @@ function StepsForm({ page, steps, error }: { page: Page; steps: Steps; error?: s
   );
 }
 
+/** Which second factors the person can prove it is them with: the `factors`
+ *  choice in the sentences that say "confirm with …". */
+function confirmWith(page: Page): "all" | "authenticator" | "passkey" {
+  if (page.hasPasskey && page.hasAuthenticator) return "all";
+  return page.hasAuthenticator ? "authenticator" : "passkey";
+}
+
 /** The second factors the account has, to add, replace or remove. */
-function Factors({ page, error }: { page: Page; error?: string | "" }) {
+function Factors({
+  page,
+  error,
+  emailSent,
+}: { page: Page; error?: string | ""; emailSent?: string | undefined }) {
   const t = useT();
   const { passkeys, authenticator } = page;
   return (
     <>
+      <Card id="email">
+        <CardHeader>
+          <CardTitle>{t("Email")}</CardTitle>
+          <CardDescription>
+            {t.rich(
+              "You sign in with <email>{address}</email>, and Braino sends your email there.",
+              {
+                address: page.email,
+                email: (children) => <span className="text-foreground">{children}</span>,
+              },
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {emailSent ? (
+            <output className="block text-xs">
+              {t(
+                "Check {email} for a link to confirm it. Until you follow it, Braino keeps using your current address.",
+                { email: emailSent },
+              )}
+            </output>
+          ) : page.canEmail ? (
+            <Form method="post" className="flex flex-wrap items-end gap-2">
+              <input type="hidden" name="intent" value="email" />
+              <div className="min-w-0 flex-1">
+                <AccountField
+                  label={t("New email")}
+                  type="email"
+                  name="email"
+                  required
+                  autoComplete="email"
+                />
+              </div>
+              <button type="submit" className={BUTTON_LINK}>
+                {t("Send confirmation link")}
+              </button>
+            </Form>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "To change it, the workspace needs an email provider to send the confirmation link with.",
+              )}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("Password")}</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm">
+          <Link to={changePath(page, "password")} className={LINK}>
+            {t("Change your password")}
+          </Link>{" "}
+          <span className="text-muted-foreground">
+            {t(
+              "(confirm with {factors, select, all {your passkey, authenticator app or a recovery code} authenticator {your authenticator app or a recovery code} other {your passkey}})",
+              { factors: confirmWith(page) },
+            )}
+          </span>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle>{t("Passkeys")}</CardTitle>

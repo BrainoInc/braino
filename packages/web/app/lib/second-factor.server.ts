@@ -14,7 +14,7 @@
 // a lost one is replaced from a recovery code, another passkey, the workspace
 // owner's reset on /collaborators, or the operator (docs/operations.md).
 import { withClient } from "@braino/db";
-import { msg } from "@braino/shared/i18n";
+import { type Translator, msg } from "@braino/shared/i18n";
 import { redirect } from "react-router";
 import {
   type NewPasskey,
@@ -23,7 +23,8 @@ import {
   insertPasskey,
   verifyNewPasskey,
 } from "./passkeys.server";
-import { verifyPassword } from "./password.server";
+import { hashPassword, passwordError, verifyPassword } from "./password.server";
+import { APPROVAL_GONE, takeApproval } from "./phone-approval.server";
 import { generateRecoveryCodes, pendingRecoveryCodesCookie } from "./recovery-codes.server";
 import { safeReturnPath } from "./safe-return-path";
 import { clearPassCookie, createPassCookie, readPass } from "./session.server";
@@ -150,9 +151,10 @@ export async function signingIn(request: Request): Promise<Account | null> {
 }
 
 /**
- * /sign-in/confirm, the second step: a code typed, checked against the
- * person's authenticator app or recovery codes, or else the passkey the
- * browser signed with. Signs them in and, when they ticked "Remember this
+ * /sign-in/confirm, the second step: the approval their phone gave the QR code
+ * this browser showed (lib/phone-approval.server.ts), a code typed, checked
+ * against the person's authenticator app or recovery codes, or else the
+ * passkey the browser signed with. Signs them in and, when they ticked "Remember this
  * device", lets this browser skip this step for 60 days. A browser that hasn't
  * just taken their password goes back to sign in, so only someone with the
  * password can spend the tries an authenticator app has.
@@ -164,35 +166,52 @@ export async function finishSignIn(
   const next = safeReturnPath(String(form.get("next") ?? ""));
   const account = await signingIn(request);
   if (!account) return redirect(withNext("/", next));
+  const approval = String(form.get("approval") ?? "");
   const code = String(form.get("code") ?? "").trim();
-  const used =
-    code || !account.hasPasskey
+  const used = approval
+    ? (await takeApproval(approval, account.id))
+      ? ({ ok: true } as const)
+      : { error: APPROVAL_GONE }
+    : code || !account.hasPasskey
       ? await checkSecondFactorCode(account.id, code)
       : await checkPasskey(request, form.get("response"), account.id);
   if ("error" in used) return used;
   return signedIn(account.id, next, { rememberDevice: form.get("remember") === "on" });
 }
 
-/** The second factor /secure-account adds: a passkey or an authenticator app,
- *  in place of any the account had. */
-export type Change = "passkey" | "authenticator" | null;
+/** What /secure-account replaces or adds: the password, or a second factor, a
+ *  passkey or an authenticator app (in place of any the account had). */
+export type Change = "password" | "passkey" | "authenticator" | null;
+
+const CHANGES = ["password", "passkey", "authenticator"] as const;
 
 export function readChange(input: unknown): Change {
-  return input === "passkey" || input === "authenticator" ? input : null;
+  return CHANGES.find((change) => change === input) ?? null;
 }
 
 /**
- * What /secure-account asks for: the password, or nothing when this browser
- * just gave it, and the second factor to add. Null when the account already
- * has a second factor and nothing was chosen, which shows what it has instead.
+ * What /secure-account asks for: a new password, the one they have, or
+ * nothing when this browser just gave it; and the second factor to add, or
+ * null to prove it is them with one they have. Ported from Hosted Braino's
+ * lib/account.server.ts: changing the password (`?change=password`) is
+ * confirmed with a second factor, never the password it replaces, so it needs
+ * one; an account without one sets that up first. Null when the account
+ * already has a second factor and nothing was chosen, which shows what it has
+ * instead.
  */
 export interface Steps {
-  password: "current" | "given";
-  add: "passkey" | "authenticator";
+  password: "new" | "current" | "given";
+  add: "passkey" | "authenticator" | null;
 }
 
 export function stepsFor(account: Account, change: Change, passwordGiven: boolean): Steps | null {
-  const add = change ?? (hasSecondFactor(account) ? null : "passkey");
+  if (change === "password" && hasSecondFactor(account)) return { password: "new", add: null };
+  const add =
+    change === "passkey" || change === "authenticator"
+      ? change
+      : hasSecondFactor(account)
+        ? null
+        : "passkey";
   if (!add) return null;
   return { password: passwordGiven ? "given" : "current", add };
 }
@@ -208,10 +227,12 @@ export const WRONG_PASSWORD = msg("That password isn't right.");
 export const SIGN_IN_AGAIN = msg("Sign in again.");
 
 /**
- * Save the second factor /secure-account asked for, once the password proves
- * it is them (unless this browser just gave it): a passkey the browser's
- * provider made, or the authenticator app the page offered, confirmed by a
- * code from it. Gives the account a new stamp, only while it is still the one
+ * Save what /secure-account asked for. A second factor, once the password
+ * proves it is them (unless this browser just gave it): a passkey the
+ * browser's provider made, or the authenticator app the page offered,
+ * confirmed by a code from it. Or a new password, once a second factor proves
+ * it is them: a passkey, an authenticator code or a recovery code; its rule is
+ * told in `t`'s language. Gives the account a new stamp, only while it is still the one
  * the session carried, which ends every other session, any pending sign-in and
  * every remembered device. Returns the recovery codes a new authenticator app
  * made, or why it can't be saved.
@@ -221,10 +242,17 @@ export async function secureAccount(
   account: Account,
   steps: Steps,
   form: FormData,
+  t: Translator,
 ): Promise<{ recoveryCodes: string[] | null } | { error: string }> {
+  let passwordHash: string | null = null;
   if (steps.password === "current") {
     const password = String(form.get("password") ?? "");
     if (!(await verifyPassword(password, account.passwordHash))) return { error: WRONG_PASSWORD };
+  } else if (steps.password === "new") {
+    const chosen = String(form.get("new_password") ?? "");
+    const problem = passwordError(chosen, t);
+    if (problem) return { error: problem };
+    passwordHash = await hashPassword(chosen);
   }
   let passkey: NewPasskey | null = null;
   let app: { secret: Buffer; step: number } | null = null;
@@ -234,21 +262,29 @@ export async function secureAccount(
     if ("error" in made) return made;
     if (made.userId !== account.id) return { error: SIGN_IN_AGAIN };
     passkey = made.passkey;
-  } else {
+  } else if (steps.add === "authenticator") {
     const secret = setupSecret(account.email, account.stamp);
     const step = matchingStep(secret, String(form.get("code") ?? ""));
     if (step === null) return { error: CODE_FAILED };
     app = { secret, step };
     recoveryCodes = generateRecoveryCodes();
+  } else {
+    const code = String(form.get("code") ?? "").trim();
+    const used =
+      code || !account.hasPasskey
+        ? await checkSecondFactorCode(account.id, code)
+        : await checkPasskey(request, form.get("response"), account.id);
+    if ("error" in used) return used;
   }
   const saved = await withClient(async (c) => {
     await c.query("BEGIN");
     try {
       const r = await c.query(
-        `UPDATE users SET stamp = gen_random_uuid()::text, updated_at = now()
+        `UPDATE users SET stamp = gen_random_uuid()::text,
+                          password_hash = coalesce($3, password_hash), updated_at = now()
           WHERE id = $1 AND stamp = $2
         RETURNING id`,
-        [account.id, account.stamp],
+        [account.id, account.stamp, passwordHash],
       );
       if (r.rows.length === 0) {
         await c.query("ROLLBACK");

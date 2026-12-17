@@ -3,11 +3,13 @@ import { withClient } from "@braino/db";
 import {
   AccountLinkError,
   WorkspaceAccessError,
+  createPasswordResetLink,
   createWorkspaceInvitation,
   getSingleWorkspaceState,
   listWorkspaceCollaborators,
   listWorkspaceInvitations,
   removeWorkspaceCollaborator,
+  resetCollaboratorAccount,
   resetCollaboratorSecondFactor,
   resolveWorkspaceEmailPlugin,
   revokeWorkspaceInvitation,
@@ -40,6 +42,7 @@ interface LoaderData {
 
 interface ActionData {
   error?: string;
+  reset?: { name: string; email: string };
 }
 
 const ROLE_LABELS: Record<CollectionRole, string> = {
@@ -183,6 +186,55 @@ export async function action({ request }: { request: Request }): Promise<Respons
           userId: text(form, "user_id"),
         }),
       );
+    } else if (intent === "reset_account") {
+      // An owner's account reset, ported from Hosted Braino's superadmin reset
+      // (lib/account-reset.server.ts): the collaborator moves to an address the
+      // owner checked, loses every sign-in credential, and gets the link that
+      // chooses a new password there. Checked first that the link can be sent.
+      const encryptionKey = pluginSecretsKey();
+      const host = pluginHostConnection();
+      if (!encryptionKey || !host) {
+        return { error: t("Connect an email provider before resetting an account.") };
+      }
+      return await withClient(async (client): Promise<ActionData> => {
+        const provider = await resolveWorkspaceEmailPlugin(client, {
+          workspaceId: state.workspace.id,
+          encryptionKey,
+          host,
+        });
+        if (!provider)
+          return { error: t("Connect an email provider before resetting an account.") };
+        const reset = await resetCollaboratorAccount(client, {
+          workspaceId: state.workspace.id,
+          actorId: user.id,
+          userId: text(form, "user_id"),
+          email: text(form, "email"),
+        });
+        const failed = (problem: string) => ({
+          error: t("The account was reset, but the setup email wasn't sent: {problem}", {
+            problem,
+          }),
+        });
+        const link = await createPasswordResetLink(client, { email: reset.email });
+        if (!link) return failed(t("Try again in a minute."));
+        const resetUrl = `${publicOrigin(request)}/reset-password/${encodeURIComponent(link.token)}`;
+        try {
+          await provider.send({
+            to: [link.email],
+            subject: `Set up your ${link.workspaceName} account again`,
+            text: [
+              `${user.name} reset your ${link.workspaceName} account on Braino, so you can sign in again.`,
+              "",
+              `Choose a new password: ${resetUrl}`,
+              "",
+              "Then set up a passkey or an authenticator app the first time you sign in. This link works once and expires in one hour.",
+            ].join("\n"),
+          });
+        } catch (error) {
+          return failed(error instanceof Error ? error.message : t("Unknown email error."));
+        }
+        return { reset: { name: reset.name, email: reset.email } };
+      });
     } else if (intent === "reset_second_factor") {
       await withClient((client) =>
         resetCollaboratorSecondFactor(client, {
@@ -305,6 +357,11 @@ export default function Collaborators() {
           {actionData.error}
         </p>
       ) : null}
+      {actionData?.reset ? (
+        <output className="block text-sm">
+          {t("Reset {name}'s account and sent a setup link to {email}.", actionData.reset)}
+        </output>
+      ) : null}
 
       <section className="space-y-3">
         {data.collaborators.map((person) => {
@@ -356,6 +413,37 @@ export default function Collaborators() {
                       </button>
                     </div>
                   </Form>
+                ) : null}
+                {data.canManage && !self ? (
+                  <details className="mt-3 text-xs">
+                    <summary className="cursor-pointer text-muted-foreground">
+                      {t("Account reset")}
+                    </summary>
+                    <Form method="post" className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto]">
+                      <input type="hidden" name="intent" value="reset_account" />
+                      <input type="hidden" name="user_id" value={person.id} />
+                      <p className="text-muted-foreground sm:col-span-2">
+                        {t(
+                          "For someone who lost their password and second factor, or the address they sign in with: Braino moves the account to an address you checked with them, removes their password, passkeys and authenticator app, signs them out everywhere and emails a link to choose a new password.",
+                        )}
+                      </p>
+                      <Field
+                        label={t("Verified email")}
+                        name="email"
+                        type="email"
+                        required
+                        defaultValue={person.email}
+                      />
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          className="neu-button rounded-md px-3 py-2 text-xs font-semibold text-destructive"
+                        >
+                          {t("Reset account and send setup link")}
+                        </button>
+                      </div>
+                    </Form>
+                  </details>
                 ) : null}
               </CardContent>
             </Card>
