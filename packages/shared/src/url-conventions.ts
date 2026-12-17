@@ -47,6 +47,13 @@ export const HOST_RESERVED_SLUGS: ReadonlySet<string> = new Set([
   "onboarding",
   "agents",
   "agent",
+  // Where agents look for setup instructions; each leads to /agents.
+  "docs",
+  "setup",
+  "ai",
+  "getting-started",
+  "install",
+  "protocol",
   "auth",
   "cli",
   "invite",

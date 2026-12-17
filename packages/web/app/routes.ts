@@ -39,6 +39,24 @@ export default [
     id: "workspace-agent",
   }),
   route("agents/braino-hook.mjs", "routes/agents.braino-hook[.]mjs.ts"),
+  // The instructions to give an agent, and what the Braino hook reads of them
+  // at each moment (?at=…). Ported from hosted Braino.
+  route("agents", "routes/agents.tsx"),
+  route("agents/instructions.md", "routes/agents.instructions[.]md.ts"),
+  // Where agents told to "set up Braino" probe first: each leads to /agents.
+  ...[
+    "docs",
+    "setup",
+    "agent",
+    "ai",
+    "getting-started",
+    "install",
+    "api",
+    "api/docs",
+    "protocol/canonical-instructions",
+  ].map((path) =>
+    route(path, "routes/agent-probes.ts", { id: `probe-${path.replaceAll("/", "-")}` }),
+  ),
   route("device", "routes/device.tsx"),
   route(
     "api/v1/workspaces/:workspaceHandle/connect.json",
