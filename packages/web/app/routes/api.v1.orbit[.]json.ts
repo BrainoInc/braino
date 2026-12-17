@@ -1,10 +1,10 @@
 import { withClient } from "@braino/db";
 import { getSingleWorkspaceState } from "@braino/host";
-import { getCurrentUser } from "~/lib/current-user.server";
+import { getApiPrincipal } from "~/lib/api-auth.server";
 import { loadOrbitActivity, sizeCollections } from "~/lib/orbit.server";
 
 export async function loader({ request }: { request: Request }) {
-  const user = await getCurrentUser(request);
+  const user = await getApiPrincipal(request);
   if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) return Response.json({ error: "Finish setup first." }, { status: 409 });
@@ -13,7 +13,7 @@ export async function loader({ request }: { request: Request }) {
       `SELECT EXISTS (
          SELECT 1 FROM workspace_users WHERE workspace_id = $1 AND user_id = $2
        ) AS present`,
-      [state.workspace.id, user.id],
+      [state.workspace.id, user.userId],
     );
     if (!member.rows[0]?.present) return null;
     const collections = await sizeCollections(client, state.workspace.id);

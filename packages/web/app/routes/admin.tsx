@@ -541,6 +541,26 @@ export default function AdminPage() {
               </dl>
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("Export workspace data")}</CardTitle>
+              <CardDescription>
+                {t(
+                  "Download the workspace settings, member roles, and the records, history, and mirrored content of active collections you own.",
+                )}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <a
+                href={`/workspaces/${overview.workspace.handle}/export.json`}
+                download
+                className="inline-block neu-button rounded-md px-3 py-1.5 text-xs font-semibold"
+              >
+                {t("Download JSON")}
+              </a>
+            </CardContent>
+          </Card>
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import { withClient } from "@braino/db";
 import { ChangesetError, applyChangeset } from "@braino/host";
-import { getCurrentUser } from "~/lib/current-user.server.js";
+import { getApiPrincipal, lookupCollection } from "~/lib/api-auth.server";
 import {
   MAX_JSON_BODY_BYTES,
   RequestBodyError,
@@ -27,8 +27,22 @@ export async function action({
   if (request.method !== "POST") {
     return Response.json({ error: "Use POST." }, { status: 405, headers: { Allow: "POST" } });
   }
-  const user = await getCurrentUser(request);
+  const user = await getApiPrincipal(request);
   if (!user) return Response.json({ error: "Authentication required." }, { status: 401 });
+  if (user.via === "token") {
+    // A token writes only within its grant: a collection of its workspace, at
+    // a writer's role or above. A session is judged by applyChangeset alone.
+    const found = await lookupCollection(user, params.collectionHandle ?? "");
+    if (found.state !== "ok") {
+      return Response.json({ ok: false, error: "Collection not found." }, { status: 404 });
+    }
+    if (found.role === "reader") {
+      return Response.json(
+        { ok: false, error: "This token can only read this collection." },
+        { status: 403 },
+      );
+    }
+  }
   let body: { operations?: unknown; reason?: unknown };
   try {
     body = (await readBoundedJson(request, MAX_JSON_BODY_BYTES)) as {
@@ -45,11 +59,16 @@ export async function action({
     const result = await withClient((client) =>
       applyChangeset(client, {
         collectionHandle: params.collectionHandle ?? "",
-        actorId: user.id,
+        actorId: user.userId,
         operations: body.operations,
         source: "api",
         reason: typeof body.reason === "string" ? body.reason.trim() || null : null,
-        metadata: { route: "changesets" },
+        metadata: {
+          route: "changesets",
+          ...(user.via === "token"
+            ? { auth: "bearer", client: user.tokenLabel ?? "MCP client" }
+            : {}),
+        },
       }),
     );
     return Response.json(result);
