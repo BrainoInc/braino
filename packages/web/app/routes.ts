@@ -94,5 +94,6 @@ export default [
   ),
   route(":collectionHandle", "routes/$collectionHandle.tsx"),
   route(":collectionHandle/code/*", "routes/$collectionHandle.code.$.tsx"),
+  route(":collectionHandle/settings", "routes/$collectionHandle.settings.tsx"),
   route(":collectionHandle/:nodeId", "routes/$collectionHandle.$nodeId.tsx"),
 ] satisfies RouteConfig;
