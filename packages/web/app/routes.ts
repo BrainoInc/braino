@@ -29,6 +29,7 @@ export default [
   route("sign-in/approve", "routes/sign-in.approve.tsx"),
   route("confirm-email", "routes/confirm-email.tsx"),
   route("your-name", "routes/your-name.tsx"),
+  route("users/:username", "routes/users.$username.tsx"),
   route("secure-account", "routes/secure-account.tsx"),
   route("recovery-codes", "routes/recovery-codes.tsx"),
   route("passkey-options", "routes/passkey-options.ts"),
