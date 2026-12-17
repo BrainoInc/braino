@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type PoolClient, withClient as defaultClientScope } from "@braino/db";
+import type { PoolClient } from "@braino/db";
 import { type PluginManifest, pluginConfigurationChoices } from "@braino/plugin-runtime";
 import type { ClientScope } from "./client-scope.js";
 import { listingRecordMap } from "./collection-adding.js";
@@ -105,27 +105,6 @@ function listingDetails(manifest: Readonly<PluginManifest>, release?: Marketplac
     capabilities: Object.keys(manifest.capabilities),
     settings: fields(manifest.configurationSchema),
     secrets: fields(manifest.secretSchema),
-  };
-}
-
-/** Public discovery exposes release metadata and aggregate statistics only. */
-export async function publicMarketplaceDirectory(withClient: ClientScope = defaultClientScope) {
-  const { releases, catalogUnavailable } = await compatibleReleases();
-  const statistics = await marketplaceStatistics(
-    withClient,
-    releases.map((r) => r.manifest.id),
-  );
-  return {
-    catalogUnavailable,
-    collections: [],
-    plugins: releases.map((release) => ({
-      ...listingDetails(release.manifest, release),
-      statistics: statistics(release.manifest.id),
-      releaseKey: null,
-      expandedAccess: false,
-      grants: [],
-      configuration: {},
-    })),
   };
 }
 

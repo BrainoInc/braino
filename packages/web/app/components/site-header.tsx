@@ -6,12 +6,15 @@ import { ThemeMenu } from "~/components/theme-menu";
 import { VersionPill } from "~/components/version-pill";
 import { cn } from "~/lib/cn";
 import type { CurrentUser } from "~/lib/current-user.server";
+import { marketplaceUrl } from "~/lib/marketplace";
 import { profilePath } from "~/lib/person-name";
 import type { Theme } from "~/lib/theme";
 
 interface SiteHeaderProps {
   user?: CurrentUser | null;
   isOwner?: boolean;
+  /** This instance's public address, for the marketplace to send installs back to. */
+  origin?: string | undefined;
   initialized?: boolean;
   theme?: Theme;
 }
@@ -25,6 +28,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function SiteHeader({
   user,
   isOwner = false,
+  origin,
   initialized = true,
   theme = "auto",
 }: SiteHeaderProps) {
@@ -47,7 +51,7 @@ export function SiteHeader({
       {...(user
         ? {
             navigation: ({ onNavigate }: { onNavigate?: () => void }) => (
-              <NavButtons user={user} isOwner={isOwner} onNavigate={onNavigate} />
+              <NavButtons user={user} isOwner={isOwner} origin={origin} onNavigate={onNavigate} />
             ),
           }
         : {})}
@@ -76,10 +80,12 @@ export function SiteHeader({
 function NavButtons({
   user,
   isOwner,
+  origin,
   onNavigate,
 }: {
   user: CurrentUser;
   isOwner: boolean;
+  origin: string | undefined;
   onNavigate?: () => void;
 }) {
   const t = useT();
@@ -96,9 +102,10 @@ function NavButtons({
       </NavLink>
       {isOwner ? (
         <>
-          <NavLink to="/extensions" className={navLinkClass} onClick={onNavigate}>
+          {/* Extensions are found on the marketplace alone (decision_01M9B6JG2RQZWKDR34M6P7TZG7). */}
+          <a href={marketplaceUrl({ workspace: origin })} className={navButtonClass}>
             {t("Extensions")}
-          </NavLink>
+          </a>
           <NavLink to="/admin" className={navLinkClass} onClick={onNavigate}>
             {t("Admin")}
           </NavLink>

@@ -7,11 +7,7 @@ import {
   downloadMarketplaceComponent,
   marketplaceCatalog,
 } from "../marketplace-catalog.js";
-import {
-  marketplaceAction,
-  marketplaceView,
-  publicMarketplaceDirectory,
-} from "../marketplace-management.js";
+import { marketplaceAction, marketplaceView } from "../marketplace-management.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 
 vi.mock("../marketplace-catalog.js", () => ({
@@ -117,16 +113,7 @@ it("installs a reviewed chat provider and requires a successful test before swit
   expect(runner).toHaveBeenCalledOnce();
   expect(await listing()).toMatchObject({ active: false, verified: true, grants: [] });
   await action("activate", id);
-  const publicPage = await publicMarketplaceDirectory(scope);
-  expect(publicPage.collections).toEqual([]);
-  expect(publicPage.plugins[0]).toMatchObject({
-    listing: release.listing,
-    releaseKey: null,
-    grants: [],
-    configuration: {},
-  });
-  expect(publicPage.plugins[0]).not.toHaveProperty("installationId");
-  expect(JSON.stringify(publicPage)).not.toContain("fixture-only");
+  expect(JSON.stringify(await marketplaceView(scope, principal))).not.toContain("fixture-only");
   vi.mocked(marketplaceCatalog).mockRejectedValueOnce(new Error("offline"));
   expect(await listing()).toMatchObject({ active: true, verified: true });
   await expect(action("uninstall", id)).rejects.toThrow(/replacement/i);
@@ -136,6 +123,14 @@ it("never offers a marketplace plugin that asks to send mail over SMTP", async (
   const db = await freshDb();
   const client = db as unknown as PoolClient;
   const scope = async <T>(operation: (client: PoolClient) => Promise<T>) => operation(client);
+  const { workspace, owner } = await initializeSingleWorkspace(client, {
+    workspaceHandle: "studio",
+    workspaceName: "Studio",
+    ownerEmail: "owner@example.test",
+    ownerUsername: "owner",
+    ownerName: "Owner",
+    ownerPasswordHash: "fixture",
+  });
   vi.mocked(marketplaceCatalog).mockResolvedValue([
     {
       manifest: {
@@ -156,5 +151,6 @@ it("never offers a marketplace plugin that asks to send mail over SMTP", async (
     },
   ]);
 
-  expect((await publicMarketplaceDirectory(scope)).plugins).toEqual([]);
+  const view = await marketplaceView(scope, { workspaceId: workspace.id, userId: owner.id });
+  expect(view.plugins).toEqual([]);
 });

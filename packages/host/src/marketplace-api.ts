@@ -4,7 +4,6 @@ export {
   marketplaceAction,
   collectionAppNeeds,
   connectCollectionApp,
-  publicMarketplaceDirectory,
 } from "./marketplace-management.js";
 export {
   addCollection,

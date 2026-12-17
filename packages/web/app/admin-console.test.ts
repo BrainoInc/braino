@@ -12,7 +12,7 @@ const senorBraino = readFileSync(resolve(app, "routes/api.v1.senor-braino[.]json
 const collaborators = readFileSync(resolve(app, "routes/collaborators.tsx"), "utf8");
 const integrations = readFileSync(resolve(app, "routes/integrations.tsx"), "utf8");
 const mcpTokens = readFileSync(resolve(app, "routes/mcp-tokens.tsx"), "utf8");
-const marketplace = readFileSync(resolve(app, "routes/plugins.marketplace.tsx"), "utf8");
+const marketplace = readFileSync(resolve(app, "routes/extensions.installed.tsx"), "utf8");
 const builtInPlugins = readFileSync(resolve(app, "lib/built-in-plugins.ts"), "utf8");
 const pluginCatalog = readFileSync(resolve(app, "lib/plugin-catalog.ts"), "utf8");
 const defaults = readFileSync(resolve(app, "routes/admin.defaults.tsx"), "utf8");
@@ -62,7 +62,7 @@ describe("open Braino administration", () => {
     expect(admin).toContain('to="/collaborators"');
     expect(admin).toContain('to="/integrations"');
     expect(admin).toContain('to="/admin/defaults"');
-    expect(admin).toContain('to="/extensions"');
+    expect(admin).toContain('to="/extensions/installed"');
     expect(admin).toContain('to="/mcp-tokens"');
   });
 
@@ -71,7 +71,7 @@ describe("open Braino administration", () => {
     // chooses a default app; Plugins holds only what the workspace added.
     expect(routes).toContain('route("admin/defaults", "routes/admin.defaults.tsx")');
     expect(routes).toContain('route("admin/defaults/:need", "routes/admin.defaults.$need.tsx")');
-    expect(routes).toContain('route("extensions/marketplace", "routes/plugins.marketplace.tsx")');
+    expect(routes).toContain('route("extensions/installed", "routes/extensions.installed.tsx")');
     expect(routes).not.toContain('route("apps"');
     expect(routes).not.toContain('route("admin/models"');
     expect(pluginCatalog).toContain('NEEDS = ["chat", "embedding", "email", "team-chat"]');
@@ -107,7 +107,7 @@ describe("open Braino administration", () => {
     expect(integrations).not.toContain('to="/integrations/slack-app"');
 
     expect(workspace.match(/to="\/integrations"/g)).toHaveLength(1);
-    expect(workspace).toContain('to="/extensions"');
+    expect(workspace).toContain('to="/extensions/installed"');
     expect(workspace).toContain('{t("Agent access")}');
   });
 

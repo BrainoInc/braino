@@ -378,3 +378,26 @@ it("sends a workspace that chooses its providers in settings there, instead of o
   expect(withSettings).not.toMatch(/value="activate"/);
   expect(withSettings).toContain(`href="/admin/defaults/chat?provider=${chat.id}"`);
 });
+
+it("shows an instance one view alone, with no store tabs, and leads an extension back where the host says", () => {
+  const first = data.plugins.find((plugin) => !plugin.installationId && !plugin.builtIn);
+  if (!first) throw new Error("Expected a plugin in the fixture.");
+  const listed = { ...first, releaseKey: "release-1" };
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      hideViews
+      data={{ ...data, plugins: [listed] }}
+      labels={labels}
+      initialView="discover"
+      initialPlugin={listed.id}
+      backLink={{ to: "https://marketplace.braino.dev/", label: "Extension marketplace" }}
+    />,
+  );
+  expect(markup).not.toContain('aria-label="Extension views"');
+  expect(markup).toMatch(
+    /href="https:\/\/marketplace\.braino\.dev\/"[^>]*>.*Extension marketplace/,
+  );
+  // Installing still takes the owner's review: the release key travels in a form.
+  expect(markup).toContain(`name="releaseKey" value="${listed.releaseKey}"`);
+  expect(markup).toMatch(/<button [^>]*value="install"/);
+});

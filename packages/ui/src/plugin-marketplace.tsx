@@ -200,6 +200,8 @@ export function PluginMarketplace({
   directoryOnly = false,
   directoryAction,
   defaultsPath,
+  hideViews = false,
+  backLink,
 }: {
   data: {
     catalogUnavailable: boolean;
@@ -220,6 +222,13 @@ export function PluginMarketplace({
    * instead of offering to make itself active.
    */
   defaultsPath?: (plugin: MarketplacePlugin) => string;
+  /**
+   * Shows one view alone, without the Discover, Installed and Publish tabs: an
+   * instance's installed extensions, or the one it is about to install.
+   */
+  hideViews?: boolean;
+  /** Where an extension's page leads back to, when not to the list it was opened from. */
+  backLink?: { to: string; label: string };
 }) {
   const t = useT();
   // Standalone consumers can use ordinary links. Router hosts provide the same
@@ -364,11 +373,13 @@ export function PluginMarketplace({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PluginViews
-          LinkComponent={LinkComponent}
-          viewsLabel={t("Extension views")}
-          views={views}
-        />
+        {!hideViews && (
+          <PluginViews
+            LinkComponent={LinkComponent}
+            viewsLabel={t("Extension views")}
+            views={views}
+          />
+        )}
         {browsing && (
           <label className="relative block w-full sm:w-72">
             <span className="sr-only">{searchLabel}</span>
@@ -422,11 +433,11 @@ export function PluginMarketplace({
           defaultsPath={defaultsPath}
           back={
             <LinkComponent
-              to={catalogHref(view)}
+              to={backLink?.to ?? catalogHref(view)}
               className="inline-flex items-center gap-1.5 font-mono text-xs"
             >
               <Arrow back />
-              {view === "installed" ? l.installed : (l.discover ?? "Discover")}
+              {backLink?.label ?? (view === "installed" ? l.installed : (l.discover ?? "Discover"))}
             </LinkComponent>
           }
         />
