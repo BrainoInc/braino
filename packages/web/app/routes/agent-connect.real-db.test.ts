@@ -23,6 +23,7 @@ import { action as deviceAuthorization } from "./oauth.device-authorization";
 import { action as register } from "./oauth.register";
 import { action as revoke } from "./oauth.revoke";
 import { action as token } from "./oauth.token";
+import { loader as connectYourAgents } from "./workspace-agent";
 
 const HOST = "https://knowledge.example";
 const HOOK = readFileSync(new URL("../../../cli/src/hook.mjs", import.meta.url), "utf8");
@@ -156,6 +157,17 @@ describe("braino connect against Open Braino", () => {
         WHERE c.client_name = 'Braino CLI'`,
     );
     expect(signIn.rows).toEqual([{ revoked: true }]);
+
+    // Connect your agents lists the computer, named for its hostname.
+    const named = await db.query<{ token_name: string }>(
+      "SELECT token_name FROM oauth_access_tokens WHERE NOT revoked",
+    );
+    expect(named.rows).toEqual([{ token_name: expect.stringMatching(/^braino connect · .+/) }]);
+    const page = await connectYourAgents({
+      request: new Request(`${HOST}/workspaces/acme/agent?run=local`, { headers: { cookie } }),
+      params: { workspaceHandle: "acme" },
+    });
+    expect(page.computers).toEqual([expect.objectContaining({ lastUsedAt: expect.any(String) })]);
   });
 
   it("tells an agent the hook hasn't briefed to tell its person, until it does", async () => {
@@ -202,8 +214,23 @@ describe("braino connect against Open Braino", () => {
       ]),
     });
 
-    // The hook and the MCP server's note send people to the one command.
-    expect(connectPage().headers.get("location")).toBe("/mcp-tokens");
+    // The hook and the MCP server's note send people to the workspace's
+    // Connect your agents page, keeping which kind of agent they run.
+    const sent = await connectPage({
+      request: new Request(`${HOST}/agents/connect?run=local`),
+    });
+    expect(sent.headers.get("location")).toBe("/workspaces/acme/agent?run=local");
+    const connect = await connectYourAgents({
+      request: new Request(`${HOST}/workspaces/acme/agent?run=local`, { headers: { cookie } }),
+      params: { workspaceHandle: "acme" },
+    });
+    expect(connect).toMatchObject({
+      handle: "acme",
+      run: "local",
+      mcp: `${HOST}/mcp`,
+      team: true,
+      setup: expect.stringContaining("acme-agents-chats"),
+    });
     const page = await agentPage({
       request: new Request(`${HOST}/mcp-tokens`, { headers: { cookie } }),
     });

@@ -9,7 +9,12 @@
 // Errors: 401 without a token this instance takes, 404 for a workspace other
 // than the one the token reaches.
 import { withClient } from "@braino/db";
-import { authenticateMcpToken, createMcpToken, isPersonalWorkspace } from "@braino/host";
+import {
+  COMPUTER_LABEL_PREFIX,
+  authenticateMcpToken,
+  createMcpToken,
+  isPersonalWorkspace,
+} from "@braino/host";
 import { mcpResource, publicOrigin } from "~/lib/public-origin.server";
 import { MAX_FORM_BODY_BYTES, readBoundedJson } from "~/lib/request-body.server";
 
@@ -38,7 +43,11 @@ export async function action({
   let label = "braino connect";
   try {
     const body = (await readBoundedJson(request, MAX_FORM_BODY_BYTES)) as { label?: unknown };
-    if (typeof body?.label === "string" && body.label.trim()) label = body.label.trim();
+    // Named for the computer, under the command's name, so Connect your
+    // agents can list the computers the hook runs on (listConnectedAgents).
+    if (typeof body?.label === "string" && body.label.trim()) {
+      label = `${COMPUTER_LABEL_PREFIX}${body.label.trim()}`;
+    }
   } catch {
     // No body: the token is named for the command.
   }

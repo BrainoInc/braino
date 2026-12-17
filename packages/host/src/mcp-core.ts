@@ -370,3 +370,101 @@ export async function recordBriefFeedback(
   );
   if (!updated.rows[0]) throw new Error("Brief result not found.");
 }
+
+/** One agent a person signed in to Braino for the workspace, as Connect your agents shows it. */
+export interface ConnectedAgent {
+  name: string;
+  connectedAt: string;
+  /** When it last wrote to the workspace as this person, if it has. */
+  wroteAt: string | null;
+}
+
+/**
+ * How `braino connect` names the token it makes for a computer (connect.json):
+ * "braino connect · <computer>". Connect your agents lists those computers.
+ */
+export const COMPUTER_LABEL_PREFIX = "braino connect · ";
+
+/** A computer `braino connect` set up, whose hook uses its token. */
+export interface ConnectedComputer {
+  id: string;
+  name: string;
+  lastUsedAt: string | null;
+}
+
+/** One agent the Braino hook briefs for a person, and when it last did. */
+export interface HookedAgent {
+  agent: string;
+  briefedAt: string;
+}
+
+/**
+ * What Connect your agents shows under each answer (ported from hosted
+ * Braino's connected-agents): the agents this person signed in to Braino
+ * through OAuth that still reach the workspace, each with when it last wrote
+ * here (a personal assistant's test Log arriving says its setup worked), and
+ * the agents the Braino hook has briefed for them. Tokens made on Agent
+ * access or by `braino connect` are keys, not sign-ins, and are left out.
+ */
+export async function listConnectedAgents(
+  client: PoolClient,
+  input: { workspaceId: string; userId: string },
+): Promise<{ agents: ConnectedAgent[]; hooks: HookedAgent[]; computers: ConnectedComputer[] }> {
+  const iso = (value: Date | string) =>
+    value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+  const signedIn = await client.query<{
+    name: string;
+    connected_at: Date | string;
+    wrote_at: Date | string | null;
+  }>(
+    `WITH connected AS (
+       SELECT coalesce(nullif(t.token_name, ''), c.client_name, 'MCP client') AS name,
+              max(t.created_at) AS connected_at
+         FROM oauth_access_tokens t
+         JOIN oauth_clients c ON c.client_id = t.client_id
+        WHERE t.user_id = $1 AND $2 = ANY(t.granted_workspace_ids)
+          AND NOT t.revoked AND t.expires_at > now()
+          AND t.client_id <> $3 AND c.client_name <> 'Braino CLI'
+        GROUP BY 1
+     )
+     SELECT connected.name, connected.connected_at,
+            (SELECT max(s.recorded_at)
+               FROM changesets s
+               JOIN collections col ON col.id = s.collection_id
+              WHERE col.workspace_id = $2 AND s.actor = $1
+                AND s.metadata->>'client' = connected.name) AS wrote_at
+       FROM connected
+      ORDER BY connected.connected_at DESC`,
+    [input.userId, input.workspaceId, MCP_CLIENT_ID],
+  );
+  const computers = await client.query<{
+    token: string;
+    token_name: string;
+    last_used_at: Date | string | null;
+  }>(
+    `SELECT DISTINCT ON (token_name) token, token_name, last_used_at
+       FROM oauth_access_tokens
+      WHERE user_id = $1 AND $2 = ANY(granted_workspace_ids) AND client_id = $3
+        AND NOT revoked AND expires_at > now() AND starts_with(token_name, $4)
+      ORDER BY token_name, created_at DESC`,
+    [input.userId, input.workspaceId, MCP_CLIENT_ID, COMPUTER_LABEL_PREFIX],
+  );
+  const hooks = await client.query<{ agent: string; briefed_at: Date | string }>(
+    "SELECT agent, briefed_at FROM hook_briefings WHERE user_id = $1 ORDER BY briefed_at DESC",
+    [input.userId],
+  );
+  return {
+    agents: signedIn.rows.map((row) => ({
+      name: row.name,
+      connectedAt: iso(row.connected_at),
+      wroteAt: row.wrote_at ? iso(row.wrote_at) : null,
+    })),
+    hooks: hooks.rows.map((row) => ({ agent: row.agent, briefedAt: iso(row.briefed_at) })),
+    computers: computers.rows.map((row) => ({
+      // The token's digest is its id on Agent access too; show only a prefix.
+      id: row.token.slice(0, 12),
+      name: row.token_name.slice(COMPUTER_LABEL_PREFIX.length),
+      lastUsedAt: row.last_used_at ? iso(row.last_used_at) : null,
+    })),
+  };
+}

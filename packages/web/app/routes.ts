@@ -35,9 +35,7 @@ export default [
   route("integrations/github-app/own", "routes/integrations.github-app.own.tsx"),
   route("mcp-tokens", "routes/mcp-tokens.tsx"),
   route("agents/connect", "routes/agents.connect.ts"),
-  route("workspaces/:workspaceHandle/agent", "routes/agents.connect.ts", {
-    id: "workspace-agent",
-  }),
+  route("workspaces/:workspaceHandle/agent", "routes/workspace-agent.tsx"),
   route("agents/braino-hook.mjs", "routes/agents.braino-hook[.]mjs.ts"),
   // The instructions to give an agent, and what the Braino hook reads of them
   // at each moment (?at=…). Ported from hosted Braino.
