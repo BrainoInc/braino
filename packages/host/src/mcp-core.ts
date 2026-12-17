@@ -379,6 +379,19 @@ export interface ConnectedAgent {
   wroteAt: string | null;
 }
 
+/**
+ * How `braino connect` names the token it makes for a computer (connect.json):
+ * "braino connect · <computer>". Connect your agents lists those computers.
+ */
+export const COMPUTER_LABEL_PREFIX = "braino connect · ";
+
+/** A computer `braino connect` set up, whose hook uses its token. */
+export interface ConnectedComputer {
+  id: string;
+  name: string;
+  lastUsedAt: string | null;
+}
+
 /** One agent the Braino hook briefs for a person, and when it last did. */
 export interface HookedAgent {
   agent: string;
@@ -396,7 +409,7 @@ export interface HookedAgent {
 export async function listConnectedAgents(
   client: PoolClient,
   input: { workspaceId: string; userId: string },
-): Promise<{ agents: ConnectedAgent[]; hooks: HookedAgent[] }> {
+): Promise<{ agents: ConnectedAgent[]; hooks: HookedAgent[]; computers: ConnectedComputer[] }> {
   const iso = (value: Date | string) =>
     value instanceof Date ? value.toISOString() : new Date(value).toISOString();
   const signedIn = await client.query<{
@@ -424,6 +437,18 @@ export async function listConnectedAgents(
       ORDER BY connected.connected_at DESC`,
     [input.userId, input.workspaceId, MCP_CLIENT_ID],
   );
+  const computers = await client.query<{
+    token: string;
+    token_name: string;
+    last_used_at: Date | string | null;
+  }>(
+    `SELECT DISTINCT ON (token_name) token, token_name, last_used_at
+       FROM oauth_access_tokens
+      WHERE user_id = $1 AND $2 = ANY(granted_workspace_ids) AND client_id = $3
+        AND NOT revoked AND expires_at > now() AND starts_with(token_name, $4)
+      ORDER BY token_name, created_at DESC`,
+    [input.userId, input.workspaceId, MCP_CLIENT_ID, COMPUTER_LABEL_PREFIX],
+  );
   const hooks = await client.query<{ agent: string; briefed_at: Date | string }>(
     "SELECT agent, briefed_at FROM hook_briefings WHERE user_id = $1 ORDER BY briefed_at DESC",
     [input.userId],
@@ -435,5 +460,11 @@ export async function listConnectedAgents(
       wroteAt: row.wrote_at ? iso(row.wrote_at) : null,
     })),
     hooks: hooks.rows.map((row) => ({ agent: row.agent, briefedAt: iso(row.briefed_at) })),
+    computers: computers.rows.map((row) => ({
+      // The token's digest is its id on Agent access too; show only a prefix.
+      id: row.token.slice(0, 12),
+      name: row.token_name.slice(COMPUTER_LABEL_PREFIX.length),
+      lastUsedAt: row.last_used_at ? iso(row.last_used_at) : null,
+    })),
   };
 }

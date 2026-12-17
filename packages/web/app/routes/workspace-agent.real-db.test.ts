@@ -80,6 +80,7 @@ describe("Connect your agents", () => {
     expect(page.run).toBe("cloud");
     expect(page.hooks).toEqual([{ agent: "Codex", briefedAt: expect.any(String) }]);
     expect(page.agents).toEqual([]);
+    expect(page.computers).toEqual([]);
 
     const made = await action({
       request: request("/workspaces/acme/agent?run=cloud", {
@@ -94,5 +95,27 @@ describe("Connect your agents", () => {
       "SELECT token_name FROM oauth_access_tokens WHERE NOT revoked",
     );
     expect(tokens.rows).toEqual([{ token_name: "Codex · acme" }]);
+  });
+
+  it("lists the computers `braino connect` set up, but not other keys", async () => {
+    const { COMPUTER_LABEL_PREFIX, createMcpToken } = await import("@braino/host");
+    const workspace = await db.query<{ id: string }>("SELECT id FROM workspaces");
+    for (const label of [`${COMPUTER_LABEL_PREFIX}studio-mac`, "Copilot · acme"]) {
+      await createMcpToken(db as unknown as PoolClient, {
+        workspaceId: workspace.rows[0].id,
+        userId: ownerId,
+        label,
+      });
+    }
+    await db.query("UPDATE oauth_access_tokens SET last_used_at = now() WHERE token_name = $1", [
+      `${COMPUTER_LABEL_PREFIX}studio-mac`,
+    ]);
+    const page = await loader({
+      request: request("/workspaces/acme/agent?run=local"),
+      params: { workspaceHandle: "acme" },
+    });
+    expect(page.computers).toEqual([
+      { id: expect.any(String), name: "studio-mac", lastUsedAt: expect.any(String) },
+    ]);
   });
 });

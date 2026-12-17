@@ -157,6 +157,17 @@ describe("braino connect against Open Braino", () => {
         WHERE c.client_name = 'Braino CLI'`,
     );
     expect(signIn.rows).toEqual([{ revoked: true }]);
+
+    // Connect your agents lists the computer, named for its hostname.
+    const named = await db.query<{ token_name: string }>(
+      "SELECT token_name FROM oauth_access_tokens WHERE NOT revoked",
+    );
+    expect(named.rows).toEqual([{ token_name: expect.stringMatching(/^braino connect · .+/) }]);
+    const page = await connectYourAgents({
+      request: new Request(`${HOST}/workspaces/acme/agent?run=local`, { headers: { cookie } }),
+      params: { workspaceHandle: "acme" },
+    });
+    expect(page.computers).toEqual([expect.objectContaining({ lastUsedAt: expect.any(String) })]);
   });
 
   it("tells an agent the hook hasn't briefed to tell its person, until it does", async () => {

@@ -55,6 +55,7 @@ import {
   Laptop,
   Loader2,
   MessageCircle,
+  TriangleAlert,
 } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import {
@@ -130,6 +131,7 @@ export async function loader({
     // What a personal assistant is sent to set itself up.
     setup: setupMessage(workspace.handle, chats),
     agents: connected.agents,
+    computers: connected.computers,
     hooks: connected.hooks.map((hook) => ({
       agent: HOOK_AGENTS[hook.agent as keyof typeof HOOK_AGENTS] ?? hook.agent,
       briefedAt: hook.briefedAt,
@@ -870,7 +872,7 @@ function KeyMaker({ agent }: { agent: CloudAgent }) {
 
 /** The person's agents signed in to Braino for this workspace, and the computers their hooks run on. */
 function AgentStatus() {
-  const { agents, hooks } = useLoaderData<typeof loader>();
+  const { agents, hooks, computers } = useLoaderData<typeof loader>();
   const t = useT();
   // It updates by itself: the person runs the command or signs an agent in elsewhere.
   const { revalidate, state } = useRevalidator();
@@ -891,7 +893,7 @@ function AgentStatus() {
             {t("Updates by itself")}
           </span>
         </div>
-        {agents.length === 0 && hooks.length === 0 ? (
+        {agents.length === 0 && hooks.length === 0 && computers.length === 0 ? (
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             {t("Waiting for your first agent. It shows here as soon as it reaches Braino.")}
@@ -915,6 +917,32 @@ function AgentStatus() {
                   <CheckCircle2 className="size-3.5" aria-hidden="true" />
                   {t("Signed in")}
                 </span>
+              </li>
+            ))}
+            {computers.map((computer) => (
+              <li key={computer.id} className="flex items-center gap-3 py-2.5">
+                <PluginLogo brand="braino" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">
+                    {t("Hooks on {computer}", { computer: computer.name })}
+                  </span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {computer.lastUsedAt
+                      ? t("Last briefed an agent {when}", { when: when(computer.lastUsedAt) })
+                      : t("Not run yet: start an agent in a project")}
+                  </span>
+                </span>
+                {computer.lastUsedAt ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-primary">
+                    <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                    {t("Hooks running")}
+                  </span>
+                ) : (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
+                    <TriangleAlert className="size-3.5" aria-hidden="true" />
+                    {t("Waiting")}
+                  </span>
+                )}
               </li>
             ))}
             {hooks.map((hook) => (
