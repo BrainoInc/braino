@@ -103,13 +103,15 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     );
     const workspace = workspaceResult.rows[0];
     if (!workspace) throw new Error("The Braino workspace is missing.");
-    const member = await client.query<{ present: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM workspace_users WHERE workspace_id = $1 AND user_id = $2
-       ) AS present`,
+    const member = await client.query<{ pending: boolean }>(
+      `SELECT wu.role='owner' AND u.data ? 'collectionSetup' AS pending
+       FROM workspace_users wu JOIN users u ON u.id=wu.user_id
+       WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
       [workspace.id, user.id],
     );
-    if (!member.rows[0]?.present) throw new Response("Workspace access required.", { status: 403 });
+    if (!member.rows[0]) throw new Response("Workspace access required.", { status: 403 });
+    if (member.rows[0].pending && user.hasSecondFactor && user.hasName)
+      throw redirect("/onboarding");
     const collections = await sizeCollections(client, workspace.id);
     const [links, activity] = await Promise.all([
       loadOrbitLinks(client, collections),

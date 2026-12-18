@@ -88,7 +88,7 @@ export async function initializeSingleWorkspace(
     const ownerId = makeEntityId("user", generateUlid());
     const insertedOwner = await client.query<{ stamp: string }>(
       `INSERT INTO users (id, username, name, email, password_hash, data)
-       VALUES ($1, $2, $3, $4, $5, '{}'::jsonb)
+       VALUES ($1, $2, $3, $4, $5, '{"collectionSetup":{"step":"audience"}}'::jsonb)
        RETURNING stamp`,
       [ownerId, ownerUsername, ownerName, ownerEmail, ownerPasswordHash],
     );

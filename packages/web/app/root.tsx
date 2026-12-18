@@ -19,6 +19,7 @@ import {
   isRouteErrorResponse,
   redirect,
   useLoaderData,
+  useLocation,
   useRouteError,
   useRouteLoaderData,
 } from "react-router";
@@ -127,6 +128,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const data = useLoaderData() as RootData;
+  const { pathname } = useLocation();
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <SiteHeader
@@ -136,7 +138,7 @@ export default function App() {
         theme={data.theme}
       />
       <div className="braino-shell-body flex min-h-0 flex-1">
-        {data.user && data.modelsReady ? <AgentSidebar /> : null}
+        {data.user && data.modelsReady && pathname !== "/onboarding" ? <AgentSidebar /> : null}
         <main className="braino-shell-main min-w-0 flex-1 overflow-y-auto">
           <Outlet />
         </main>
