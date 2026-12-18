@@ -230,21 +230,14 @@ describe("models the deployment's environment sets", () => {
     });
   };
 
-  it("leaves gateway setup to the host and never sends a waiting owner to manual setup", async () => {
+  it("leaves managed model setup to the host", async () => {
     vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
     try {
+      mocks.managedModels.mockClear();
       const home = () => loader({ request: new Request("https://workspace.example/") });
       mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
       await expect(home()).resolves.toEqual({ screen: "setup", modelsToChoose: 0 });
-      signedIn();
-      mocks.applyManagedModels.mockClear();
-      mocks.getWorkspaceModelPluginReadiness.mockResolvedValue({
-        ready: false,
-        chat: "missing",
-        embedding: "ready",
-      });
-      await expect(home()).resolves.toEqual({ screen: "preparing" });
-      expect(mocks.applyManagedModels).not.toHaveBeenCalled();
+      expect(mocks.managedModels).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }

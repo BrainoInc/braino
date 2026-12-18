@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@brai
 import { PageHeader } from "@braino/ui";
 import { NarrowPageMain, PageMain } from "@braino/ui";
 import { useEffect, useState } from "react";
-import { Form, Link, redirect, useActionData, useLoaderData, useRevalidator } from "react-router";
+import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
@@ -52,7 +52,6 @@ interface WorkspaceView {
 type LoaderData =
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
   | { screen: "setup"; modelsToChoose: number }
-  | { screen: "preparing" }
   | { screen: "signin"; workspaceName: string; next: string }
   | {
       screen: "dashboard";
@@ -87,15 +86,15 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
       next: safeReturnPath(new URL(request.url).searchParams.get("next")),
     };
   }
-  const readiness = () =>
-    withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id));
-  let modelPlugins = await readiness();
-  if (!modelPlugins.ready && providersManaged()) return { screen: "preparing" };
-  // The models this deployment's environment names may not be in use yet: the
-  // app can start before the plugin service that tests them.
-  if (!modelPlugins.ready && (await applyManagedModels())) modelPlugins = await readiness();
-  // Nothing in the workspace works without its two models, so setup comes first.
-  if (!modelPlugins.ready) throw redirect("/admin/defaults");
+  // The managed gateway starts in the background. Collection setup and the
+  // dashboard work before it is ready.
+  if (!providersManaged()) {
+    const readiness = () =>
+      withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id));
+    let modelPlugins = await readiness();
+    if (!modelPlugins.ready && (await applyManagedModels())) modelPlugins = await readiness();
+    if (!modelPlugins.ready) throw redirect("/admin/defaults");
+  }
   const range = orbitRange(new URL(request.url).searchParams.get("range"));
   return withClient(async (client) => {
     const workspaceResult = await client.query<WorkspaceView>(
@@ -237,7 +236,6 @@ export default function Home() {
   const data = useLoaderData() as LoaderData;
   const actionData = useActionData() as { error?: string; tokenRefused?: boolean } | undefined;
 
-  if (data.screen === "preparing") return <PreparingWorkspace />;
   if (data.screen === "setup") {
     return (
       <Setup
@@ -251,29 +249,6 @@ export default function Home() {
     return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
   }
   return <WorkspaceHome data={data} />;
-}
-
-function PreparingWorkspace() {
-  const t = useT();
-  const { state, revalidate } = useRevalidator();
-  useEffect(() => {
-    if (state !== "idle") return;
-    const next = setTimeout(() => void revalidate(), 3000);
-    return () => clearTimeout(next);
-  }, [state, revalidate]);
-  return (
-    <NarrowPageMain className="py-6">
-      <Card>
-        <CardContent className="p-6">
-          <output className="text-sm">
-            {t(
-              "Your workspace will open automatically once Braino finishes setting up chat and search.",
-            )}
-          </output>
-        </CardContent>
-      </Card>
-    </NarrowPageMain>
-  );
 }
 
 function Breadcrumb({ children }: { children: React.ReactNode }) {
@@ -347,7 +322,7 @@ function Setup({
               ? t(
                   "Set up the owner and workspace. Next, you will set up the one model Braino still needs.",
                 )
-              : t("Set up the owner and workspace. This deployment already sets Braino's models.")}
+              : t("Set up your account and workspace. Next, choose how you’ll use Braino.")}
         </p>
       </PageHeader>
       <Card>

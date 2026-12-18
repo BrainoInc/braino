@@ -44,7 +44,6 @@ export async function loader({ request }: { request: Request }) {
 export async function action({ request }: { request: Request }) {
   if (request.headers.get("origin") !== new URL(request.url).origin)
     throw new Response("Invalid request origin", { status: 403 });
-  const owner = await setupOwner(request);
   const t = await requestTranslator(request);
   let form: FormData;
   try {
@@ -54,8 +53,10 @@ export async function action({ request }: { request: Request }) {
       return data({ error: t(error.message) }, { status: error.status });
     throw error;
   }
-  const p = owner.progress;
   const intent = form.get("intent");
+  const owner = await setupOwner(request, intent === "start");
+  if (intent === "start") return redirect("/onboarding");
+  const p = owner.progress;
   if (intent === "skip") return advance(owner, null);
   if (intent === "change" && p.step === "collections")
     return advance(owner, { step: "uses", personal: p.personal, answer: p.answer });
