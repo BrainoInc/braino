@@ -873,6 +873,22 @@ ${heading("Top integrations")}${integrationList}
   };
 }
 
+/** Tries per destination and edition. A send that fails this often is not
+ * going to work today, and an undelivered edition keeps a hosted Braino awake. */
+export const TIMES_DELIVERY_ATTEMPTS = 5;
+
+/** A short reason safe to store and log: the plugin's code and status, never
+ * its message, which can carry an address. */
+function deliveryFailure(error: unknown): string {
+  if (error && typeof error === "object" && "code" in error) {
+    const { code } = error;
+    const status = "status" in error ? error.status : undefined;
+    if (typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code))
+      return typeof status === "number" && Number.isInteger(status) ? `${code}:${status}` : code;
+  }
+  return "delivery_failed";
+}
+
 async function claimDelivery(
   client: PoolClient,
   input: {
@@ -892,10 +908,18 @@ async function claimDelivery(
                    attempted_at = EXCLUDED.attempted_at,
                    last_error = NULL
        WHERE times_deliveries.delivered_at IS NULL
+         AND times_deliveries.attempts < $6
          AND (times_deliveries.attempted_at IS NULL
               OR times_deliveries.attempted_at <= EXCLUDED.attempted_at - interval '5 minutes')
      RETURNING recipient`,
-    [input.workspaceId, input.day, input.transport, input.recipient, input.at.toISOString()],
+    [
+      input.workspaceId,
+      input.day,
+      input.transport,
+      input.recipient,
+      input.at.toISOString(),
+      TIMES_DELIVERY_ATTEMPTS,
+    ],
   );
   return claimed.rows.length > 0;
 }
@@ -909,14 +933,14 @@ async function finishDelivery(
     recipient: string;
     at: Date;
     externalId?: string;
-    failed?: boolean;
+    failure?: string;
   },
 ): Promise<void> {
   await client.query(
     `UPDATE times_deliveries
-        SET delivered_at = CASE WHEN $6::boolean THEN NULL ELSE $5::timestamptz END,
-            external_id = CASE WHEN $6::boolean THEN NULL ELSE $7::text END,
-            last_error = CASE WHEN $6::boolean THEN 'delivery_failed' ELSE NULL END
+        SET delivered_at = CASE WHEN $6::text IS NULL THEN $5::timestamptz END,
+            external_id = CASE WHEN $6::text IS NULL THEN $7::text END,
+            last_error = $6::text
       WHERE workspace_id = $1 AND cadence = 'daily' AND edition_day = $2::date
         AND transport = $3 AND recipient = $4`,
     [
@@ -925,7 +949,7 @@ async function finishDelivery(
       input.transport,
       input.recipient,
       input.at.toISOString(),
-      input.failed ?? false,
+      input.failure ?? null,
       input.externalId ?? null,
     ],
   );
@@ -933,7 +957,8 @@ async function finishDelivery(
 
 /** Deliver today's already-published edition through the workspace's installed
  * transports. Successful destinations are idempotent across scheduler ticks;
- * failed ones become retryable after five minutes. */
+ * failed ones become retryable after five minutes, up to
+ * TIMES_DELIVERY_ATTEMPTS tries, and report why they failed. */
 export async function deliverDueTimesEdition(
   client: PoolClient,
   input: {
@@ -944,7 +969,7 @@ export async function deliverDueTimesEdition(
     teamChat: TimesTeamChatTransport | null;
     encryptionKey?: string;
   },
-): Promise<{ delivered: number; failed: number }> {
+): Promise<{ delivered: number; failed: number; reasons?: string[] }> {
   const workspace = await client.query<{ name: string; times_timezone: string }>(
     "SELECT name, times_timezone FROM workspaces WHERE id = $1",
     [input.workspaceId],
@@ -1002,6 +1027,7 @@ export async function deliverDueTimesEdition(
   );
   let delivered = 0;
   let failed = 0;
+  const reasons = new Set<string>();
 
   if (input.email) {
     const members = await client.query<{ user_id: string; email: string; digest: string }>(
@@ -1039,15 +1065,17 @@ export async function deliverDueTimesEdition(
           externalId: receipt.externalId,
         });
         delivered += 1;
-      } catch {
+      } catch (error) {
+        const failure = deliveryFailure(error);
         await finishDelivery(client, {
           workspaceId: input.workspaceId,
           day,
           transport: "email",
           recipient: member.user_id,
           at: input.at,
-          failed: true,
+          failure,
         });
+        reasons.add(`email ${failure}`);
         failed += 1;
       }
     }
@@ -1082,20 +1110,22 @@ export async function deliverDueTimesEdition(
         externalId: receipt.externalId,
       });
       delivered += 1;
-    } catch {
+    } catch (error) {
+      const failure = deliveryFailure(error);
       await finishDelivery(client, {
         workspaceId: input.workspaceId,
         day,
         transport: "team_chat",
         recipient: TIMES_TEAM_CHAT_CHANNEL,
         at: input.at,
-        failed: true,
+        failure,
       });
+      reasons.add(`team_chat ${failure}`);
       failed += 1;
     }
   }
 
-  return { delivered, failed };
+  return { delivered, failed, ...(reasons.size ? { reasons: [...reasons] } : {}) };
 }
 
 export async function latestTimesEditionDay(
