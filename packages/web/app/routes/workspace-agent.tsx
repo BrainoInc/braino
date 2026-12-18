@@ -1,3 +1,5 @@
+import { WaitForAgent } from "~/components/wait-for-agent";
+import { agentOnboarding } from "~/lib/agent-onboarding.server";
 // Connecting a person's agents to a workspace (Mutay, 2026-12-02/03: "the
 // way we connect agents seems too cumbersome … come up with a cleaner and
 // simpler UX … without losing any functionality"). One question, local,
@@ -104,7 +106,7 @@ export async function loader({
   const { user, workspace } = await member(request, params.workspaceHandle);
   const run = new URL(request.url).searchParams.get("run");
   const host = publicOrigin(request);
-  const [personal, connected, chats] = await withClient(
+  const [personal, connected, chats, view] = await withClient(
     async (client) =>
       [
         await isPersonalWorkspace(client, workspace.id),
@@ -118,11 +120,15 @@ export async function loader({
             [workspace.id],
           )
         ).rows[0]?.handle ?? null,
+        user.hasName && user.hasSecondFactor
+          ? await agentOnboarding(client, workspace, user.id)
+          : null,
       ] as const,
   );
   return {
     handle: workspace.handle,
     team: !personal,
+    view,
     run: (RUNS.find((r) => r === run) ?? null) as Run | null,
     host,
     mcp: `${host}${MCP_PATH}`,
@@ -183,7 +189,7 @@ export function meta({
 }
 
 export default function ConnectAgents() {
-  const { handle, run } = useLoaderData<typeof loader>();
+  const { handle, run, view } = useLoaderData<typeof loader>();
   const t = useT();
   const hrefFor = useRunHref();
   const title: Record<Run, string> = {
@@ -234,6 +240,7 @@ export default function ConnectAgents() {
           )}
         </p>
       </PageHeader>
+      {view ? <WaitForAgent view={view} /> : null}
       {run ? (
         <>
           <Card>

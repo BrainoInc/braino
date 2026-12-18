@@ -8,12 +8,15 @@ import {
 import { providersManaged } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { useT } from "@braino/shared/i18n/react";
+import { type AgentSetupView, AgentSteps } from "@braino/ui";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { NarrowPageMain, PageMain } from "@braino/ui";
 import { useEffect, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
+import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
+import { agentOnboarding } from "~/lib/agent-onboarding.server";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { MARKETPLACE_URL } from "~/lib/marketplace";
@@ -50,6 +53,7 @@ interface WorkspaceView {
 }
 
 type LoaderData =
+  | { screen: "agent"; view: AgentSetupView; owner: boolean }
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
   | { screen: "setup"; modelsToChoose: number }
   | { screen: "signin"; workspaceName: string; next: string }
@@ -103,8 +107,8 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     );
     const workspace = workspaceResult.rows[0];
     if (!workspace) throw new Error("The Braino workspace is missing.");
-    const member = await client.query<{ pending: boolean }>(
-      `SELECT wu.role='owner' AND u.data ? 'collectionSetup' AS pending
+    const member = await client.query<{ pending: boolean; owner: boolean }>(
+      `SELECT wu.role='owner' AS owner,wu.role='owner' AND u.data ? 'collectionSetup' AS pending
        FROM workspace_users wu JOIN users u ON u.id=wu.user_id
        WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
       [workspace.id, user.id],
@@ -112,6 +116,11 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     if (!member.rows[0]) throw new Response("Workspace access required.", { status: 403 });
     if (member.rows[0].pending && user.hasSecondFactor && user.hasName)
       throw redirect("/onboarding");
+    if (user.hasName && user.hasSecondFactor) {
+      const view = await agentOnboarding(client, workspace, user.id);
+      if (view && new URL(request.url).searchParams.get("view") !== "workspace")
+        return { screen: "agent", view, owner: member.rows[0].owner };
+    }
     const collections = await sizeCollections(client, workspace.id);
     const [links, activity] = await Promise.all([
       loadOrbitLinks(client, collections),
@@ -234,6 +243,7 @@ export async function action({ request }: { request: Request }) {
 
 export default function Home() {
   const data = useLoaderData() as LoaderData;
+  const t = useT();
   const actionData = useActionData() as { error?: string; tokenRefused?: boolean } | undefined;
 
   if (data.screen === "setup") {
@@ -248,7 +258,22 @@ export default function Home() {
   if (data.screen === "signin") {
     return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
   }
-  return <WorkspaceHome data={data} />;
+  if (data.screen === "agent")
+    return (
+      <NarrowPageMain className="space-y-4 py-8">
+        <AgentSteps view={data.view} wait={<WaitForAgent view={data.view} />} />
+        <div className="flex flex-wrap justify-between gap-4 text-sm text-primary">
+          {data.owner ? <Link to="/collections/connect">{t("Connect your apps")}</Link> : null}
+          <Link to="/?view=workspace">{t("Open workspace")}</Link>
+        </div>
+      </NarrowPageMain>
+    );
+  return (
+    <>
+      <WorkspaceHome data={data} />
+      <SetupComplete handle={data.workspace.handle} />
+    </>
+  );
 }
 
 function Breadcrumb({ children }: { children: React.ReactNode }) {

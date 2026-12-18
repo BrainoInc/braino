@@ -183,7 +183,8 @@ skipped=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_ur
 [[ "$skipped" == "302 $origin/" ]]
 
 curl --fail --silent --show-error -b "$cookies" "$origin/" >"$runtime/dashboard"
-grep -q 'Conformance Workspace' "$runtime/dashboard"
+grep -q 'Connect Braino to your agent' "$runtime/dashboard"
+grep -q 'Ask your agent to start using Braino' "$runtime/dashboard"
 curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
 grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"

@@ -17,6 +17,8 @@ export default [
   // marketplace, or back here for the hand-offs it links to.
   route("extensions/*", "routes/extensions.moved.ts", { id: "extensions-moved" }),
   route("plugins/*", "routes/extensions.moved.ts", { id: "plugins-moved" }),
+  route("onboarding/agent", "routes/onboarding.agent.ts"),
+  route("collections/connect", "routes/collections.connect.tsx"),
   route("onboarding", "routes/onboarding.tsx"),
   route("collections/add", "routes/collections.add.tsx"),
   route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),

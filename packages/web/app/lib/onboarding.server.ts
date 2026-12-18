@@ -9,21 +9,19 @@ import {
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
-import { collectionConnection } from "./collection-connection";
 import { getCurrentUser } from "./current-user.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
-type App = { name: string; href: string; collections: string[] };
 type Progress =
   | { step: "audience" }
   | { step: "uses"; personal: boolean; answer?: string }
   | { step: "collections"; personal: boolean; answer: string; selected: string[] }
-  | { step: "apps"; personal: boolean; apps: App[] }
+  | { step: "apps"; personal: boolean }
   | { step: "invite"; personal: false };
 
 type Owner = {
   user: { id: string; name: string };
-  workspace: { id: string; name: string };
+  workspace: { id: string; name: string; handle: string };
   progress: Progress;
 };
 
@@ -187,19 +185,12 @@ async function addPicked(
     workspace: { id: workspaceId },
     user: { id: userId },
   } = owner;
-  const apps = new Map<string, App>();
   const open = await available(client, workspaceId, releases);
   for (const release of open) {
     const { collection } = release;
     if (!ids.has(collection.id)) continue;
-    const added = await addCollection(client, { workspaceId, userId, release });
-    const href = collectionConnection(collection, added.collectionId);
-    if (!href || !collection.fillsFrom) continue;
-    const app = apps.get(href) ?? { name: collection.fillsFrom.app, href, collections: [] };
-    app.collections.push(collection.name);
-    apps.set(href, app);
+    await addCollection(client, { workspaceId, userId, release });
   }
-  return [...apps.values()];
 }
 
 // Lock the owner and compare the step before adding anything. A double submit,
@@ -228,15 +219,24 @@ WHERE u.id=$1 AND wu.workspace_id=$2 AND wu.role='owner' AND u.deactivated_at IS
         for (const id of updated)
           if (!catalog.releases.some((r) => r.collection.id === id))
             throw new Response("Unknown collection", { status: 400 });
-        const apps = await addPicked(client, owner, updated, catalog.releases);
-        updated = apps.length
-          ? { step: "apps", personal: progress.personal, apps }
-          : afterApps(progress.personal);
+        await addPicked(client, owner, updated, catalog.releases);
+        updated = { step: "apps", personal: progress.personal };
+      }
+      if (!updated) {
+        await client.query(
+          `INSERT INTO workspace_onboarding(workspace_id,user_id,joined_as)
+        VALUES($1,$2,'creator') ON CONFLICT DO NOTHING`,
+          [workspaceId, userId],
+        );
       }
       await client.query(
-        `UPDATE users SET data=CASE WHEN $2::jsonb IS NULL THEN data-'collectionSetup'
+        `UPDATE users SET data=CASE WHEN $2::jsonb IS NULL THEN (data-'collectionSetup'-'personalUse') || $3::jsonb
 ELSE jsonb_set(data,'{collectionSetup}',$2::jsonb) END WHERE id=$1`,
-        [userId, updated ? JSON.stringify(updated) : null],
+        [
+          userId,
+          updated ? JSON.stringify(updated) : null,
+          JSON.stringify("personal" in progress && progress.personal ? { personalUse: true } : {}),
+        ],
       );
       await client.query("COMMIT");
       return redirect(updated ? "/onboarding" : "/");
