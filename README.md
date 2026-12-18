@@ -165,6 +165,13 @@ send a unique `Idempotency-Key` header. Deliveries use the same authoring
 policies, history, permissions, and changeset response as Braino's API; retrying
 the same key returns the original response without writing twice.
 
+WhatsApp groups arrive through such a webhook. `braino-whatsapp`
+([packages/whatsapp](packages/whatsapp/README.md)) is a daemon each person runs
+on their own computer: it links a WhatsApp account by QR code and delivers new
+messages from the groups they tick, and nothing else. It uses an unofficial
+WhatsApp client, which WhatsApp's terms prohibit; its README says what that
+risks.
+
 Owners can connect Slack, Notion, and Google Drive from the same page. They are
 built-in `source.pull` plugins using the same versioned manifest and capability
 protocol that other plugin categories will use. The manifest declares each
