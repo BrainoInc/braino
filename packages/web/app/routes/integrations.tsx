@@ -506,7 +506,7 @@ export default function IntegrationsPage() {
       {actionData?.message ? <p className="text-sm text-foreground">{actionData.message}</p> : null}
       {actionData?.error ? <p className="text-sm text-destructive">{actionData.error}</p> : null}
 
-      <Card>
+      <Card id="slack" className="scroll-mt-20">
         <CardHeader>
           <CardTitle>{"Slack channel import"}</CardTitle>
           <CardDescription>
@@ -528,7 +528,7 @@ export default function IntegrationsPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="notion" className="scroll-mt-20">
         <CardHeader>
           <CardTitle>{"Notion"}</CardTitle>
           <CardDescription>
@@ -550,7 +550,7 @@ export default function IntegrationsPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="google-drive" className="scroll-mt-20">
         <CardHeader>
           <CardTitle>{"Google Drive"}</CardTitle>
           <CardDescription>

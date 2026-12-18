@@ -4,7 +4,6 @@ import {
   AccountLinkError,
   WorkspaceAccessError,
   createPasswordResetLink,
-  createWorkspaceInvitation,
   getSingleWorkspaceState,
   listWorkspaceCollaborators,
   listWorkspaceInvitations,
@@ -15,14 +14,20 @@ import {
   revokeWorkspaceInvitation,
   updateWorkspaceCollaborator,
 } from "@braino/host";
-import { WRITABLE_TYPES } from "@braino/shared";
-import { msg } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
+import {
+  Field,
+  InvitationFields,
+  ROLE_LABELS,
+  RoleSelect,
+  WriteTypeSelect,
+} from "~/components/invitation-fields";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { sendInvitation } from "~/lib/invitation.server";
 import { pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import { publicOrigin } from "~/lib/public-origin.server";
 import {
@@ -44,12 +49,6 @@ interface ActionData {
   error?: string;
   reset?: { name: string; email: string };
 }
-
-const ROLE_LABELS: Record<CollectionRole, string> = {
-  owner: msg("Owner"),
-  writer: msg("Writer"),
-  reader: msg("Reader"),
-};
 
 export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0] }) {
   const t = metaTranslator(matches);
@@ -111,53 +110,8 @@ export async function action({ request }: { request: Request }): Promise<Respons
   const intent = text(form, "intent");
   try {
     if (intent === "invite") {
-      const encryptionKey = pluginSecretsKey();
-      const host = pluginHostConnection();
-      if (!encryptionKey || !host) {
-        return { error: t("Configure the plugin service before inviting collaborators.") };
-      }
-      await withClient(async (client) => {
-        const provider = await resolveWorkspaceEmailPlugin(client, {
-          workspaceId: state.workspace.id,
-          encryptionKey,
-          host,
-        });
-        if (!provider) {
-          throw new AccountLinkError(
-            "Connect an email provider before inviting collaborators.",
-            "email_provider_required",
-            409,
-          );
-        }
-        const invitation = await createWorkspaceInvitation(client, {
-          workspaceId: state.workspace.id,
-          actorId: user.id,
-          email: text(form, "email"),
-          role: role(form),
-          writeTypes: writeTypes(form),
-        });
-        const joinUrl = `${publicOrigin(request)}/join/${encodeURIComponent(invitation.token)}`;
-        try {
-          await provider.send({
-            to: [invitation.email],
-            subject: `You're invited to ${state.workspace.name} on Braino`,
-            text: [
-              `${user.name} invited you to collaborate in ${state.workspace.name} on Braino.`,
-              "",
-              `Accept invitation: ${joinUrl}`,
-              "",
-              "This link works once and expires in 48 hours.",
-            ].join("\n"),
-          });
-        } catch (error) {
-          await revokeWorkspaceInvitation(client, {
-            workspaceId: state.workspace.id,
-            actorId: user.id,
-            invitationId: invitation.id,
-          });
-          throw error;
-        }
-      });
+      const result = await sendInvitation(request, user, state.workspace, form);
+      if ("error" in result) return result;
       return redirect("/collaborators?invited=1");
     }
     if (intent === "revoke_invitation") {
@@ -280,60 +234,6 @@ function Breadcrumb({ handle }: { handle: string }) {
       <span aria-hidden>›</span>
       <span>{t("Collaborators")}</span>
     </nav>
-  );
-}
-
-function WriteTypeSelect({ selected }: { selected?: string[] }) {
-  const t = useT();
-  return (
-    <label className="block text-xs">
-      <span className="mb-1 block text-muted-foreground">{t("Per-type writes for readers")}</span>
-      <select
-        name="write_types"
-        multiple
-        defaultValue={selected?.includes("*") ? [] : selected}
-        className="min-h-28 w-full rounded-md px-3 py-2 text-sm"
-      >
-        {WRITABLE_TYPES.map((type) => (
-          <option value={type} key={type}>
-            {type}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function RoleSelect({ value }: { value?: CollectionRole }) {
-  const t = useT();
-  return (
-    <label className="block text-xs">
-      <span className="mb-1 block text-muted-foreground">{t("Role")}</span>
-      <select
-        name="role"
-        defaultValue={value ?? "writer"}
-        className="w-full rounded-md px-3 py-2 text-sm"
-      >
-        <option value="owner">{t(ROLE_LABELS.owner)}</option>
-        <option value="writer">{t(ROLE_LABELS.writer)}</option>
-        <option value="reader">{t(ROLE_LABELS.reader)}</option>
-      </select>
-    </label>
-  );
-}
-
-function Field({
-  label,
-  ...input
-}: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <label className="block text-xs">
-      <span className="mb-1 block text-muted-foreground">{label}</span>
-      <input
-        {...input}
-        className="w-full rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
-      />
-    </label>
   );
 }
 
@@ -495,11 +395,7 @@ export default function Collaborators() {
           <CardContent>
             <Form method="post" className="grid gap-3 sm:grid-cols-2">
               <input type="hidden" name="intent" value="invite" />
-              <div className="sm:col-span-2">
-                <Field label={t("Email")} name="email" type="email" required />
-              </div>
-              <RoleSelect />
-              <WriteTypeSelect />
+              <InvitationFields />
               <div className="sm:col-span-2 sm:text-end">
                 <button
                   type="submit"

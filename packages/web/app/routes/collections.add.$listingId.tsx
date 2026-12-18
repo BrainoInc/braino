@@ -12,6 +12,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CollectionPage, PageMain, catalogCollection } from "@braino/ui";
 import { useState } from "react";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
+import { collectionConnection } from "~/lib/collection-connection";
 import {
   HANDLE_FORMAT_HELP,
   HANDLE_INPUT_PATTERN,
@@ -55,9 +56,6 @@ async function release(listingId: string) {
   if (!found) throw new Response("Collection not found", { status: 404 });
   return found;
 }
-
-/** Where Braino's own app-filled collections connect, by app. */
-const INTEGRATION_PAGES: Record<string, string> = { GitHub: "/integrations/github-app" };
 
 export async function loader({
   request,
@@ -171,14 +169,7 @@ export async function action({
     }
     throw e;
   }
-  const { collection } = found;
-  if (collection.fillsFrom && collection.template) {
-    throw redirect(INTEGRATION_PAGES[collection.fillsFrom.app] ?? "/integrations");
-  }
-  if (collection.fillsFrom) {
-    throw redirect(`/collections/add/${collection.id}?connect=${added.collectionId}`);
-  }
-  throw redirect(`/${added.handle}`);
+  throw redirect(collectionConnection(found.collection, added.collectionId) ?? `/${added.handle}`);
 }
 
 export default function CollectionListingRoute() {

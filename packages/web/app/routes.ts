@@ -15,6 +15,7 @@ export default [
   route("plugins/slack/callback", "routes/plugins.slack.callback.ts"),
   // The store moved from /plugins; public directories and bookmarks still link there.
   route("plugins/*", "routes/plugins.redirect.ts"),
+  route("onboarding", "routes/onboarding.tsx"),
   route("collections/add", "routes/collections.add.tsx"),
   route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),
   route("times", "routes/times._index.tsx"),
