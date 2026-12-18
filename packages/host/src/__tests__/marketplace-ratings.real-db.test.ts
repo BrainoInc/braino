@@ -2,11 +2,7 @@ import type { PoolClient } from "@braino/db";
 import { afterEach, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
 import { type MarketplaceRelease, marketplaceCatalog } from "../marketplace-catalog.js";
-import {
-  marketplaceAction,
-  marketplaceView,
-  publicMarketplaceDirectory,
-} from "../marketplace-management.js";
+import { marketplaceAction, marketplaceView } from "../marketplace-management.js";
 import { marketplaceStatistics, marketplaceStatisticsReport } from "../marketplace-statistics.js";
 import { installPlugin } from "../plugin-installations.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
@@ -74,12 +70,14 @@ it("counts installed workspaces and lets their owners replace a single vote acro
     if (rating !== undefined) form.set("rating", rating);
     return marketplaceAction(scope, subject, form, { host: null, encryptionKey: null });
   };
-  const listing = async () => (await publicMarketplaceDirectory(scope)).plugins[0];
   const stats = async (installs: number, ratingCount: number, average: number | null) => {
-    const result = await listing();
-    expect(result?.statistics).toEqual({ scope: "deployment", installs, ratingCount, average });
-    expect(result).not.toHaveProperty("workspaceRating");
-    expect(result).not.toHaveProperty("installationId");
+    const statistics = await marketplaceStatistics(scope, ["fixture.notes"]);
+    expect(statistics("fixture.notes")).toEqual({
+      scope: "deployment",
+      installs,
+      ratingCount,
+      average,
+    });
   };
   await stats(0, 0, null);
   const a = await install(first);

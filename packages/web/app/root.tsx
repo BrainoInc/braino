@@ -26,6 +26,7 @@ import {
 import { AgentSidebar } from "~/components/agent-sidebar";
 import { SiteHeader } from "~/components/site-header";
 import { type CurrentUser, getCurrentUser } from "~/lib/current-user.server";
+import { publicOrigin } from "~/lib/public-origin.server";
 import { securityHeaders } from "~/lib/security-headers.server";
 import { type Theme, themeFromCookies } from "~/lib/theme";
 import { catalogs } from "~/locales/catalog";
@@ -38,6 +39,8 @@ interface RootData {
   isOwner: boolean;
   modelsReady: boolean;
   theme: Theme;
+  /** This instance's public address, which the marketplace link carries back for installs. */
+  origin?: string;
 }
 
 /**
@@ -88,6 +91,7 @@ export async function loader({ request }: { request: Request }): Promise<RootDat
     initialized: true,
     user,
     modelsReady,
+    origin: publicOrigin(request),
     isOwner: user
       ? (await withClient((client) => getWorkspaceRole(client, state.workspace.id, user.id))) ===
         "owner"
@@ -134,6 +138,7 @@ export default function App() {
       <SiteHeader
         user={data.user}
         isOwner={data.isOwner}
+        origin={data.origin}
         initialized={data.initialized}
         theme={data.theme}
       />

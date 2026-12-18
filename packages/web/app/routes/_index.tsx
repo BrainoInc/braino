@@ -16,6 +16,7 @@ import { Form, Link, redirect, useActionData, useLoaderData, useRevalidator } fr
 import { Orbit } from "~/components/orbit";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { MARKETPLACE_URL } from "~/lib/marketplace";
 import { MODEL_KINDS } from "~/lib/model-plugin-catalog";
 import { type OrbitActivity, type OrbitLinks, type OrbitRange, orbitRange } from "~/lib/orbit";
 import { loadOrbitActivity, loadOrbitLinks, sizeCollections } from "~/lib/orbit.server";
@@ -467,9 +468,9 @@ function SignIn({
             <Link to="/forgot-password" className="text-primary hover:underline">
               {t("Forgot your password?")}
             </Link>
-            <Link to="/extensions/directory" className="text-primary hover:underline">
+            <a href={MARKETPLACE_URL} className="text-primary hover:underline">
               {t("Extension marketplace")}
-            </Link>
+            </a>
           </p>
           <p className="mt-4 font-mono text-[11px] text-muted-foreground">{workspaceName}</p>
         </CardContent>
@@ -513,7 +514,7 @@ function WorkspaceHome({ data }: { data: Extract<LoaderData, { screen: "dashboar
             <Link to="/admin" className={workspaceActionClass}>
               {t("Settings")}
             </Link>
-            <Link to="/extensions" className={workspaceActionClass}>
+            <Link to="/extensions/installed" className={workspaceActionClass}>
               {t("Extensions")}
             </Link>
             <Link to="/collaborators" className={workspaceActionClass}>

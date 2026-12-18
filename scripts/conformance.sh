@@ -178,15 +178,19 @@ grep -q 'Sources' "$runtime/admin"
 grep -q 'Defaults' "$runtime/admin"
 grep -q 'Extensions' "$runtime/admin"
 grep -q 'Agent access' "$runtime/admin"
-# Defaults shows the providers now in use; Extensions holds only what the
-# workspace adds, so its address leads to the marketplace.
+# Defaults shows the providers now in use. Extensions are found on the
+# marketplace alone, so the old store address leads there, and the instance
+# keeps only what it installed.
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/admin/defaults" >"$runtime/management-defaults.html"
 grep -q 'Ollama Chat' "$runtime/management-defaults.html"
 grep -q 'Ollama Embeddings' "$runtime/management-defaults.html"
 plugins_home=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/extensions")
-[[ "$plugins_home" == "302 $origin/extensions/marketplace" ]]
+[[ "$plugins_home" == "301 https://marketplace.braino.dev/" ]]
+curl --fail --silent --show-error -b "$cookies" \
+  "$origin/extensions/installed" >"$runtime/management-extensions.html"
+grep -q 'Installed extensions' "$runtime/management-extensions.html"
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/integrations" >"$runtime/management-sources.html"
 grep -q 'Sources' "$runtime/management-sources.html"

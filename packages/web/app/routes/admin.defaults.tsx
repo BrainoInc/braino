@@ -311,10 +311,7 @@ export default function DefaultsPage() {
       <p className="text-xs text-muted-foreground">
         {t.rich("Sources and other additions are in <extensions>Extensions</extensions>.", {
           extensions: (children) => (
-            <Link
-              to="/extensions/marketplace"
-              className="font-semibold text-primary hover:underline"
-            >
+            <Link to="/extensions/installed" className="font-semibold text-primary hover:underline">
               {children}
             </Link>
           ),

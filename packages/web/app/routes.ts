@@ -6,15 +6,17 @@ export default [
   route("admin", "routes/admin.tsx"),
   route("admin/defaults", "routes/admin.defaults.tsx"),
   route("admin/defaults/:need", "routes/admin.defaults.$need.tsx"),
-  route("extensions", "routes/plugins.tsx"),
+  // Extensions are found on marketplace.braino.dev alone; the instance keeps
+  // what it installed, and the page the marketplace's Install button returns to.
+  route("extensions/installed", "routes/extensions.installed.tsx"),
+  route("extensions/install", "routes/extensions.install.tsx"),
   route("api/v1/marketplace/statistics", "routes/api.v1.marketplace.statistics.ts"),
-  route("extensions/directory", "routes/plugins.directory.tsx"),
-  route("extensions/marketplace", "routes/plugins.marketplace.tsx"),
-  route("extensions/:pluginId", "routes/plugins.$pluginId.tsx"),
   // Slack and the plugin gateway know this return address, so it keeps its old path.
   route("plugins/slack/callback", "routes/plugins.slack.callback.ts"),
-  // The store moved from /plugins; public directories and bookmarks still link there.
-  route("plugins/*", "routes/plugins.redirect.ts"),
+  // The store's old addresses, under /extensions or /plugins, lead to the
+  // marketplace, or back here for the hand-offs it links to.
+  route("extensions/*", "routes/extensions.moved.ts", { id: "extensions-moved" }),
+  route("plugins/*", "routes/extensions.moved.ts", { id: "plugins-moved" }),
   route("onboarding", "routes/onboarding.tsx"),
   route("collections/add", "routes/collections.add.tsx"),
   route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),

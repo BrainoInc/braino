@@ -54,8 +54,6 @@ vi.mock("~/lib/model-setup.server", () => ({
 
 import { action as indexAction, loader as indexLoader } from "./admin.defaults";
 import { action, loader } from "./admin.defaults.$need";
-import { loader as oldPluginsAddress } from "./plugins";
-import { loader as oldPluginAddress } from "./plugins.$pluginId";
 
 const entry = (
   id: string,
@@ -645,26 +643,6 @@ describe("Defaults", () => {
 
     expect(response).toEqual({ error: expect.any(String) });
     expect(mocks.connectWorkspaceEmailPlugin).not.toHaveBeenCalled();
-  });
-
-  it("sends the addresses plugins used to be managed at to where they are managed now", async () => {
-    expect(await redirected(Promise.resolve().then(() => oldPluginsAddress()))).toBe(
-      "/extensions/marketplace",
-    );
-    expect(
-      await redirected(
-        Promise.resolve().then(() => oldPluginAddress({ params: { pluginId: "openai-chat" } })),
-      ),
-    ).toBe("/admin/defaults/chat?provider=openai-chat");
-    expect(
-      await redirected(
-        Promise.resolve().then(() => oldPluginAddress({ params: { pluginId: "slack" } })),
-      ),
-    ).toBe("/admin/defaults/team-chat?provider=slack");
-    const unknown = await Promise.resolve()
-      .then(() => oldPluginAddress({ params: { pluginId: "unknown" } }))
-      .catch((thrown: unknown) => thrown);
-    expect((unknown as Response).status).toBe(404);
   });
 });
 

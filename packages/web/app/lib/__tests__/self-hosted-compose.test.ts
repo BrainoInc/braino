@@ -741,7 +741,8 @@ describe("the supported self-hosted stack", () => {
     expect(script).toContain('-X POST "$origin/admin/defaults/chat"');
     expect(script).toContain('-X POST "$origin/admin/defaults/embedding"');
     expect(script).toContain("grep -q 'Ollama Chat' \"$runtime/management-defaults.html\"");
-    expect(script).toContain('[[ "$plugins_home" == "302 $origin/extensions/marketplace" ]]');
+    expect(script).toContain('[[ "$plugins_home" == "301 https://marketplace.braino.dev/" ]]');
+    expect(script).toContain('"$origin/extensions/installed"');
     expect(script).toContain("grep -q 'Sources' \"$runtime/management-sources.html\"");
     expect(script).toContain(
       "grep -q 'Connect an agent' \"$runtime/management-agent-access.html\"",

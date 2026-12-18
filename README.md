@@ -13,7 +13,7 @@ This tree contains the supported single-workspace, self-hosted product:
 - `@braino/index` — retrieval, ranking, embeddings, and Qdrant integration
 - `@braino/web` — first-run setup, owner sign-in, workspace home, collection reader, and record authoring
 
-Workspace owners install reviewed extensions through **Extensions → Extension marketplace** (`/extensions/marketplace`). Developers publish manifests and versioned components in the separate [Braino marketplace](https://github.com/BrainoInc/marketplace).
+Extensions are found on the [extension marketplace](https://marketplace.braino.dev), the only place they are listed. Its Install button sends a workspace owner back to their own instance, which shows the access the extension asks for and installs it once the owner confirms (`/extensions/install`). Owners manage what they installed under **Admin → Extensions** (`/extensions/installed`). Developers publish manifests and versioned components in the separate [Braino marketplace](https://github.com/BrainoInc/marketplace).
 
 A release is cut when a version bump merges to main. Each one publishes the
 reusable packages above except `@braino/web`, plus `@braino/connector-plugins` as immutable tarball

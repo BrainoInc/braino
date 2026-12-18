@@ -29,6 +29,7 @@ import { builtInPluginCopy, needCopy } from "~/lib/built-in-plugins";
 import { bundledModelPlugin, bundledPlugin } from "~/lib/bundled-model-plugins.server";
 import { cn } from "~/lib/cn";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { marketplaceUrl } from "~/lib/marketplace";
 import { type InstalledModelPlugin, MODEL_CAPABILITY } from "~/lib/model-plugin-catalog";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import {
@@ -46,6 +47,7 @@ import {
   brainoPluginGatewayUrl,
   createPluginGatewayState,
 } from "~/lib/plugin-gateway-state.server";
+import { publicOrigin } from "~/lib/public-origin.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
@@ -168,6 +170,7 @@ export async function loader({ request, params }: { request: Request; params: Pa
     ready: providersManaged() || setup.ready,
     saved: url.searchParams.get("saved") === "1",
     options,
+    origin: publicOrigin(request),
     selected: await selection(request, context, option),
   };
 }
@@ -550,9 +553,12 @@ function ProviderList({ data }: { data: LoaderData }) {
         ))}
       </ul>
       {data.need === "chat" ? (
-        <Link to="/extensions/marketplace" className="inline-block font-mono text-xs">
+        <a
+          href={marketplaceUrl({ workspace: data.origin })}
+          className="inline-block font-mono text-xs"
+        >
           {t("Add a chat provider from the marketplace")}
-        </Link>
+        </a>
       ) : null}
     </nav>
   );
@@ -680,10 +686,7 @@ function AddedPanel({ data, selected }: { data: LoaderData; selected: Selected<"
   const t = useT();
   const navigation = useNavigation();
   const saving = navigation.state !== "idle";
-  const settings = `/extensions/marketplace?${new URLSearchParams({
-    view: "installed",
-    plugin: selected.id,
-  })}`;
+  const settings = `/extensions/installed?${new URLSearchParams({ plugin: selected.id })}`;
   return (
     <Card>
       <CardHeader>
