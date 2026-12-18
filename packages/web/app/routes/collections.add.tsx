@@ -37,18 +37,23 @@ export default function AddCollection() {
       <PageHeader
         title={t("Add a collection")}
         actions={
-          canStartGuide ? (
-            <Form method="post" action="/onboarding">
-              <button
-                type="submit"
-                name="intent"
-                value="start"
-                className="neu-button rounded-md px-3 py-2 text-sm font-semibold text-primary"
-              >
-                {t("Help me choose collections")}
-              </button>
-            </Form>
-          ) : null
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className="text-sm text-primary" to="/collections/connect">
+              {t("Connect your apps")}
+            </Link>
+            {canStartGuide ? (
+              <Form method="post" action="/onboarding">
+                <button
+                  type="submit"
+                  name="intent"
+                  value="start"
+                  className="neu-button rounded-md px-3 py-2 text-sm font-semibold text-primary"
+                >
+                  {t("Help me choose collections")}
+                </button>
+              </Form>
+            ) : null}
+          </div>
         }
         breadcrumb={
           <nav

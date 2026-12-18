@@ -132,7 +132,10 @@ export async function isPersonalWorkspace(
   workspaceId: string,
 ): Promise<boolean> {
   const found = await client.query<{ personal: boolean }>(
-    "SELECT personal_user_id IS NOT NULL AS personal FROM workspaces WHERE id = $1",
+    `SELECT personal_user_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM workspace_onboarding o JOIN users u ON u.id=o.user_id
+        WHERE o.workspace_id=$1 AND o.joined_as='creator' AND u.data->'personalUse'='true'::jsonb
+      ) AS personal FROM workspaces WHERE id = $1`,
     [workspaceId],
   );
   return found.rows[0]?.personal ?? false;

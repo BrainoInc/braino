@@ -287,6 +287,7 @@ export async function connectConnector(
   input: {
     workspaceId: string;
     userId: string;
+    collectionId?: string;
     credential: string;
     encryptionKey: string;
     adapter: ConnectorAdapter;
@@ -323,26 +324,36 @@ export async function connectConnector(
     );
     const existing = current.rows[0];
     const sealed = sealSecret(credential, input.encryptionKey);
-    if (existing) {
-      if (existing.source_id !== source.id) {
-        throw new ConnectorError(
-          `Disconnect ${existing.source_name} before connecting another ${provider} source.`,
-          "provider_already_connected",
-          409,
+    await client.query("BEGIN");
+    try {
+      // The guide connects exactly the collection the owner selected. A stale
+      // selection must never fall back to a similarly named collection.
+      if (input.collectionId !== undefined) {
+        const target = await client.query(
+          "SELECT id FROM collections WHERE id=$1 AND workspace_id=$2 AND deleted_at IS NULL AND visibility='private' AND data->>'template_handle'=$3 FOR UPDATE",
+          [input.collectionId, input.workspaceId, input.adapter.collectionTemplate],
         );
+        if (!target.rows.length || (existing && existing.collection_id !== input.collectionId))
+          throw new ConnectorError("The collection changed.", "collection_conflict", 409);
       }
-      await client.query(
-        `UPDATE connector_connections
+      if (existing) {
+        if (existing.source_id !== source.id) {
+          throw new ConnectorError(
+            `Disconnect ${existing.source_name} before connecting another ${provider} source.`,
+            "provider_already_connected",
+            409,
+          );
+        }
+        await client.query(
+          `UPDATE connector_connections
             SET source_name = $2, credential_sealed = $3, config = $4::jsonb,
                 active = true, last_error = NULL
           WHERE id = $1`,
-        [existing.id, source.name, sealed, JSON.stringify(source.config ?? {})],
-      );
-      return connectionSummary(client, existing.id);
-    }
-
-    await client.query("BEGIN");
-    try {
+          [existing.id, source.name, sealed, JSON.stringify(source.config ?? {})],
+        );
+        await client.query("COMMIT");
+        return connectionSummary(client, existing.id);
+      }
       const workspace = await client.query<{ handle: string }>(
         "SELECT handle FROM workspaces WHERE id = $1",
         [input.workspaceId],
@@ -363,7 +374,8 @@ export async function connectConnector(
       );
       const existingCollection = canonical.rows[0];
       let collectionId: string;
-      if (existingCollection) {
+      if (input.collectionId !== undefined) collectionId = input.collectionId;
+      else if (existingCollection) {
         if (
           existingCollection.workspace_id !== input.workspaceId ||
           existingCollection.template_handle !== input.adapter.collectionTemplate
