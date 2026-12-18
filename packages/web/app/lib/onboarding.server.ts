@@ -1,6 +1,11 @@
 import { type PoolClient, withClient } from "@braino/db";
 import { getSingleWorkspaceState, resolveWorkspaceChatProvider } from "@braino/host";
-import { type CollectionRelease, addCollection, collectionCatalog } from "@braino/host/marketplace";
+import {
+  type CollectionRelease,
+  addCollection,
+  collectionCatalog,
+  providersManaged,
+} from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
@@ -22,9 +27,20 @@ type Owner = {
   progress: Progress;
 };
 
-// Only initialization sets the marker. Old installations, invited owners and
-// people who have already skipped or finished never acquire it on a page load.
-export async function setupOwner(request: Request): Promise<Owner> {
+// addWorkspaceByHandle gives only the initial owner the workspace creation timestamp.
+// An invitation or promotion later on must not grant access to first-run setup.
+const initialOwner = `SELECT wu.user_id FROM workspace_users wu
+JOIN workspaces w ON w.id=wu.workspace_id
+WHERE wu.workspace_id=$1 AND wu.user_id=$2 AND wu.role='owner' AND wu.joined_at=w.created_at`;
+
+export async function canStartGuide(workspaceId: string, userId: string, ready: boolean) {
+  if (!providersManaged() && !ready) return false;
+  return withClient(
+    async (client) => (await client.query(initialOwner, [workspaceId, userId])).rows.length > 0,
+  );
+}
+
+export async function setupOwner(request: Request, start = false): Promise<Owner> {
   const user = await getCurrentUser(request);
   if (!user) throw redirect("/");
   if (!user.hasSecondFactor) throw redirect("/secure-account?next=%2Fonboarding");
@@ -33,17 +49,26 @@ export async function setupOwner(request: Request): Promise<Owner> {
     const state = await getSingleWorkspaceState(client);
     if (!state.initialized) throw redirect("/");
     const workspaceId = state.workspace.id;
+    if (!providersManaged() && !(await getWorkspaceModelPluginReadiness(client, workspaceId)).ready)
+      throw redirect("/");
+    // Only a deliberate opt-in can give an existing owner a marker. A second
+    // click resumes the current step and never overwrites a saved answer.
+    if (start) {
+      await client.query(
+        `UPDATE users SET data=jsonb_set(data,'{collectionSetup}','{"step":"audience"}'::jsonb)
+WHERE id IN (${initialOwner}) AND deactivated_at IS NULL AND NOT (data ? 'collectionSetup')`,
+        [workspaceId, user.id],
+      );
+    }
     const {
       rows: [owner],
     } = await client.query<{ progress: Progress | null }>(
       `SELECT u.data->'collectionSetup' AS progress
-FROM users u JOIN workspace_users wu ON wu.user_id=u.id
-WHERE wu.workspace_id=$1 AND u.id=$2 AND wu.role='owner'`,
+FROM users u WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL`,
       [workspaceId, user.id],
     );
     if (!owner) throw new Response("Owner access required", { status: 403 });
-    if (!owner.progress || !(await getWorkspaceModelPluginReadiness(client, workspaceId)).ready)
-      throw redirect("/");
+    if (!owner.progress) throw redirect("/");
     return { user, workspace: state.workspace, progress: owner.progress };
   });
 }

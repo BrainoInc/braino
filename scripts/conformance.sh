@@ -170,6 +170,18 @@ embedding_status=$(curl --silent --show-error -o "$runtime/embedding-provider-re
   --data-urlencode 'model=embeddinggemma-2:270m')
 [[ "$embedding_status" == "302" || "$embedding_status" == "303" ]]
 
+# Once self-hosted providers are ready, the initial owner chooses collections.
+# Exercise the real redirect and skip action before checking the dashboard.
+guide=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/")
+[[ "$guide" == "302 $origin/onboarding" ]]
+curl --fail --silent --show-error -b "$cookies" "$origin/onboarding" >"$runtime/guide"
+grep -q 'Is this workspace for personal use or for a team?' "$runtime/guide"
+skipped=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" -X POST "$origin/onboarding" -H "Origin: $origin" \
+  --data-urlencode 'intent=skip')
+[[ "$skipped" == "302 $origin/" ]]
+
 curl --fail --silent --show-error -b "$cookies" "$origin/" >"$runtime/dashboard"
 grep -q 'Conformance Workspace' "$runtime/dashboard"
 curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"

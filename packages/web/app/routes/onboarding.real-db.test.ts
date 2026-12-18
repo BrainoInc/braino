@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db";
 import { createSessionCookie } from "../lib/session.server";
 import { loader as home } from "./_index";
+import { loader as addCollection } from "./collections.add";
 import { action, loader } from "./onboarding";
 const mocks = vi.hoisted(() => ({ ready: true, complete: vi.fn(), email: vi.fn(), send: vi.fn() }));
 vi.mock("@braino/host/model-plugins", async (original) => ({
@@ -95,6 +96,57 @@ describe("collection onboarding", () => {
       expect(await enter()).toMatchObject({ screen: "dashboard" });
     },
   );
+
+  it("opens managed onboarding and the dashboard while the gateway is starting", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    mocks.ready = false;
+    expect(location(await enter())).toBe("/onboarding");
+    await start("personal");
+    expect(await visit()).toMatchObject({
+      step: "collections",
+      selected: expect.arrayContaining(["braino.notion"]),
+    });
+    expect(location(await post("skip"))).toBe("/");
+    expect(await enter()).toMatchObject({ screen: "dashboard" });
+  });
+
+  it("lets an existing owner opt in from Add a collection without resetting progress or workspace data", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    mocks.ready = false;
+    await db.query(`UPDATE users SET data='{"other":"intact"}'`);
+    expect(await enter()).toMatchObject({ screen: "dashboard" });
+    expect(location(await visit().catch((e) => e))).toBe("/");
+    expect(await addCollection({ request: request() })).toMatchObject({ canStartGuide: true });
+    expect(location(await post("start"))).toBe("/onboarding");
+    expect(await visit()).toMatchObject({ step: "audience" });
+    await post("audience", { audience: "team" });
+    await post("start");
+    expect(await visit()).toMatchObject({ step: "uses", personal: false });
+    await post("skip");
+    expect((await db.query("SELECT data FROM users")).rows).toEqual([
+      { data: { other: "intact" } },
+    ]);
+    expect((await db.query("SELECT id FROM collections")).rows).toHaveLength(9);
+  });
+
+  it("accepts opt-in only from the secured original owner on this site", async () => {
+    await db.query("UPDATE users SET data='{}'");
+    const foreign = request({ intent: "start" });
+    foreign.headers.set("origin", "https://elsewhere.example");
+    expect((await action({ request: foreign }).catch((e) => e)).status).toBe(403);
+    mocks.ready = false;
+    expect(location(await post("start"))).toBe("/");
+    expect(await addCollection({ request: request() })).toMatchObject({ canStartGuide: false });
+    mocks.ready = true;
+    await db.query("UPDATE workspace_users SET joined_at=joined_at + interval '1 day'");
+    expect(await addCollection({ request: request() })).toMatchObject({ canStartGuide: false });
+    expect((await post("start")).status).toBe(403);
+    await db.query("UPDATE workspace_users SET role='reader'");
+    expect((await post("start")).status).toBe(403);
+    await db.query("DELETE FROM authenticator_apps");
+    expect(location(await post("start"))).toMatch(/^\/secure-account/);
+    expect((await db.query("SELECT data FROM users")).rows).toEqual([{ data: {} }]);
+  });
 
   it("uses the configured model once, filters its choices and adds only confirmed private collections", async () => {
     mocks.complete.mockResolvedValue({
