@@ -119,7 +119,8 @@ function NavButtons({
       >
         {user.name}
       </NavLink>
-      <Form method="post" action="/" className="contents">
+      {/* The index route handles sign-out. A bare / posts to the root layout. */}
+      <Form method="post" action="/?index" className="contents">
         <input type="hidden" name="intent" value="signout" />
         <button type="submit" className={navButtonClass}>
           {t("Sign out")}
