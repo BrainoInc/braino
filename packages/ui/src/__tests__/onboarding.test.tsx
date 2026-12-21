@@ -1,6 +1,26 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentSteps, AppConnections, InviteAddresses, SetupStep } from "../index";
+import {
+  AgentSteps,
+  AppConnections,
+  type CatalogCollection,
+  CommunicationChoices,
+  InviteAddresses,
+  SetupStep,
+} from "../index";
+const app = (id: string, name: string, appName: string): CatalogCollection => ({
+  id,
+  name,
+  description: `What is said in ${appName}.`,
+  publisher: "Braino",
+  support: "official",
+  useCase: "Team communication and meetings",
+  app: appName,
+  keywords: [],
+  records: [],
+  policies: [],
+  map: [],
+});
 describe("shared setup", () => {
   it("keeps both agent steps visible while it waits for a note", () => {
     const html = renderToStaticMarkup(
@@ -46,7 +66,22 @@ describe("shared setup", () => {
   });
   it("shares personal and team progress and multiple addresses", () => {
     expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 4");
-    expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 5");
+    expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 6");
     expect(renderToStaticMarkup(<InviteAddresses />).match(/type="email"/g)).toHaveLength(3);
+  });
+  it("asks a team how it communicates with its chat and meeting apps together, none assumed", () => {
+    const html = renderToStaticMarkup(
+      <CommunicationChoices
+        collections={[
+          app("braino.slack", "Slack", "Slack"),
+          app("braino.meetings", "Meetings", "Fireflies"),
+        ]}
+        base="/collections/add"
+      />,
+    );
+    expect(html).toContain("Team communication and meetings");
+    expect(html.match(/name="collection"/g)).toHaveLength(2);
+    expect(html).toContain('value="braino.meetings"');
+    expect(html).not.toContain("checked");
   });
 });

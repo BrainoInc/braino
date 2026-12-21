@@ -14,8 +14,16 @@ import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
 type Progress =
   | { step: "audience" }
-  | { step: "uses"; personal: boolean; answer?: string }
-  | { step: "collections"; personal: boolean; answer: string; selected: string[] }
+  | { step: "communication"; personal: false }
+  // `communication` is what a team said it talks and meets in; it is suggested first.
+  | { step: "uses"; personal: boolean; answer?: string; communication?: string[] }
+  | {
+      step: "collections";
+      personal: boolean;
+      answer: string;
+      selected: string[];
+      communication?: string[];
+    }
   | { step: "apps"; personal: boolean }
   | { step: "invite"; personal: false };
 
@@ -152,17 +160,21 @@ async function recommend(
   return match(answer, releases);
 }
 
-export async function suggestions(owner: Owner, answer: string, personal: boolean) {
+export async function suggestions(
+  owner: Owner,
+  answer: string,
+  personal: boolean,
+  communication: string[] = [],
+) {
   const { releases } = await collectionCatalog();
   return withClient(async (client) => {
     const open = await available(client, owner.workspace.id, releases);
-    const first = personal ? "braino.documents" : "braino.slack";
-    const picks = await recommend(client, owner.workspace.id, answer, open);
-    const include = open.some((r) => r.collection.id === first);
-    return [...new Set([...(include ? [first] : []), ...picks])].slice(
-      0,
-      maximum + Number(include),
+    // A team's own answer about how it communicates comes first; nothing is assumed for it.
+    const first = (personal ? ["braino.documents"] : communication).filter((id) =>
+      open.some((r) => r.collection.id === id),
     );
+    const picks = await recommend(client, owner.workspace.id, answer, open);
+    return [...new Set([...first, ...picks])].slice(0, maximum + first.length);
   });
 }
 
@@ -173,6 +185,28 @@ export async function choices(owner: Owner) {
     marketplaceUnavailable,
     collections: open.map((r) => catalogCollection(r.collection, r.listing)),
   };
+}
+
+/** The chat and meeting collections a team can still add: how it communicates. */
+export async function communicationChoices(owner: Owner) {
+  const { collections, marketplaceUnavailable } = await choices(owner);
+  return {
+    marketplaceUnavailable,
+    collections: collections.filter((c) => c.useCase === "Team communication and meetings"),
+  };
+}
+
+/** After a team says it is one: how it communicates, when there is an app to pick. */
+export async function afterAudience(owner: Owner, personal: boolean): Promise<Progress> {
+  if (personal) return { step: "uses", personal };
+  const { collections } = await communicationChoices(owner);
+  return collections.length ? { step: "communication", personal } : { step: "uses", personal };
+}
+
+/** A team's picks, kept only if they are chat or meeting collections it can still add. */
+export async function communicationPicked(owner: Owner, ids: string[]): Promise<string[]> {
+  const { collections } = await communicationChoices(owner);
+  return collections.map((c) => c.id).filter((id) => ids.includes(id));
 }
 
 async function addPicked(

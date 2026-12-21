@@ -26,7 +26,7 @@ const meetings: CatalogCollection = {
   description: "Every recorded meeting, with who came and who owes what.",
   publisher: "Braino",
   support: "official",
-  useCase: "Meetings",
+  useCase: "Team communication and meetings",
   app: "Fireflies",
   keywords: ["calls", "standups"],
   records: [
@@ -89,13 +89,13 @@ const headings = (root: HTMLElement) => [...root.querySelectorAll("h2")].map((h)
 
 it("lists collections under what they're for, in the order use cases go", async () => {
   const root = await render([ideas, ...decisions, meetings]);
-  expect(headings(root)).toEqual(["Meetings", "Decisions", "Product ideas"]);
+  expect(headings(root)).toEqual(["Team communication and meetings", "Decisions", "Product ideas"]);
 });
 
 it("finds collections across every use case by the words people use", async () => {
   const root = await render([meetings, ideas, ...decisions]);
   await type(root.querySelector("input") as HTMLInputElement, "standups");
-  expect(headings(root)).toEqual(["Meetings"]);
+  expect(headings(root)).toEqual(["Team communication and meetings"]);
   expect(root.querySelector("a")?.getAttribute("href")).toBe("/add/braino.meetings");
   await type(root.querySelector("input") as HTMLInputElement, "security");
   expect(root.textContent).toContain("Security decisions");
@@ -164,7 +164,7 @@ it("tells a publisher to name one use case", () => {
   ).toMatch(/use case/);
   expect(
     previewCollection(JSON.stringify({ ...listing, listing: { categories: ["Meetings"] } })),
-  ).toMatchObject({ useCase: "Meetings" });
+  ).toMatchObject({ useCase: "Team communication and meetings" });
 });
 
 it("shows what a collection keeps, how its app fills it and the policies its agents follow", () => {

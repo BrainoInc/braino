@@ -107,7 +107,7 @@ const BUILT_INS: BuiltIn[] = [
         description: "A public channel's conversation and its replies, kept in sync.",
       },
     ],
-    useCase: "Team communication",
+    useCase: "Team communication and meetings",
   },
   {
     template: "github-pull-requests",
