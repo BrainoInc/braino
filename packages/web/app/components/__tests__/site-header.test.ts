@@ -58,6 +58,26 @@ describe("SiteHeader", () => {
     expect(markup).not.toContain(">Times</a>");
   });
 
+  it("sends sign-out from onboarding to the index action even when the root shares its path", async () => {
+    const html = render("/onboarding");
+    const target = html.match(/<form[^>]*action="([^"]+)"[^>]*><input[^>]*value="signout"/)?.[1];
+    expect(target).toBeDefined();
+    const signOut = vi.fn(() => null);
+    const router = createMemoryRouter(
+      [{ path: "/", children: [{ index: true, action: signOut }, { path: "onboarding" }] }],
+      { initialEntries: ["/onboarding"] },
+    );
+    try {
+      const formData = new FormData();
+      formData.set("intent", "signout");
+      await router.navigate(target ?? "", { formMethod: "post", formData });
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(router.state.errors).toBeNull();
+    } finally {
+      router.dispose();
+    }
+  });
+
   it("keeps navigation in the hosted-style menu until the row has room", () => {
     const markup = render();
     const navClass = markup.match(/<nav class="([^"]*)"/)?.[1] ?? "";
