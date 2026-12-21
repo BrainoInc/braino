@@ -4,6 +4,7 @@ import {
   AppConnections,
   Card,
   CollectionChoices,
+  CommunicationChoices,
   InviteAddresses,
   SetupStep,
   UseAnswer,
@@ -23,7 +24,16 @@ import {
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
-import { advance, afterApps, choices, setupOwner, suggestions } from "~/lib/onboarding.server";
+import {
+  advance,
+  afterApps,
+  afterAudience,
+  choices,
+  communicationChoices,
+  communicationPicked,
+  setupOwner,
+  suggestions,
+} from "~/lib/onboarding.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
@@ -47,6 +57,7 @@ export async function loader({ request }: { request: Request }) {
     };
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
+  if (p.step === "communication") return { ...p, ...(await communicationChoices(owner)) };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -80,7 +91,12 @@ export async function action({ request }: { request: Request }) {
     );
   if (intent === "skip") return advance(owner, null);
   if (intent === "change" && p.step === "collections")
-    return advance(owner, { step: "uses", personal: p.personal, answer: p.answer });
+    return advance(owner, {
+      step: "uses",
+      personal: p.personal,
+      answer: p.answer,
+      ...(p.communication ? { communication: p.communication } : {}),
+    });
   if (intent === "finish" && p.step === "invite") return advance(owner, null);
   if (intent !== p.step) return redirect("/onboarding");
   switch (p.step) {
@@ -88,14 +104,26 @@ export async function action({ request }: { request: Request }) {
       const audience = form.get("audience");
       if (audience !== "personal" && audience !== "team")
         throw new Response("Invalid audience", { status: 400 });
-      return advance(owner, { step: "uses", personal: audience === "personal" });
+      return advance(owner, await afterAudience(owner, audience === "personal"));
     }
+    case "communication":
+      return advance(owner, {
+        step: "uses",
+        personal: false,
+        communication: await communicationPicked(owner, form.getAll("collection").map(String)),
+      });
     case "uses": {
       const answer = String(form.get("answer") ?? "").trim();
       if (!answer || answer.length > 2000)
         return data({ error: t("Write a few words about what you need.") }, { status: 400 });
-      const selected = await suggestions(owner, answer, p.personal);
-      return advance(owner, { step: "collections", personal: p.personal, answer, selected });
+      const selected = await suggestions(owner, answer, p.personal, p.communication);
+      return advance(owner, {
+        step: "collections",
+        personal: p.personal,
+        answer,
+        selected,
+        ...(p.communication ? { communication: p.communication } : {}),
+      });
     }
     case "collections":
       return advance(owner, new Set(form.getAll("collection").map(String)));
@@ -132,7 +160,11 @@ export async function action({ request }: { request: Request }) {
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
 const quiet = "text-sm text-muted-foreground hover:underline disabled:opacity-60";
-const order = ["audience", "uses", "collections", "apps", "invite"];
+// A team is also asked how it communicates and whom to invite.
+const order = (personal: boolean) =>
+  personal
+    ? ["audience", "uses", "collections", "apps"]
+    : ["audience", "communication", "uses", "collections", "apps", "invite"];
 export default function Onboarding() {
   const t = useT();
   const p = useLoaderData<typeof loader>();
@@ -142,6 +174,7 @@ export default function Onboarding() {
   const busy = navigation.state !== "idle";
   const title = {
     audience: t("Set up"),
+    communication: t("How does your team communicate?"),
     uses: t("What will you use Braino for?"),
     collections: t("Collections"),
     apps: t("Connect your apps"),
@@ -162,12 +195,13 @@ export default function Onboarding() {
       <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
     </button>
   );
-  const active = order.indexOf(p.step);
+  const chosen = p.step === "audience" ? personal : p.personal;
+  const active = order(chosen ?? false).indexOf(p.step);
   return (
     <section key={p.step} className="mx-auto w-full max-w-3xl space-y-6 px-5 py-8 sm:px-8 sm:py-12">
       <header className="space-y-4">
         <div className="flex items-center justify-between gap-4">
-          <SetupStep step={active + 1} personal={p.step === "audience" ? personal : p.personal} />
+          <SetupStep step={active + 1} personal={chosen} />
           {p.step !== "invite" ? skip : null}
         </div>
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
@@ -181,6 +215,23 @@ export default function Onboarding() {
         <Form method="post" className="space-y-5">
           <input type="hidden" name="intent" value="audience" />
           <WorkspaceAudience name="audience" personal={personal} onChoose={setPersonal} />
+          <div className="flex justify-end">{forward}</div>
+        </Form>
+      ) : null}
+      {p.step === "communication" ? (
+        <Form method="post" className="space-y-5">
+          <input type="hidden" name="intent" value="communication" />
+          <p className="text-sm">
+            {t(
+              "Pick the apps your team talks and meets in. Braino suggests their collections first.",
+            )}
+          </p>
+          {p.marketplaceUnavailable ? (
+            <p className="text-sm">
+              {t("The marketplace can't be reached, so only Braino's own collections are listed.")}
+            </p>
+          ) : null}
+          <CommunicationChoices collections={p.collections} base="/collections/add" />
           <div className="flex justify-end">{forward}</div>
         </Form>
       ) : null}

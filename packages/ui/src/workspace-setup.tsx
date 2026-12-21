@@ -7,8 +7,9 @@ import {
   UseCaseSection,
   byUseCase,
 } from "./collection-catalog.js";
+/** A team is also asked how it communicates and whom to invite. */
 export function setupSteps(personal: boolean): number {
-  return personal ? 4 : 5;
+  return personal ? 4 : 6;
 }
 
 export function SetupStep({ step, personal }: { step: number; personal: boolean | null }) {
@@ -78,6 +79,51 @@ export function WorkspaceAudience({
         })}
       </div>
     </fieldset>
+  );
+}
+/**
+ * How a team communicates: the chat and meeting apps Braino can keep, each a
+ * checkbox named `collection`. What is picked here is suggested first when
+ * the team chooses its collections.
+ */
+export function CommunicationChoices({
+  collections,
+  base,
+}: {
+  collections: CatalogCollection[];
+  base: string;
+}) {
+  const t = useT();
+  const [on, setOn] = useState<string[]>([]);
+  if (!collections.length)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("Nothing more to suggest from that. Add collections any time.")}
+      </p>
+    );
+  return (
+    <div className="neu-surface rounded-lg p-3">
+      <UseCaseSection
+        useCase="Team communication and meetings"
+        collections={collections}
+        keep={on}
+        row={(collection) => (
+          <CollectionRow
+            collection={collection}
+            href={`${base}/${collection.id}`}
+            choose={{
+              checked: on.includes(collection.id),
+              onChange: () =>
+                setOn((now) =>
+                  now.includes(collection.id)
+                    ? now.filter((id) => id !== collection.id)
+                    : [...now, collection.id],
+                ),
+            }}
+          />
+        )}
+      />
+    </div>
   );
 }
 export function UseAnswer({ answer, maxLength }: { answer?: string | null; maxLength: number }) {

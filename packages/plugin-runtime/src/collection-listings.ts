@@ -49,10 +49,9 @@ export interface CollectionListing {
  * picks what they need first and then the app that fills it.
  */
 export const COLLECTION_USE_CASES = [
-  "Team communication",
+  "Team communication and meetings",
   "Version control",
   "Issue tracking",
-  "Meetings",
   "Docs and notes",
   "Decisions",
   "Product ideas",
@@ -63,12 +62,22 @@ export const COLLECTION_USE_CASES = [
 
 export type CollectionUseCase = (typeof COLLECTION_USE_CASES)[number];
 
+/**
+ * Chat and meetings were two use cases until they became one: a team talks in
+ * both, and picks the apps for both in one place. Listings published under
+ * either former name still belong to it.
+ */
+const FORMER_USE_CASES: Readonly<Record<string, CollectionUseCase>> = {
+  "Team communication": "Team communication and meetings",
+  Meetings: "Team communication and meetings",
+};
+
 /** The use case a collection listing's categories name, if they name exactly one. */
 export function collectionUseCase(categories: readonly string[]): CollectionUseCase | undefined {
   const [only] = categories;
-  return categories.length === 1 && COLLECTION_USE_CASES.includes(only as CollectionUseCase)
-    ? (only as CollectionUseCase)
-    : undefined;
+  if (categories.length !== 1 || only === undefined) return undefined;
+  if (COLLECTION_USE_CASES.includes(only as CollectionUseCase)) return only as CollectionUseCase;
+  return Object.hasOwn(FORMER_USE_CASES, only) ? FORMER_USE_CASES[only] : undefined;
 }
 
 /** What a source plugin says one document is, so the core can store it as a typed record. */

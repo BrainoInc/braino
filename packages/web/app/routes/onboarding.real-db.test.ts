@@ -81,9 +81,13 @@ const post = async (
   fields: Record<string, string> = {},
   collections: string[] = [],
 ) => action({ request: request({ intent, ...fields }, collections) }).catch((e) => e);
-async function start(audience: string) {
+async function start(audience: string, communication = ["braino.slack"]) {
   expect(await visit()).toMatchObject({ step: "audience" });
   await post("audience", { audience });
+  if (audience === "team") {
+    expect(await visit()).toMatchObject({ step: "communication" });
+    await post("communication", {}, communication);
+  }
   expect(await visit()).toMatchObject({ step: "uses" });
   await post("uses", { answer: "Track GitHub issues and use Notion" });
 }
@@ -197,7 +201,7 @@ describe("collection onboarding", () => {
     expect(await visit()).toMatchObject({ step: "audience" });
     await post("audience", { audience: "team" });
     await post("start");
-    expect(await visit()).toMatchObject({ step: "uses", personal: false });
+    expect(await visit()).toMatchObject({ step: "communication", personal: false });
     await post("skip");
     expect((await db.query("SELECT data FROM users")).rows).toEqual([
       { data: { other: "intact" } },
@@ -337,6 +341,36 @@ describe("collection onboarding", () => {
     ).toEqual([fields]);
     expect(location(await post("finish"))).toBe("/");
   });
+  it("asks a team how it communicates and suggests only what it picked", async () => {
+    await post("audience", { audience: "team" });
+    const page = await visit();
+    if (page.step !== "communication") throw Error("Expected how the team communicates");
+    expect(page.collections.map((c) => c.id)).toEqual(["braino.slack"]);
+    // Only a chat or meeting collection counts as an answer.
+    await post("communication", {}, ["braino.slack", "braino.notion", "bogus"]);
+    expect(await visit()).toMatchObject({ step: "uses", communication: ["braino.slack"] });
+    await post("uses", { answer: "Track GitHub issues" });
+    const picked = await visit();
+    if (picked.step !== "collections") throw Error("Expected collections");
+    expect(picked.selected[0]).toBe("braino.slack");
+    // Changing the answer keeps how the team communicates.
+    await post("change");
+    expect(await visit()).toMatchObject({ step: "uses", communication: ["braino.slack"] });
+  });
+  it("assumes no chat app for a team that picked none", async () => {
+    await start("team", []);
+    const page = await visit();
+    if (page.step !== "collections") throw Error("Expected collections");
+    expect(page.selected).not.toContain("braino.slack");
+  });
+  it("doesn't ask a team how it communicates once there is nothing left to pick", async () => {
+    await start("team");
+    await post("collections", {}, ["braino.slack"]);
+    await post("skip");
+    await post("start");
+    await post("audience", { audience: "team" });
+    expect(await visit()).toMatchObject({ step: "uses", personal: false });
+  });
   it("skips unused steps and clears the private answer when finished", async () => {
     await start("personal");
     expect(location(await post("collections", {}, ["braino.documents"]))).toBe("/onboarding");
@@ -364,6 +398,7 @@ describe("collection onboarding", () => {
   });
   it("lets the owner skip without creating anything or returning next sign-in", async () => {
     await post("audience", { audience: "team" });
+    await post("communication");
     expect((await post("uses", { answer: "   " })).init.status).toBe(400);
     expect(location(await post("skip"))).toBe("/");
     expect(await enter()).toMatchObject({ screen: "agent" });
