@@ -55,6 +55,7 @@ export const UNSECURED_PAGES = [
   "/recovery-codes",
   "/sign-in/confirm",
   "/sign-in/approve",
+  "/sign-in/braino/callback",
 ];
 
 /**

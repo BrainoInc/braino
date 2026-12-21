@@ -32,6 +32,9 @@ export default [
   route("sign-in/confirm", "routes/sign-in.confirm.tsx"),
   route("sign-in/phone", "routes/sign-in.phone.ts"),
   route("sign-in/approve", "routes/sign-in.approve.tsx"),
+  // "Log in with Braino": out to the central accounts service, and back.
+  route("sign-in/braino", "routes/sign-in.braino.ts"),
+  route("sign-in/braino/callback", "routes/sign-in.braino.callback.tsx"),
   route("confirm-email", "routes/confirm-email.tsx"),
   route("your-name", "routes/your-name.tsx"),
   route("users/:username", "routes/users.$username.tsx"),
