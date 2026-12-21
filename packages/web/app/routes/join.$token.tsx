@@ -4,6 +4,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { NarrowPageMain } from "@braino/ui";
 import { Form, Link, useActionData, useLoaderData } from "react-router";
+import { centralSignIn } from "~/lib/central-sign-in.server";
 import { hashPassword, passwordError } from "~/lib/password.server";
 import {
   MAX_FORM_BODY_BYTES,
@@ -27,7 +28,12 @@ export async function loader({ params }: { params: { token?: string } }) {
     const invitation = await withClient((client) =>
       getWorkspaceInvitation(client, { token: params.token ?? "" }),
     );
-    return { valid: true as const, invitation };
+    return {
+      valid: true as const,
+      invitation,
+      token: params.token ?? "",
+      central: (await centralSignIn()).offered,
+    };
   } catch (error) {
     if (error instanceof AccountLinkError) return { valid: false as const };
     throw error;
@@ -95,6 +101,20 @@ export default function JoinWorkspace() {
         </CardHeader>
         {data.valid ? (
           <CardContent>
+            {data.central ? (
+              <div className="mb-4 space-y-3">
+                {/* Either way in is theirs to choose (decision_01MACDKQYEV1EHPJNBYSJAMP45). */}
+                <a
+                  href={`/sign-in/braino?invitation=${encodeURIComponent(data.token)}`}
+                  className="neu-button flex w-full items-center justify-center rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground"
+                >
+                  {t("Join with your Braino account")}
+                </a>
+                <p className="text-center text-[11px] text-muted-foreground">
+                  {t("Or create a password for this Braino alone:")}
+                </p>
+              </div>
+            ) : null}
             <Form method="post" className="space-y-3">
               <label className="block text-xs">
                 <span className="mb-1 block text-muted-foreground">{t("Your name")}</span>

@@ -236,7 +236,11 @@ describe("models the deployment's environment sets", () => {
       mocks.managedModels.mockClear();
       const home = () => loader({ request: new Request("https://workspace.example/") });
       mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
-      await expect(home()).resolves.toEqual({ screen: "setup", modelsToChoose: 0 });
+      await expect(home()).resolves.toEqual({
+        screen: "setup",
+        modelsToChoose: 0,
+        central: false,
+      });
       expect(mocks.managedModels).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
@@ -250,16 +254,19 @@ describe("models the deployment's environment sets", () => {
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
       modelsToChoose: 2,
+      central: false,
     });
     mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: null });
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
       modelsToChoose: 1,
+      central: false,
     });
     mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: managed });
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
       modelsToChoose: 0,
+      central: false,
     });
   });
 

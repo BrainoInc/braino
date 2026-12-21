@@ -34,11 +34,20 @@ interface PassPayload {
   sub: string;
   stamp: string;
   exp: number;
+  /** Set on a session the central accounts service vouched for. */
+  via?: "braino";
 }
 
 export interface SessionIdentity {
   userId: string;
   stamp: string;
+  /**
+   * "braino" when the person signed in with "Log in with Braino": their second
+   * factor was checked by the accounts service at that sign-in, so this
+   * instance asks for none of its own (decision_01MAB1F8K4R3NJ1BG2QWSSST09).
+   * Sealed in the pass with the rest, so only this server can set it.
+   */
+  via?: "braino";
 }
 
 function key(env: SessionEnvironment): string {
@@ -75,6 +84,9 @@ export function createPassCookie(
     sub: identity.userId,
     stamp: identity.stamp,
     exp: Math.floor(now.getTime() / 1000) + seconds,
+    // Only a session says how it began: a remembered device or a password
+    // step is this instance's own.
+    ...(kind === "session" && identity.via === "braino" ? { via: "braino" as const } : {}),
   };
   const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
   return `${cookie}=${payload}.${signature(payload, env)}; ${cookieAttributes(env)}; Max-Age=${seconds}`;
@@ -116,7 +128,11 @@ export function readPass(
     if ((parsed.purpose ?? "session") !== kind) return null;
     if (!parsed.sub || !parsed.stamp || !Number.isFinite(parsed.exp)) return null;
     if (parsed.exp <= Math.floor(now.getTime() / 1000)) return null;
-    return { userId: parsed.sub, stamp: parsed.stamp };
+    return {
+      userId: parsed.sub,
+      stamp: parsed.stamp,
+      ...(kind === "session" && parsed.via === "braino" ? { via: "braino" as const } : {}),
+    };
   } catch {
     return null;
   }

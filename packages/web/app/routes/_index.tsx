@@ -17,6 +17,7 @@ import { Form, Link, redirect, useActionData, useLoaderData } from "react-router
 import { Orbit } from "~/components/orbit";
 import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
 import { agentOnboarding } from "~/lib/agent-onboarding.server";
+import { centralSignIn } from "~/lib/central-sign-in.server";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { MARKETPLACE_URL } from "~/lib/marketplace";
@@ -55,8 +56,9 @@ interface WorkspaceView {
 type LoaderData =
   | { screen: "agent"; view: AgentSetupView; owner: boolean }
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
-  | { screen: "setup"; modelsToChoose: number }
-  | { screen: "signin"; workspaceName: string; next: string }
+  | { screen: "setup"; modelsToChoose: number; central: boolean }
+  /** `central`: whether "Log in with Braino" is offered. */
+  | { screen: "signin"; workspaceName: string; next: string; central: boolean }
   | {
       screen: "dashboard";
       workspace: WorkspaceView;
@@ -75,11 +77,15 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 export async function loader({ request }: { request: Request }): Promise<LoaderData> {
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) {
-    if (providersManaged()) return { screen: "setup", modelsToChoose: 0 };
+    // Before setup only a deployment that names its accounts client can offer
+    // the owner their central account.
+    const central = Boolean((await centralSignIn()).client);
+    if (providersManaged()) return { screen: "setup", modelsToChoose: 0, central };
     const managed = await managedModels();
     return {
       screen: "setup",
       modelsToChoose: MODEL_KINDS.filter((kind) => !managed[kind]).length,
+      central,
     };
   }
   const user = await getCurrentUser(request);
@@ -88,6 +94,7 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
       screen: "signin",
       workspaceName: state.workspace.name,
       next: safeReturnPath(new URL(request.url).searchParams.get("next")),
+      central: (await centralSignIn()).offered,
     };
   }
   // The managed gateway starts in the background. Collection setup and the
@@ -252,11 +259,19 @@ export default function Home() {
         error={actionData?.error}
         tokenRefused={actionData?.tokenRefused === true}
         modelsToChoose={data.modelsToChoose}
+        central={data.central}
       />
     );
   }
   if (data.screen === "signin") {
-    return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
+    return (
+      <SignIn
+        workspaceName={data.workspaceName}
+        next={data.next}
+        central={data.central}
+        error={actionData?.error}
+      />
+    );
   }
   if (data.screen === "agent")
     return (
@@ -315,7 +330,8 @@ function Setup({
   error,
   tokenRefused,
   modelsToChoose,
-}: { error?: string; tokenRefused: boolean; modelsToChoose: number }) {
+  central,
+}: { error?: string; tokenRefused: boolean; modelsToChoose: number; central: boolean }) {
   const t = useT();
   // A setup link brings the token, and may bring answers already given where the link was made.
   const [link, setLink] = useState<SetupLink | null>(null);
@@ -411,12 +427,30 @@ function Setup({
               />
             </div>
             <ErrorMessage error={error} />
-            <button
-              type="submit"
-              className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-            >
-              {t("Create workspace")}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              {central ? (
+                // The owner's central account stands in for the name, email and
+                // password asked above, so the browser checks none of them.
+                <button
+                  type="submit"
+                  formAction="/sign-in/braino"
+                  formNoValidate
+                  className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                >
+                  {t("Create with your Braino account")}
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className={
+                  central
+                    ? "rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-secondary"
+                    : "neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                }
+              >
+                {central ? t("Create with a password instead") : t("Create workspace")}
+              </button>
+            </div>
           </Form>
         </CardContent>
       </Card>
@@ -427,10 +461,12 @@ function Setup({
 function SignIn({
   workspaceName,
   next,
+  central,
   error,
 }: {
   workspaceName: string;
   next: string;
+  central: boolean;
   error?: string;
 }) {
   const t = useT();
@@ -445,6 +481,20 @@ function SignIn({
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {central ? (
+            <div className="mb-4 space-y-3">
+              {/* A plain link: it leaves for the accounts service, so the app's router must not take it. */}
+              <a
+                href={`/sign-in/braino${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}`}
+                className="neu-button flex w-full items-center justify-center rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              >
+                {t("Log in with Braino")}
+              </a>
+              <p className="text-center text-[11px] text-muted-foreground">
+                {t("Or sign in with this Braino's own password:")}
+              </p>
+            </div>
+          ) : null}
           <Form method="post" className="space-y-3">
             <input type="hidden" name="intent" value="signin" />
             <input type="hidden" name="next" value={next} />
