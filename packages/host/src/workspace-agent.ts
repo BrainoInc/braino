@@ -91,7 +91,7 @@ export async function answerWorkspaceQuestion(
   },
 ): Promise<string> {
   const question = cleanQuestion(input.question);
-  if (!question) return "Ask me a question about this Braino workspace.";
+  if (!question) return "Ask a question about this Braino workspace.";
   const recentUserContext = (input.history ?? [])
     .filter((message) => message.role === "user")
     .slice(-3)
@@ -117,7 +117,7 @@ export async function answerWorkspaceQuestion(
       );
     }
   }
-  if (records.length === 0) return "I couldn't find that in this Braino workspace.";
+  if (records.length === 0) return "Nothing in this Braino workspace answers that.";
   const baseUrl = input.baseUrl.replace(/\/+$/, "");
   const context = records.map((record) => ({
     title: record.title,

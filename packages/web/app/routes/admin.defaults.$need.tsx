@@ -588,7 +588,7 @@ function RebuildConsent() {
       <input type="checkbox" name="rebuild" value="accepted" required className="mt-0.5" />
       <span>
         {t(
-          "I understand that search by meaning covers only records embedded with the new model, so it finds less until every record is embedded again.",
+          "Accept that search by meaning covers only records embedded with the new model, so it finds less until every record is embedded again.",
         )}
       </span>
     </label>
