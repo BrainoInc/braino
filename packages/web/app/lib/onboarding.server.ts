@@ -7,7 +7,7 @@ import {
   providersManaged,
 } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
-import { catalogCollection } from "@braino/ui";
+import { COMMUNICATION_TOOLS, OTHER_TOOLS_MAX_LENGTH, catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
 import { agentOnboarding } from "./agent-onboarding.server";
 import { type CurrentUser, getCurrentUser } from "./current-user.server";
@@ -16,7 +16,7 @@ import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 type Progress =
   | { step: "audience" }
   | { step: "communication"; personal: false }
-  // `communication` is what a team said it talks and meets in; it is suggested first.
+  // Tool names stay with the use answer until the owner confirms collections.
   | { step: "uses"; personal: boolean; answer?: string; communication?: string[] }
   | {
       step: "collections";
@@ -95,11 +95,7 @@ export function requireSetup(
   }
   if (member.step) {
     if (path === "/onboarding") return;
-    if (
-      (member.step === "communication" || member.step === "collections") &&
-      /^\/collections\/add\/[^/]+$/.test(path)
-    )
-      return;
+    if (member.step === "collections" && /^\/collections\/add\/[^/]+$/.test(path)) return;
     if (member.step === "invite" && path === "/admin/defaults/email") return;
     if (member.step !== "apps" || !githubSetup(path)) throw redirect("/onboarding");
   } else if (member.agent) {
@@ -244,10 +240,18 @@ export async function suggestions(
   const { releases } = await collectionCatalog();
   return withClient(async (client) => {
     const open = await available(client, owner.workspace.id, releases);
-    // A team's own answer about how it communicates comes first; nothing is assumed for it.
-    const first = (personal ? ["braino.documents"] : communication).filter((id) =>
-      open.some((r) => r.collection.id === id),
-    );
+    // Only a matching app in the signed catalog can become a suggestion.
+    // Keep free-form tool names out of the model prompt.
+    const tools = new Set(communication.map((name) => name.toLowerCase()));
+    const first = open
+      .filter(({ collection, listing }) =>
+        personal
+          ? collection.id === "braino.documents"
+          : listing.categories.includes("Team communication and meetings") &&
+            collection.fillsFrom &&
+            tools.has(collection.fillsFrom.app.toLowerCase()),
+      )
+      .map(({ collection }) => collection.id);
     const picks = await recommend(client, owner.workspace.id, answer, open);
     return [...new Set([...first, ...picks])].slice(0, maximum + first.length);
   });
@@ -262,26 +266,22 @@ export async function choices(owner: Owner) {
   };
 }
 
-/** The chat and meeting collections a team can still add: how it communicates. */
-export async function communicationChoices(owner: Owner) {
-  const { collections, marketplaceUnavailable } = await choices(owner);
-  return {
-    marketplaceUnavailable,
-    collections: collections.filter((c) => c.useCase === "Team communication and meetings"),
-  };
-}
+export function communicationPicked(form: FormData): string[] | null {
+  const selected = new Set(form.getAll("communication"));
+  const tools: string[] = COMMUNICATION_TOOLS.filter((tool) => selected.has(tool));
+  if (!form.has("not_listed")) return tools;
 
-/** After a team says it is one: how it communicates, when there is an app to pick. */
-export async function afterAudience(owner: Owner, personal: boolean): Promise<Progress> {
-  if (personal) return { step: "uses", personal };
-  const { collections } = await communicationChoices(owner);
-  return collections.length ? { step: "communication", personal } : { step: "uses", personal };
-}
-
-/** A team's picks, kept only if they are chat or meeting collections it can still add. */
-export async function communicationPicked(owner: Owner, ids: string[]): Promise<string[]> {
-  const { collections } = await communicationChoices(owner);
-  return collections.map((c) => c.id).filter((id) => ids.includes(id));
+  const raw = form.get("other_tools");
+  if (typeof raw !== "string" || raw.length > OTHER_TOOLS_MAX_LENGTH) return null;
+  const names = raw
+    .split(/[,،，、]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  if (!names.length) return null;
+  for (const name of names) {
+    if (!tools.some((tool) => tool.toLowerCase() === name.toLowerCase())) tools.push(name);
+  }
+  return tools;
 }
 
 async function addPicked(
