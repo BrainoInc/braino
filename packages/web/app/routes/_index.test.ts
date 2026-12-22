@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RouterProvider, createMemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -57,7 +60,7 @@ vi.mock("~/lib/second-factor.server", () => ({
 vi.mock("~/lib/setup-token.server", () => ({ setupTokenError: mocks.setupTokenError }));
 vi.mock("~/lib/sign-in.server", () => ({ passwordAttemptBuckets: vi.fn() }));
 
-import { action, loader } from "./_index";
+import Home, { action, loader } from "./_index";
 
 describe("sign out", () => {
   it("ends only the current browser session", async () => {
@@ -78,6 +81,32 @@ describe("sign out", () => {
 });
 
 describe("first-run workspace setup", () => {
+  it("asks for workspace details only when creating with a Braino account", () => {
+    const render = (central: boolean) => {
+      const router = createMemoryRouter([{ id: "home", path: "/", Component: Home }], {
+        hydrationData: { loaderData: { home: { screen: "setup", modelsToChoose: 0, central } } },
+      });
+      try {
+        return renderToStaticMarkup(createElement(RouterProvider, { router }));
+      } finally {
+        router.dispose();
+      }
+    };
+    const account = render(true);
+    expect(account).toContain('action="/sign-in/braino"');
+    expect(account).toContain('name="workspace_name"');
+    expect(account).toContain('name="workspace_handle"');
+    expect(account).toContain('name="setup_token"');
+    expect(account).not.toContain('name="owner_username"');
+    expect(account).not.toContain('name="owner_email"');
+    expect(account).not.toContain('name="password"');
+    expect(account).toContain("Create with a password instead");
+    const local = render(false);
+    expect(local).not.toContain("/sign-in/braino");
+    expect(local).toContain('name="owner_username"');
+    expect(local).toContain('name="password"');
+  });
+
   it("creates the workspace before asking the owner to install an AI app", async () => {
     mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
     mocks.hashPassword.mockResolvedValue("scrypt$test");

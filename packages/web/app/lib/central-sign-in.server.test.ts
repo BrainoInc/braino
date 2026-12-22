@@ -1,5 +1,10 @@
 import { type KeyObject, createHash, generateKeyPairSync, sign } from "node:crypto";
+import { installTestDatabaseClient } from "@braino/db/test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { freshDb } from "../../../db/src/__tests__/fresh-db";
+import { loader as home } from "../routes/_index";
+import { action as setup } from "../routes/sign-in.braino";
+import { loader as callback } from "../routes/sign-in.braino.callback";
 import {
   type CentralClient,
   CentralSignInFailure,
@@ -251,6 +256,77 @@ describe("a sign-in, out and back", () => {
       { headers: { cookie } },
     );
   }
+
+  it("takes the Console setup link through Accounts to the owner's first onboarding question", async () => {
+    const db = await freshDb();
+    const restore = installTestDatabaseClient(db);
+    const token = "a".repeat(64);
+    const origin = "https://acme.braino.test";
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    vi.stubEnv("BRAINO_SETUP_TOKEN", token);
+    vi.stubEnv("BRAINO_ACCOUNTS_CLIENT_ID", CLIENT.clientId);
+    vi.stubEnv("BRAINO_ACCOUNTS_CLIENT_SECRET", CLIENT.clientSecret);
+    vi.stubEnv("BRAINO_ACCOUNTS_ISSUER", ISSUER);
+    try {
+      const start = (setup_token: string) =>
+        setup({
+          request: new Request(`${origin}/sign-in/braino`, {
+            method: "POST",
+            body: new URLSearchParams({
+              setup_token,
+              workspace_name: "Acme",
+              workspace_handle: "acme",
+              owner_name: "Ignored",
+              owner_email: "ignored@example.org",
+            }),
+          }),
+        });
+      const invalid = await start("wrong");
+      expect(invalid.headers.get("location")).toContain("failed=setup-token");
+      expect(invalid.headers.has("set-cookie")).toBe(false);
+      const redirect = await start(token);
+      const location = redirect.headers.get("location") ?? "";
+      expect(location).toMatch(/^https:\/\/accounts\.braino\.test\/authorize\?/);
+      expect(location).not.toContain(token);
+      const cookie = redirect.headers.get("set-cookie")?.split(";")[0] ?? "";
+      const { searchParams } = new URL(location);
+      tokenAnswer.body = {
+        id_token: statement({
+          nonce: searchParams.get("nonce"),
+          email: "Ada.Lovelace+Team@Else.test",
+        }),
+      };
+      const answer = await callback({
+        request: back(cookie, { code: "the-code", state: searchParams.get("state") ?? "" }),
+      });
+      if (!(answer instanceof Response)) throw Error("Expected a signed-in redirect");
+      const session = answer.headers
+        .getSetCookie()
+        .find((value) => value.startsWith("braino_session="))
+        ?.split(";")[0];
+      expect(session).toBeTruthy();
+      const request = new Request(origin, { headers: { cookie: session ?? "" } });
+      expect(readPass(request, "session")).toMatchObject({ via: "braino" });
+      const landing = await home({ request }).catch((e) => e);
+      expect(landing.headers.get("location")).toBe("/onboarding");
+      const { rows } = await db.query(
+        "SELECT u.email, u.name, u.username, u.password_hash, e.subject FROM users u JOIN external_identities e ON u.id=e.user_id",
+      );
+      expect(rows).toEqual([
+        {
+          email: "ada.lovelace+team@else.test",
+          name: "Ada Lovelace",
+          username: "ada-lovelace-team",
+          password_hash: null,
+          subject: "acc_1",
+        },
+      ]);
+      expect((await start(token)).headers.get("location")).toBe("/");
+    } finally {
+      restore();
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("sends the person to the service with a challenge only this server can answer", async () => {
     const { location, pending, cookie } = await begun({ next: "/times", invitation: "tok" });

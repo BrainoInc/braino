@@ -64,7 +64,7 @@ export async function action({ request }: { request: Request }) {
   if (
     !workspaceName ||
     !/^[a-z0-9][a-z0-9_-]*$/.test(workspaceHandle) ||
-    !/^[a-z0-9][a-z0-9_-]*$/.test(ownerUsername)
+    (ownerUsername && !/^[a-z0-9][a-z0-9_-]*$/.test(ownerUsername))
   ) {
     return failed("setup");
   }
