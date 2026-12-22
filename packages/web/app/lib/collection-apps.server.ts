@@ -18,9 +18,8 @@ const native = [
   { template: "slack", provider: "slack", label: msg("Slack bot token") },
   { template: "google-drive", provider: "google_drive", label: msg("Google service-account JSON") },
 ] as const;
-type Connection = SetupApp & { provider?: (typeof native)[number]["provider"] };
 
-export async function loadCollectionApps(workspaceId: string): Promise<Connection[]> {
+export async function loadCollectionApps(workspaceId: string): Promise<SetupApp[]> {
   const { releases } = await collectionCatalog();
   const { rows } = await withClient((c) =>
     c.query<{
@@ -43,7 +42,7 @@ export async function loadCollectionApps(workspaceId: string): Promise<Connectio
       [workspaceId],
     ),
   );
-  const apps: Connection[] = [];
+  const apps: SetupApp[] = [];
   for (const row of rows) {
     const item = releases.find(({ collection: c }) =>
       row.listing ? c.id === row.listing : row.template && c.template === row.template,

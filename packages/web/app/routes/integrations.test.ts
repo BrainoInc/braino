@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RouterProvider, createMemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -31,7 +34,29 @@ vi.mock("~/locales/catalog", () => ({
   requestTranslator: async () => (message: string) => message,
 }));
 
-import { action } from "./integrations";
+import IntegrationsPage, { action } from "./integrations";
+
+it("shows the bot token instructions in Sources as well as onboarding", () => {
+  const sources = {
+    workspace: { handle: "demo" },
+    publicHost: "https://demo.example",
+    collections: [],
+    connectorConnections: [],
+    githubConnections: [],
+    webhooks: [],
+  };
+  const router = createMemoryRouter([{ id: "sources", path: "/", Component: IntegrationsPage }], {
+    hydrationData: { loaderData: { sources } },
+  });
+  try {
+    const html = renderToStaticMarkup(createElement(RouterProvider, { router }));
+    expect(html).toContain('name="bot_token"');
+    expect(html).toContain("How to get a Slack bot token");
+    expect(html).toContain("https://api.slack.com/apps");
+  } finally {
+    router.dispose();
+  }
+});
 
 beforeEach(() => {
   vi.resetAllMocks();

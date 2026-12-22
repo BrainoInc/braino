@@ -16,7 +16,7 @@ import { msg } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
-import { PageMain } from "@braino/ui";
+import { PageMain, SlackTokenHelp } from "@braino/ui";
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
@@ -352,11 +352,9 @@ function SlackConnectionForm({ reconnect = false }: { reconnect?: boolean }) {
           className="w-full rounded-md px-3 py-2 font-mono text-sm"
         />
       </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Use a bot token with channels:read, channels:history, and users:read. Braino copies public, non-shared channels only and encrypts the token with this deployment's encryption key.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <SlackTokenHelp />
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
