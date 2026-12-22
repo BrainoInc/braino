@@ -1,6 +1,6 @@
 {
   "name": "@braino/core",
-  "version": "0.1.88",
+  "version": "0.1.89",
   "private": true,
   "type": "module",
   "description": "The open-source core of Braino.",
