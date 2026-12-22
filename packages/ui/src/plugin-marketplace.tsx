@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Card } from "./card.js";
 import { classes } from "./classes.js";
-import { BUILT_IN_PLUGIN_BRANDS, type LogoId } from "./plugin-logo.js";
+import { BUILT_IN_PLUGIN_BRANDS, type PluginBrand } from "./plugin-logo.js";
 import {
   CatalogPluginLogo,
   PluginCatalog,
@@ -60,8 +60,9 @@ function MarketplaceAnchor({ to, ...props }: UiLinkProps) {
   return <a href={to} {...props} />;
 }
 
-const marketplaceBrands = new Map<string, LogoId>([
+const marketplaceBrands = new Map<string, PluginBrand>([
   ...Object.entries(BUILT_IN_PLUGIN_BRANDS).map(([id, brand]) => [`braino.${id}`, brand] as const),
+  ["braino.fireflies", "fireflies"],
   ["braino.gemini-chat", "gemini"],
   ["braino.notion", "notion"],
 ]);

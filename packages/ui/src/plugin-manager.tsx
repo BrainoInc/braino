@@ -1,7 +1,7 @@
 import type { AnchorHTMLAttributes, ComponentType, ReactNode } from "react";
 import { Card } from "./card.js";
 import { classes } from "./classes.js";
-import { type LogoId, PluginLogo } from "./plugin-logo.js";
+import { type PluginBrand, PluginLogo } from "./plugin-logo.js";
 
 export interface UiLinkProps
   extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "aria-current"> {
@@ -11,7 +11,7 @@ export interface UiLinkProps
 
 export interface PluginManagerItem {
   id: string;
-  brand?: LogoId | undefined;
+  brand?: PluginBrand | undefined;
   name: string;
   description: string;
   attribution?: string | undefined;
@@ -174,7 +174,7 @@ export function CatalogPluginLogo({
   iconUrl,
   large = false,
 }: {
-  brand?: LogoId | undefined;
+  brand?: PluginBrand | undefined;
   name: string;
   iconUrl?: string | undefined;
   large?: boolean;

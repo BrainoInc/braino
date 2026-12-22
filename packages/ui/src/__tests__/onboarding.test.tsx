@@ -67,6 +67,7 @@ describe("shared setup", () => {
       expect.arrayContaining([
         "Slack",
         "Microsoft Teams",
+        "Fireflies",
         "Google Meet",
         "Zoom",
         "WhatsApp",
@@ -75,6 +76,8 @@ describe("shared setup", () => {
         "Google Chat",
       ]),
     );
+    const fireflies = choices.find((choice) => choice.value === "Fireflies");
+    expect(fireflies?.closest("label")?.querySelector(".fireflies-logo")).toBeTruthy();
     expect(form.querySelector("a, input:checked, input[name=collection]")).toBeNull();
     expect(form.textContent).toContain("Not listed");
     const field = () => form.querySelector<HTMLInputElement>('input[name="other_tools"]');

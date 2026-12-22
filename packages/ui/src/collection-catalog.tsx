@@ -9,7 +9,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Card, CardContent } from "./card.js";
 import { classes } from "./classes.js";
-import { LOGOS, type LogoId } from "./logos.js";
+import { type PluginBrand, PluginLogo } from "./plugin-logo.js";
 
 /**
  * The collections a workspace can add, and one collection's own page: what
@@ -87,7 +87,8 @@ function Anchor({ to, ...props }: { to: string; className?: string; children: Re
   return <a href={to} {...props} />;
 }
 
-const APP_LOGOS: Record<string, LogoId> = {
+const APP_LOGOS: Record<string, PluginBrand> = {
+  Fireflies: "fireflies",
   Slack: "slack",
   Notion: "notion",
   "Google Drive": "google-drive",
@@ -103,21 +104,7 @@ export function CollectionLogo({
 }) {
   const brand = collection.app ? APP_LOGOS[collection.app] : undefined;
   const size = large ? "size-14 rounded-2xl" : "size-10 rounded-xl";
-  if (brand) {
-    const logo = LOGOS[brand];
-    return (
-      <span
-        aria-hidden="true"
-        className={classes("flex shrink-0 items-center justify-center shadow-sm", size)}
-        style={{ backgroundColor: logo.color }}
-      >
-        <svg viewBox="0 0 24 24" className={classes("fill-white", large ? "size-8" : "size-6")}>
-          <title>{logo.name}</title>
-          <path d={logo.path} />
-        </svg>
-      </span>
-    );
-  }
+  if (brand) return <PluginLogo brand={brand} large={Boolean(large)} />;
   return (
     <span
       aria-hidden="true"
