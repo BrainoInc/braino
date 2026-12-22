@@ -8,6 +8,7 @@ import {
   type CentralSignInRefusal,
   SingleWorkspaceAlreadyInitializedError,
   admitCentralAccount,
+  centralUsername,
   getSingleWorkspaceState,
   initializeSingleWorkspace,
 } from "@braino/host";
@@ -84,14 +85,15 @@ export async function loader({ request }: { request: Request }) {
   if (!state.initialized) {
     if (!pending.setup) return refused("setup");
     const setup = pending.setup;
+    const ownerUsername = setup.ownerUsername || centralUsername(identity.email);
     try {
       const initialized = await withClient((client) =>
         initializeSingleWorkspace(client, {
           workspaceHandle: setup.workspaceHandle,
           workspaceName: setup.workspaceName,
           ownerEmail: identity.email,
-          ownerUsername: setup.ownerUsername,
-          ownerName: identity.name || setup.ownerUsername,
+          ownerUsername,
+          ownerName: identity.name || ownerUsername,
           ownerPasswordHash: null,
           centralAccount: { issuer: identity.issuer, subject: identity.subject },
         }),

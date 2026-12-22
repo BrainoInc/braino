@@ -325,6 +325,7 @@ function Setup({
 }: { error?: string; tokenRefused: boolean; modelsToChoose: number; central: boolean }) {
   const t = useT();
   // A setup link brings the token, and may bring answers already given where the link was made.
+  const [withAccount, setWithAccount] = useState(central && !error);
   const [link, setLink] = useState<SetupLink | null>(null);
   useEffect(() => {
     const found = readSetupLink(window.location.hash);
@@ -359,8 +360,13 @@ function Setup({
       </PageHeader>
       <Card>
         <CardContent className="pt-4">
-          <Form method="post" className="space-y-4">
-            <input type="hidden" name="intent" value="setup" />
+          <Form
+            method="post"
+            action={withAccount ? "/sign-in/braino" : undefined}
+            reloadDocument={withAccount}
+            className="space-y-4"
+          >
+            {withAccount ? null : <input type="hidden" name="intent" value="setup" />}
             {tokenFromLink ? <input type="hidden" name="setup_token" value={link.token} /> : null}
             {/* Keyed on the link so the answers it brings fill fields the server rendered empty. */}
             <div key={link ? "link" : "plain"} className="grid gap-3 sm:grid-cols-2">
@@ -378,26 +384,6 @@ function Setup({
                 pattern="[a-z0-9][a-z0-9_-]*"
                 placeholder={"my-workspace"}
               />
-              <Field
-                label={t("Your name")}
-                name="owner_name"
-                defaultValue={link?.values.owner_name}
-                required
-              />
-              <Field
-                label={t("Username")}
-                name="owner_username"
-                defaultValue={link?.values.owner_username}
-                required
-                pattern="[a-z0-9][a-z0-9_-]*"
-              />
-              <Field
-                label={t("Email")}
-                name="owner_email"
-                type="email"
-                defaultValue={link?.values.owner_email}
-                required
-              />
               {tokenFromLink ? null : (
                 <Field
                   label={t("Setup token")}
@@ -407,40 +393,59 @@ function Setup({
                   required
                 />
               )}
-              <Field
-                label={t("Password")}
-                name="password"
-                type="password"
-                minLength={12}
-                maxLength={200}
-                autoComplete="new-password"
-                required
-              />
+              {withAccount ? null : (
+                <>
+                  <Field
+                    label={t("Your name")}
+                    name="owner_name"
+                    defaultValue={link?.values.owner_name}
+                    required
+                  />
+                  <Field
+                    label={t("Username")}
+                    name="owner_username"
+                    defaultValue={link?.values.owner_username}
+                    required
+                    pattern="[a-z0-9][a-z0-9_-]*"
+                  />
+                  <Field
+                    label={t("Email")}
+                    name="owner_email"
+                    type="email"
+                    defaultValue={link?.values.owner_email}
+                    required
+                  />
+                  <Field
+                    label={t("Password")}
+                    name="password"
+                    type="password"
+                    minLength={12}
+                    maxLength={200}
+                    autoComplete="new-password"
+                    required
+                  />
+                </>
+              )}
             </div>
             <ErrorMessage error={error} />
             <div className="flex flex-wrap items-center gap-3">
-              {central ? (
-                // The owner's central account stands in for the name, email and
-                // password asked above, so the browser checks none of them.
-                <button
-                  type="submit"
-                  formAction="/sign-in/braino"
-                  formNoValidate
-                  className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-                >
-                  {t("Create with your Braino account")}
-                </button>
-              ) : null}
               <button
                 type="submit"
-                className={
-                  central
-                    ? "rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-secondary"
-                    : "neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-                }
+                className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
               >
-                {central ? t("Create with a password instead") : t("Create workspace")}
+                {withAccount ? t("Create with your Braino account") : t("Create workspace")}
               </button>
+              {central ? (
+                <button
+                  type="button"
+                  onClick={() => setWithAccount(!withAccount)}
+                  className="rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-secondary"
+                >
+                  {withAccount
+                    ? t("Create with a password instead")
+                    : t("Create with your Braino account")}
+                </button>
+              ) : null}
             </div>
           </Form>
         </CardContent>

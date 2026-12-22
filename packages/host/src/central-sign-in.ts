@@ -227,16 +227,21 @@ function digest(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-/** A username nobody has, made from the email's name: "ada.lovelace@…" is
- *  "ada-lovelace", then "ada-lovelace-2". */
-async function freeUsername(client: PoolClient, email: string): Promise<string> {
-  const base =
+/** A local username for a person whose email was verified by Braino Accounts. */
+export function centralUsername(email: string): string {
+  return (
     email
       .slice(0, Math.max(0, email.lastIndexOf("@")))
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
       .replace(/^[-_]+|[-_]+$/g, "")
-      .slice(0, 30) || "member";
+      .slice(0, 30) || "member"
+  );
+}
+
+/** Add a suffix when the username is already taken. */
+async function freeUsername(client: PoolClient, email: string): Promise<string> {
+  const base = centralUsername(email);
   for (let n = 1; n < 1000; n += 1) {
     const candidate = n === 1 ? base : `${base}-${n}`;
     const taken = await client.query("SELECT 1 FROM users WHERE lower(username) = $1", [candidate]);
