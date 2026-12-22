@@ -3,13 +3,16 @@ import type { PoolClient } from "@braino/db";
 import { installTestDatabaseClient } from "@braino/db/test-support";
 import { initializeSingleWorkspace } from "@braino/host";
 import type { PGlite } from "@electric-sql/pglite";
+import { RouterContextProvider, createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db";
 import { handleMcpMessage } from "../lib/mcp-server";
 import { createSessionCookie } from "../lib/session.server";
+import { loader as root } from "../root";
 import { loader as home } from "./_index";
 import { loader as addCollection } from "./collections.add";
 import { action, loader } from "./onboarding";
+import { middleware } from "./workspace-pages";
 const mocks = vi.hoisted(() => ({ ready: true, complete: vi.fn(), email: vi.fn(), send: vi.fn() }));
 vi.mock("@braino/host/model-plugins", async (original) => ({
   ...(await original<typeof import("@braino/host/model-plugins")>()),
@@ -43,8 +46,9 @@ const request = (fields?: Record<string, string>, collections: string[] = []) =>
     ...(fields ? { method: "POST", body } : {}),
   });
 };
-const enter = () =>
-  home({ request: new Request(`${origin}/`, { headers: { cookie } }) }).catch((e) => e);
+const page = (path: string) => new Request(new URL(path, origin), { headers: { cookie } });
+const enter = (path = "/") => home({ request: page(path) }).catch((e) => e);
+const navigate = (path: string) => root({ request: page(path) }).catch((e) => e);
 const location = (r: unknown) => (r instanceof Response ? r.headers.get("location") : null);
 beforeEach(async () => {
   vi.stubEnv("DOCO_ENCRYPTION_KEY", "k".repeat(40));
@@ -99,13 +103,88 @@ describe("collection onboarding", () => {
       expect(location(await enter())).toBe("/onboarding");
       await db.query("UPDATE users SET data='{}'");
       expect(await enter()).toMatchObject({ screen: "dashboard" });
+      expect(await navigate("/admin")).toMatchObject({ onboarding: false, isOwner: true });
     },
   );
 
-  it("shows two independent agent steps after skipping and requires this member's agent note", async () => {
-    expect(location(await post("skip"))).toBe("/");
+  it("keeps the current step across deep links, stale skip forms and out-of-order actions", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    mocks.ready = false;
+    for (const path of [
+      "/admin",
+      "/collaborators",
+      "/search?q=test",
+      "/acme-agents-chats",
+      "/workspaces/acme/agent",
+    ]) {
+      expect(location(await navigate(path))).toBe("/onboarding");
+    }
+    expect(await navigate("/onboarding")).toMatchObject({ onboarding: true });
+    expect(location(await navigate("/secure-account"))).toBeNull();
+    for (const intent of ["skip", "apps", "finish"]) {
+      expect(location(await post(intent))).toBe("/onboarding");
+      expect(await visit()).toMatchObject({ step: "audience" });
+    }
+    await start("personal");
+    expect(location(await post("skip"))).toBe("/onboarding");
+    expect(location(await enter("/?view=workspace"))).toBe("/onboarding");
+    expect(await visit()).toMatchObject({
+      step: "collections",
+      answer: "Track GitHub issues and use Notion",
+    });
+    expect((await db.query("SELECT * FROM workspace_onboarding")).rows).toHaveLength(0);
+    expect(location(await navigate("/collections/add/braino.notion"))).toBeNull();
+    await post("collections");
+    expect(location(await navigate("/integrations/github-app"))).toBeNull();
+    expect(location(await post("skip"))).toBe("/onboarding");
+    expect(await visit()).toMatchObject({ step: "apps" });
+  });
+
+  it.each(["GET", "POST"])(
+    "guards a standalone workspace %s before its handler runs",
+    async (method) => {
+      const handle = vi.fn(() => new Response("workspace"));
+      const router = createStaticHandler([
+        { middleware, children: [{ path: "admin", loader: handle, action: handle }] },
+      ]);
+      const req = new Request(page("/admin"), { method });
+      const response = await router.queryRoute(req, {
+        requestContext: new RouterContextProvider(),
+        generateMiddlewareResponse: (query) => query(req),
+      });
+      expect(location(response)).toBe("/onboarding");
+      expect(handle).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves self-hosted model setup before the required questions", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "0");
+    mocks.ready = false;
+    expect(location(await navigate("/admin/defaults"))).toBeNull();
+    expect(location(await navigate("/admin/defaults/chat"))).toBeNull();
+    expect(location(await navigate("/search"))).toBe("/admin/defaults");
+    mocks.ready = true;
+    expect(location(await navigate("/search"))).toBe("/onboarding");
+  });
+
+  it("shows two independent agent steps after setup and requires this member's agent note", async () => {
+    await start("personal");
+    await post("collections");
+    expect(location(await post("apps"))).toBe("/");
     const connect = { screen: "agent", view: { pending: "mcp", workspaceHandle: "acme" } };
     expect(await enter()).toMatchObject(connect);
+    expect(await enter("/?view=workspace&onboarding=done")).toMatchObject(connect);
+    expect(location(await navigate("/admin"))).toBe("/");
+    expect(location(await navigate("/acme-agents-chats"))).toBe("/");
+    for (const path of [
+      "/",
+      "/workspaces/acme/agent?run=local",
+      "/oauth/authorize",
+      "/device",
+      "/mcp-tokens",
+    ]) {
+      expect(await navigate(path)).toMatchObject({ onboarding: true });
+    }
     await db.query(
       `INSERT INTO changesets(collection_id,actor,source)
       SELECT id,$1,'ui' FROM collections WHERE handle='acme-agents-chats'`,
@@ -125,6 +204,7 @@ describe("collection onboarding", () => {
       screen: "agent",
       view: { pending: "agent", agentsChatsHandle: "acme-agents-chats" },
     });
+    expect(location(await navigate("/search"))).toBe("/");
     const reply = await handleMcpMessage(
       {
         jsonrpc: "2.0",
@@ -147,7 +227,23 @@ describe("collection onboarding", () => {
     );
     expect(reply).toMatchObject({ result: { structuredContent: expect.any(Object) } });
     expect(await enter()).toMatchObject({ screen: "dashboard" });
+    expect(await navigate("/search")).toMatchObject({ onboarding: false });
   });
+  it("keeps a reader on agent setup until connected without requiring a write", async () => {
+    await db.query("UPDATE workspace_users SET role='reader'");
+    await db.query(`INSERT INTO workspace_onboarding (workspace_id,user_id,joined_as)
+       SELECT workspace_id,user_id,'invitee' FROM workspace_users`);
+    expect(await enter("/?view=workspace")).toMatchObject({
+      screen: "agent",
+      view: { joinedAs: "invitee", pending: "mcp" },
+    });
+    expect(location(await navigate("/search"))).toBe("/");
+    await db.query(`INSERT INTO query_events(actor,workspace_id,source)
+       SELECT user_id,workspace_id,'mcp' FROM workspace_users`);
+    expect(await navigate("/search")).toMatchObject({ onboarding: false, isOwner: false });
+    expect(await enter()).toMatchObject({ screen: "dashboard" });
+  });
+
   it("tracks connections from the actual collections and lets an owner defer them", async () => {
     await start("personal");
     await post("collections", {}, ["braino.notion"]);
@@ -170,7 +266,7 @@ describe("collection onboarding", () => {
     const failure = await visit();
     expect(failure).toMatchObject({ apps: [{ status: "failed" }] });
     expect(JSON.stringify(failure)).not.toContain("never send");
-    await post("skip");
+    await post("apps");
     expect(await enter()).toMatchObject({ screen: "agent" });
     await post("start");
     await start("personal");
@@ -186,7 +282,8 @@ describe("collection onboarding", () => {
       step: "collections",
       selected: expect.arrayContaining(["braino.notion"]),
     });
-    expect(location(await post("skip"))).toBe("/");
+    await post("collections");
+    expect(location(await post("apps"))).toBe("/");
     expect(await enter()).toMatchObject({ screen: "agent" });
   });
 
@@ -202,7 +299,11 @@ describe("collection onboarding", () => {
     await post("audience", { audience: "team" });
     await post("start");
     expect(await visit()).toMatchObject({ step: "communication", personal: false });
-    await post("skip");
+    await post("communication");
+    await post("uses", { answer: "Notes" });
+    await post("collections");
+    await post("apps");
+    await post("finish");
     expect((await db.query("SELECT data FROM users")).rows).toEqual([
       { data: { other: "intact" } },
     ]);
@@ -260,11 +361,14 @@ describe("collection onboarding", () => {
   });
   it("keeps the agent instructions in sync when a personal workspace becomes a team", async () => {
     await start("personal");
-    await post("skip");
+    await post("collections");
+    await post("apps");
     expect(await enter()).toMatchObject({ screen: "agent", view: { personal: true } });
     await post("start");
     await start("team");
-    await post("skip");
+    await post("collections");
+    await post("apps");
+    await post("finish");
     expect(await enter()).toMatchObject({ screen: "agent", view: { personal: false } });
   });
   it("retries only undelivered invitations and ignores blank and repeated addresses", async () => {
@@ -366,7 +470,8 @@ describe("collection onboarding", () => {
   it("doesn't ask a team how it communicates once there is nothing left to pick", async () => {
     await start("team");
     await post("collections", {}, ["braino.slack"]);
-    await post("skip");
+    await post("apps");
+    await post("finish");
     await post("start");
     await post("audience", { audience: "team" });
     expect(await visit()).toMatchObject({ step: "uses", personal: false });
@@ -396,12 +501,13 @@ describe("collection onboarding", () => {
     expect(location(await post("skip"))).toMatch(/^\/secure-account/);
     expect(mocks.complete).not.toHaveBeenCalled();
   });
-  it("lets the owner skip without creating anything or returning next sign-in", async () => {
+  it("requires a real answer from a team and resumes the same step on return", async () => {
     await post("audience", { audience: "team" });
     await post("communication");
     expect((await post("uses", { answer: "   " })).init.status).toBe(400);
-    expect(location(await post("skip"))).toBe("/");
-    expect(await enter()).toMatchObject({ screen: "agent" });
+    expect(location(await post("skip"))).toBe("/onboarding");
+    expect(location(await enter())).toBe("/onboarding");
+    expect(await visit()).toMatchObject({ step: "uses", personal: false });
     expect((await db.query("select id from collections")).rows).toHaveLength(9);
   });
 });

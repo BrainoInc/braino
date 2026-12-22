@@ -13,6 +13,7 @@ import type { Theme } from "~/lib/theme";
 interface SiteHeaderProps {
   user?: CurrentUser | null;
   isOwner?: boolean;
+  onboarding?: boolean;
   /** This instance's public address, for the marketplace to send installs back to. */
   origin?: string | undefined;
   initialized?: boolean;
@@ -28,6 +29,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function SiteHeader({
   user,
   isOwner = false,
+  onboarding = false,
   origin,
   initialized = true,
   theme = "auto",
@@ -51,7 +53,23 @@ export function SiteHeader({
       {...(user
         ? {
             navigation: ({ onNavigate }: { onNavigate?: () => void }) => (
-              <NavButtons user={user} isOwner={isOwner} origin={origin} onNavigate={onNavigate} />
+              <>
+                {onboarding ? null : (
+                  <NavButtons
+                    user={user}
+                    isOwner={isOwner}
+                    origin={origin}
+                    onNavigate={onNavigate}
+                  />
+                )}
+                {/* Only the index route handles sign-out. */}
+                <Form method="post" action="/?index" className="contents">
+                  <input type="hidden" name="intent" value="signout" />
+                  <button type="submit" className={navButtonClass}>
+                    {t("Sign out")}
+                  </button>
+                </Form>
+              </>
             ),
           }
         : {})}
@@ -119,13 +137,6 @@ function NavButtons({
       >
         {user.name}
       </NavLink>
-      {/* The index route handles sign-out. A bare / posts to the root layout. */}
-      <Form method="post" action="/?index" className="contents">
-        <input type="hidden" name="intent" value="signout" />
-        <button type="submit" className={navButtonClass}>
-          {t("Sign out")}
-        </button>
-      </Form>
     </>
   );
 }

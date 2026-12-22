@@ -23,6 +23,7 @@ pnpm --filter @braino/web exec vitest run \
   app/lib/__tests__/self-hosted-compose.test.ts \
   app/design-language.test.ts \
   app/admin-console.test.ts \
+  app/routes/onboarding.real-db.test.ts \
   app/routes/oauth-metadata.test.ts \
   app/routes/oauth-endpoints.test.ts \
   app/routes/oauth-authorize.test.ts \
@@ -171,20 +172,58 @@ embedding_status=$(curl --silent --show-error -o "$runtime/embedding-provider-re
 [[ "$embedding_status" == "302" || "$embedding_status" == "303" ]]
 
 # Once self-hosted providers are ready, the initial owner chooses collections.
-# Exercise the real redirect and skip action before checking the dashboard.
+# An old skip form must leave them on the guide. Walk the personal path.
 guide=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/")
 [[ "$guide" == "302 $origin/onboarding" ]]
 curl --fail --silent --show-error -b "$cookies" "$origin/onboarding" >"$runtime/guide"
 grep -q 'Is this workspace for personal use or for a team?' "$runtime/guide"
-skipped=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
-  -b "$cookies" -X POST "$origin/onboarding" -H "Origin: $origin" \
-  --data-urlencode 'intent=skip')
-[[ "$skipped" == "302 $origin/" ]]
+guide_step() {
+  local result
+  result=$(curl --fail --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+    -b "$cookies" "$origin/onboarding" -H "Origin: $origin" --data "$1")
+  [[ "$result" == "302 $origin$2" ]]
+}
+guide_step 'intent=skip' /onboarding
+guide_step 'intent=audience&audience=personal' /onboarding
+guide_step 'intent=uses&answer=Keep+documents' /onboarding
+guide_step 'intent=collections&collection=braino.documents' /onboarding
+guide_step 'intent=apps' /
 
-curl --fail --silent --show-error -b "$cookies" "$origin/" >"$runtime/dashboard"
+curl --fail --silent --show-error -b "$cookies" "$origin/?view=workspace" >"$runtime/dashboard"
 grep -q 'Connect Braino to your agent' "$runtime/dashboard"
 grep -q 'Ask your agent to start using Braino' "$runtime/dashboard"
+blocked=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/admin")
+[[ "$blocked" == "302 $origin/" ]]
+
+# Use an agent for the first note. The credential stays in the test container.
+docker compose exec -T app node --input-type=module -e '
+  import { closePool, withClient } from "@braino/db";
+  import { createMcpToken, revokeMcpToken } from "@braino/host";
+  const member = await withClient(async (client) =>
+    (await client.query("SELECT user_id, workspace_id FROM workspace_users")).rows[0]);
+  const userId = member.user_id;
+  const { accessToken, tokenId } = await withClient((client) =>
+    createMcpToken(client, { workspaceId: member.workspace_id, userId, label: "Conformance" }));
+  try {
+    const response = await fetch("http://127.0.0.1:3000/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "braino_capture",
+        arguments: { collection: "conformance-agents-chats", type: "log", body: {
+          prose: "Checked first-run setup.", verb: "chatted", happened_at: new Date().toISOString()
+        } }
+      } })
+    });
+    const result = (await response.json()).result;
+    if (!response.ok || result?.isError || !result?.structuredContent) throw Error("First note failed");
+  } finally {
+    await withClient((client) => revokeMcpToken(client, { userId, tokenId }));
+    await closePool();
+  }
+'
 curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
 grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"

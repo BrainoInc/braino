@@ -701,6 +701,7 @@ describe("the supported self-hosted stack", () => {
     expect(packageJson.scripts.conformance).toBe("bash scripts/conformance.sh");
     for (const proof of [
       "single-workspace.real-db.test.ts",
+      "onboarding.real-db.test.ts",
       "workspace-admin.real-db.test.ts",
       "times.real-db.test.ts",
       "collaborators.real-db.test.ts",
