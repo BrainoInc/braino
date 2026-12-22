@@ -56,7 +56,7 @@ interface WorkspaceView {
 type LoaderData =
   | { screen: "agent"; view: AgentSetupView; owner: boolean }
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
-  | { screen: "setup"; modelsToChoose: number; central: boolean }
+  | { screen: "setup"; modelsToChoose: number; central: boolean; managed: boolean }
   /** `central`: whether "Log in with Braino" is offered. */
   | { screen: "signin"; workspaceName: string; next: string; central: boolean }
   | {
@@ -80,11 +80,12 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     // Before setup only a deployment that names its accounts client can offer
     // the owner their central account.
     const central = Boolean((await centralSignIn()).client);
-    if (providersManaged()) return { screen: "setup", modelsToChoose: 0, central };
-    const managed = await managedModels();
+    if (providersManaged()) return { screen: "setup", modelsToChoose: 0, central, managed: true };
+    const models = await managedModels();
     return {
       screen: "setup",
-      modelsToChoose: MODEL_KINDS.filter((kind) => !managed[kind]).length,
+      managed: false,
+      modelsToChoose: MODEL_KINDS.filter((kind) => !models[kind]).length,
       central,
     };
   }
@@ -168,7 +169,7 @@ export async function action({ request }: { request: Request }) {
   if (intent === "setup") {
     if (state.initialized) return formError(t("Braino is already initialized."));
     const invalidSetupToken = setupTokenError(text(form, "setup_token"));
-    // Named apart from other errors: a form that got its token from a setup link shows the field again.
+    // A refused link needs a fresh Console link or, on a self-hosted Braino, manual entry.
     if (invalidSetupToken) return { ...formError(t(invalidSetupToken)), tokenRefused: true };
     const password = rawText(form, "password");
     const error = passwordError(password, t);
@@ -245,12 +246,7 @@ export default function Home() {
 
   if (data.screen === "setup") {
     return (
-      <Setup
-        error={actionData?.error}
-        tokenRefused={actionData?.tokenRefused === true}
-        modelsToChoose={data.modelsToChoose}
-        central={data.central}
-      />
+      <Setup error={actionData?.error} tokenRefused={actionData?.tokenRefused === true} {...data} />
     );
   }
   if (data.screen === "signin") {
@@ -322,15 +318,18 @@ function Setup({
   tokenRefused,
   modelsToChoose,
   central,
-}: { error?: string; tokenRefused: boolean; modelsToChoose: number; central: boolean }) {
+  managed,
+}: Extract<LoaderData, { screen: "setup" }> & { error?: string; tokenRefused: boolean }) {
   const t = useT();
   // A setup link brings the token, and may bring answers already given where the link was made.
   const [withAccount, setWithAccount] = useState(central && !error);
-  const [link, setLink] = useState<SetupLink | null>(null);
+  // undefined until the browser checks the fragment, null for a direct visit.
+  const [link, setLink] = useState<SetupLink | null>();
   useEffect(() => {
     const found = readSetupLink(window.location.hash);
+    // A repeated effect sees the address after we cleared it. Keep the original link.
+    setLink((current) => current ?? found);
     if (!found) return;
-    setLink(found);
     // The token is a secret: take it out of the address bar and this tab's history.
     window.history.replaceState(
       window.history.state,
@@ -338,8 +337,26 @@ function Setup({
       window.location.pathname + window.location.search,
     );
   }, []);
-  // A token the deployment refuses cannot be fixed by the link, so the field comes back.
-  const tokenFromLink = link !== null && !tokenRefused;
+  const tokenFromLink = link != null && !tokenRefused;
+  // The Console supplies the token. Only self-hosted owners can enter one manually.
+  if (managed && !tokenFromLink) {
+    return (
+      <PageMain className="space-y-4 py-6">
+        <PageHeader
+          breadcrumb={<Breadcrumb>{t("Setup")}</Breadcrumb>}
+          title={t("Create your Braino")}
+        />
+        {link !== undefined ? (
+          <a
+            className="inline-block text-primary hover:underline"
+            href="https://console.braino.dev/"
+          >
+            {t("Open the Braino Console to continue setup")}
+          </a>
+        ) : null}
+      </PageMain>
+    );
+  }
   return (
     <PageMain className="space-y-4 py-6">
       <PageHeader
@@ -534,11 +551,6 @@ function WorkspaceHome({ data }: { data: Extract<LoaderData, { screen: "dashboar
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
-        breadcrumb={
-          <Breadcrumb>
-            {t("Workspaces")} › {data.workspace.handle}
-          </Breadcrumb>
-        }
         title={data.workspace.handle}
         actions={
           <>
