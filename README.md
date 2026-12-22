@@ -75,10 +75,17 @@ manage the deployment, Defaults links there instead of naming these settings.
 
 For a managed service that provisions chat, embeddings and email through
 its own installer, set `BRAINO_MANAGED_PROVIDERS=1` on the web service.
-The workspace opens once both models have been verified and selected.
+Owners can start onboarding while the managed providers come online.
 The flag hides manual provider setup and protects the managed installations.
 It does not install providers. Keep it unset on self-hosted deployments.
 Team chat and source extensions remain available in either mode.
+
+The first owner answers the workspace questions and reviews collections and
+apps before entering the workspace. Connecting external apps and sending
+invitations are optional. Each new member then connects an agent. If they can
+write to Agents chats, their agent posts its first note there. Opening a
+workspace link or signing back in resumes the unfinished step. Upgrading alone
+does not enroll existing members.
 
 To spare the owner from finding and pasting the setup token, give them a setup
 link: the deployment's address followed by `#setup=` and the token, for example

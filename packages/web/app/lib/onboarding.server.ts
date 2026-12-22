@@ -9,7 +9,8 @@ import {
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
-import { getCurrentUser } from "./current-user.server";
+import { agentOnboarding } from "./agent-onboarding.server";
+import { type CurrentUser, getCurrentUser } from "./current-user.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
 type Progress =
@@ -38,6 +39,80 @@ type Owner = {
 const initialOwner = `SELECT wu.user_id FROM workspace_users wu
 JOIN workspaces w ON w.id=wu.workspace_id
 WHERE wu.workspace_id=$1 AND wu.user_id=$2 AND wu.role='owner' AND wu.joined_at=w.created_at`;
+
+// Both the workspace and the app shell use the same saved step. Never send
+// someone to an owner-only guide they cannot open (e.g. after a role change).
+export async function memberSetup(
+  client: PoolClient,
+  workspace: { id: string; handle: string },
+  user: CurrentUser,
+) {
+  const {
+    rows: [member],
+  } = await client.query<{
+    owner: boolean;
+    step: Progress["step"] | null;
+    enrolled: boolean;
+  }>(
+    `SELECT wu.role='owner' AS owner,
+      CASE WHEN wu.role='owner' AND wu.joined_at=w.created_at THEN u.data->'collectionSetup'->>'step' END AS step,
+      o.user_id IS NOT NULL AS enrolled
+    FROM workspace_users wu JOIN workspaces w ON w.id=wu.workspace_id
+    JOIN users u ON u.id=wu.user_id
+    LEFT JOIN workspace_onboarding o ON o.workspace_id=wu.workspace_id AND o.user_id=wu.user_id
+    WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
+    [workspace.id, user.id],
+  );
+  if (!member) return null;
+  const secured = user.hasName && user.hasSecondFactor;
+  const step = secured ? member.step : null;
+  const agent =
+    secured && !step && member.enrolled ? await agentOnboarding(client, workspace, user.id) : null;
+  return { owner: member.owner, step, agent };
+}
+
+// Only the pages needed for the current step may open alongside it. Resource
+// routes (callbacks, MCP, APIs and the progress poll) do not run the root loader.
+export function requireSetup(
+  member: NonNullable<Awaited<ReturnType<typeof memberSetup>>>,
+  ready: boolean,
+  path: string,
+) {
+  // Home renders the agent instructions and applies self-hosted model defaults.
+  if (path === "/") return;
+  if (!providersManaged() && !ready) {
+    if (
+      ![
+        "/admin/defaults",
+        "/admin/defaults/chat",
+        "/admin/defaults/embedding",
+        "/extensions/install",
+        "/extensions/installed",
+      ].includes(path)
+    )
+      throw redirect("/admin/defaults");
+    return;
+  }
+  if (member.step) {
+    if (path === "/onboarding") return;
+    if (
+      (member.step === "communication" || member.step === "collections") &&
+      /^\/collections\/add\/[^/]+$/.test(path)
+    )
+      return;
+    if (member.step === "invite" && path === "/admin/defaults/email") return;
+    if (member.step !== "apps" || !githubSetup(path)) throw redirect("/onboarding");
+  } else if (member.agent) {
+    if (path === `/workspaces/${member.agent.workspaceHandle}/agent`) return;
+    if (["/agents", "/device", "/oauth/authorize", "/mcp-tokens"].includes(path)) return;
+    if (member.owner && (path === "/collections/connect" || githubSetup(path))) return;
+    throw redirect("/");
+  }
+}
+
+function githubSetup(path: string) {
+  return path === "/integrations/github-app" || path === "/integrations/github-app/own";
+}
 
 export async function canStartGuide(workspaceId: string, userId: string, ready: boolean) {
   if (!providersManaged() && !ready) return false;

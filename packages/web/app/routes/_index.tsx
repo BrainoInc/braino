@@ -16,12 +16,12 @@ import { useEffect, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
 import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
-import { agentOnboarding } from "~/lib/agent-onboarding.server";
 import { centralSignIn } from "~/lib/central-sign-in.server";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { MARKETPLACE_URL } from "~/lib/marketplace";
 import { MODEL_KINDS } from "~/lib/model-plugin-catalog";
+import { memberSetup } from "~/lib/onboarding.server";
 import { type OrbitActivity, type OrbitLinks, type OrbitRange, orbitRange } from "~/lib/orbit";
 import { loadOrbitActivity, loadOrbitLinks, sizeCollections } from "~/lib/orbit.server";
 import { hashPassword, passwordError, verifyPassword } from "~/lib/password.server";
@@ -114,20 +114,10 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     );
     const workspace = workspaceResult.rows[0];
     if (!workspace) throw new Error("The Braino workspace is missing.");
-    const member = await client.query<{ pending: boolean; owner: boolean }>(
-      `SELECT wu.role='owner' AS owner,wu.role='owner' AND u.data ? 'collectionSetup' AS pending
-       FROM workspace_users wu JOIN users u ON u.id=wu.user_id
-       WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
-      [workspace.id, user.id],
-    );
-    if (!member.rows[0]) throw new Response("Workspace access required.", { status: 403 });
-    if (member.rows[0].pending && user.hasSecondFactor && user.hasName)
-      throw redirect("/onboarding");
-    if (user.hasName && user.hasSecondFactor) {
-      const view = await agentOnboarding(client, workspace, user.id);
-      if (view && new URL(request.url).searchParams.get("view") !== "workspace")
-        return { screen: "agent", view, owner: member.rows[0].owner };
-    }
+    const member = await memberSetup(client, workspace, user);
+    if (!member) throw new Response("Workspace access required.", { status: 403 });
+    if (member.step) throw redirect("/onboarding");
+    if (member.agent) return { screen: "agent", view: member.agent, owner: member.owner };
     const collections = await sizeCollections(client, workspace.id);
     const [links, activity] = await Promise.all([
       loadOrbitLinks(client, collections),
@@ -277,10 +267,11 @@ export default function Home() {
     return (
       <NarrowPageMain className="space-y-4 py-8">
         <AgentSteps view={data.view} wait={<WaitForAgent view={data.view} />} />
-        <div className="flex flex-wrap justify-between gap-4 text-sm text-primary">
-          {data.owner ? <Link to="/collections/connect">{t("Connect your apps")}</Link> : null}
-          <Link to="/?view=workspace">{t("Open workspace")}</Link>
-        </div>
+        {data.owner ? (
+          <Link className="text-sm text-primary" to="/collections/connect">
+            {t("Connect your apps")}
+          </Link>
+        ) : null}
       </NarrowPageMain>
     );
   return (

@@ -89,7 +89,6 @@ export async function action({ request }: { request: Request }) {
       form,
       "/onboarding",
     );
-  if (intent === "skip") return advance(owner, null);
   if (intent === "change" && p.step === "collections")
     return advance(owner, {
       step: "uses",
@@ -159,7 +158,6 @@ export async function action({ request }: { request: Request }) {
 
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
-const quiet = "text-sm text-muted-foreground hover:underline disabled:opacity-60";
 // A team is also asked how it communicates and whom to invite.
 const order = (personal: boolean) =>
   personal
@@ -180,13 +178,6 @@ export default function Onboarding() {
     apps: t("Connect your apps"),
     invite: t("Invite your colleagues"),
   }[p.step];
-  const skip = (
-    <Form method="post">
-      <button className={quiet} name="intent" value="skip" disabled={busy} type="submit">
-        {t("Skip for now")}
-      </button>
-    </Form>
-  );
   const forward = (
     <button className={primary} type="submit" disabled={busy}>
       {p.step === "uses" && busy && navigation.formData?.get("intent") === "uses"
@@ -200,10 +191,7 @@ export default function Onboarding() {
   return (
     <section key={p.step} className="mx-auto w-full max-w-3xl space-y-6 px-5 py-8 sm:px-8 sm:py-12">
       <header className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <SetupStep step={active + 1} personal={chosen} />
-          {p.step !== "invite" ? skip : null}
-        </div>
+        <SetupStep step={active + 1} personal={chosen} />
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
       </header>
       {result && "error" in result ? (
@@ -345,9 +333,8 @@ export default function Onboarding() {
             </Card>
           )}
           <Form method="post" className="flex justify-end">
-            <button type="submit" name="intent" value="finish" className={primary} disabled={busy}>
-              {t("Skip for now")}
-            </button>
+            <input type="hidden" name="intent" value="finish" />
+            {forward}
           </Form>
         </>
       ) : null}
