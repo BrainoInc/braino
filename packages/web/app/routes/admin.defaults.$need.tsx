@@ -21,6 +21,7 @@ import {
   CardHeader,
   CardTitle,
   CatalogPluginLogo,
+  CredentialHelp,
   PageHeader,
   PageMain,
 } from "@braino/ui";
@@ -645,21 +646,26 @@ function ModelPanel({ data, selected }: { data: LoaderData; selected: Selected<"
             </datalist>
           </label>
           {needsApiKey ? (
-            <label className="block text-xs">
-              <span className="mb-1 block font-semibold">{t("API key")}</span>
-              <input
-                name="api_key"
-                type="password"
-                autoComplete="off"
-                required={!storedKey}
-                className="w-full rounded-md px-3 py-2 text-sm"
-              />
-              <span className="mt-1 block text-muted-foreground">
-                {storedKey
-                  ? t("A key is already stored. Leave this empty to keep it.")
-                  : t("This key is encrypted for this provider only and is never displayed again.")}
-              </span>
-            </label>
+            <div className="space-y-2">
+              <label className="block text-xs">
+                <span className="mb-1 block font-semibold">{t("API key")}</span>
+                <input
+                  name="api_key"
+                  type="password"
+                  autoComplete="off"
+                  required={!storedKey}
+                  className="w-full rounded-md px-3 py-2 text-sm"
+                />
+                <span className="mt-1 block text-muted-foreground">
+                  {storedKey
+                    ? t("A key is already stored. Leave this empty to keep it.")
+                    : t(
+                        "This key is encrypted for this provider only and is never displayed again.",
+                      )}
+                </span>
+              </label>
+              <CredentialHelp provider={PLUGIN_MANIFEST_IDS[selected.id]} />
+            </div>
           ) : null}
           {selected.kind === "embedding" && selected.replaces ? <RebuildConsent /> : null}
           <button
@@ -843,17 +849,20 @@ function EmailPanel({
               />
             </label>
             {selected.type === "resend" ? (
-              <label className="text-xs">
-                <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
-                <input
-                  name="api_key"
-                  type="password"
-                  required
-                  autoComplete="off"
-                  placeholder={"re_…"}
-                  className="w-full rounded-md px-3 py-2 font-mono text-sm"
-                />
-              </label>
+              <div className="space-y-2">
+                <label className="block text-xs">
+                  <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
+                  <input
+                    name="api_key"
+                    type="password"
+                    required
+                    autoComplete="off"
+                    placeholder={"re_…"}
+                    className="w-full rounded-md px-3 py-2 font-mono text-sm"
+                  />
+                </label>
+                <CredentialHelp provider={PLUGIN_MANIFEST_IDS[selected.id]} />
+              </div>
             ) : (
               <SmtpFields />
             )}

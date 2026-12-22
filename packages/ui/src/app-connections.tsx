@@ -1,6 +1,7 @@
 import { useT } from "@braino/shared/i18n/react";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { CollectionLogo } from "./collection-catalog.js";
+import { CredentialHelp } from "./credential-help.js";
 
 export type AppWay =
   | { kind: "source"; integration: string }
@@ -8,6 +9,7 @@ export type AppWay =
   | {
       kind: "keys";
       collectionId: string;
+      pluginId?: string;
       fields: { name: string; label: string; required: boolean; secret: boolean }[];
     };
 export type SetupApp = {
@@ -19,52 +21,6 @@ export type SetupApp = {
   way: AppWay;
   status?: "synced" | "syncing" | "failed" | "connected";
 };
-
-export function SlackTokenHelp() {
-  const t = useT();
-  return (
-    <details className="text-xs leading-relaxed text-muted-foreground">
-      <summary className="w-fit cursor-pointer text-primary hover:underline">
-        {t("How to get a Slack bot token")}
-      </summary>
-      <ol className="mt-2 list-decimal space-y-1 ps-5">
-        <li>
-          {t.rich("<apps>Create or open a Slack app</apps> for your workspace.", {
-            apps: (children) => (
-              <a
-                href="https://api.slack.com/apps"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary underline"
-              >
-                {children}
-              </a>
-            ),
-          })}
-        </li>
-        <li>
-          {t.rich("In OAuth & Permissions, add <scopes></scopes> under Bot Token Scopes.", {
-            scopes: () => <code dir="ltr">{"channels:read, channels:history, users:read"}</code>,
-          })}
-        </li>
-        <li>
-          {t(
-            "Install or reinstall the app, then invite it to each public, non-shared channel you want to import.",
-          )}
-        </li>
-        <li>
-          {t.rich(
-            "In OAuth & Permissions, copy the Bot User OAuth Token starting with <prefix></prefix> and paste it above.",
-            {
-              prefix: () => <code dir="ltr">{"xoxb-"}</code>,
-            },
-          )}
-        </li>
-      </ol>
-      <p className="mt-2">{t("Braino encrypts the token with this instance’s encryption key.")}</p>
-    </details>
-  );
-}
 
 export function AppConnections({
   apps,
@@ -179,7 +135,9 @@ export function AppConnections({
                       />
                     </label>
                   ))}
-                  {provider === "slack" ? <SlackTokenHelp /> : null}
+                  {way.fields.some((field) => field.secret) ? (
+                    <CredentialHelp provider={provider ?? way.pluginId} />
+                  ) : null}
                   {failure?.failed === way.collectionId ? (
                     <p className="text-xs text-destructive">
                       {failure.runtime

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Card } from "./card.js";
 import { classes } from "./classes.js";
+import { CredentialHelp } from "./credential-help.js";
 import { BUILT_IN_PLUGIN_BRANDS, type PluginBrand } from "./plugin-logo.js";
 import {
   CatalogPluginLogo,
@@ -912,6 +913,7 @@ function MarketplaceListing({
                         />
                       </label>
                     ))}
+                    {p.secrets.length > 0 ? <CredentialHelp provider={p.id} /> : null}
                     <div>
                       <Button
                         className="bg-primary text-primary-foreground"

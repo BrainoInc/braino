@@ -94,7 +94,8 @@ describe("shared setup", () => {
         container.querySelector('input[type="password"][name="secret:credential"]'),
       ).not.toBeNull();
       await act(async () => notion.click());
-      expect(container.querySelector("details")).toBeNull();
+      expect(container.querySelector("summary")?.textContent).toContain("Notion");
+      expect(container.textContent).not.toContain("Slack bot token");
       await act(async () =>
         root.render(
           <AppConnections
@@ -110,6 +111,48 @@ describe("shared setup", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it.each([
+    ["notion", "app.notion.com", "Content access"],
+    ["google_drive", "console.cloud.google.com", "client_email"],
+    ["braino.fireflies", "app.fireflies.ai", "Fireflies API"],
+  ])(
+    "shows credential instructions for %s from the connector identity",
+    async (id, host, detail) => {
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      const plugin = id.startsWith("braino.");
+      await act(async () =>
+        root.render(
+          <AppConnections
+            apps={[
+              {
+                app: "Display name",
+                connected: false,
+                fills: ["Notes"],
+                ...(!plugin ? { provider: id } : {}),
+                way: {
+                  kind: "keys",
+                  collectionId: "test",
+                  ...(plugin ? { pluginId: id } : {}),
+                  fields: [{ name: "secret:key", label: "Key", secret: true, required: true }],
+                },
+              },
+            ]}
+            githubHref="/github"
+            next={null}
+          />,
+        ),
+      );
+      try {
+        await act(async () => container.querySelector("button")?.click());
+        expect(container.querySelector("details a")?.getAttribute("href")).toContain(host);
+        expect(container.querySelector("details")?.textContent).toContain(detail);
+      } finally {
+        await act(async () => root.unmount());
+      }
+    },
+  );
 
   it("shares personal and team progress and multiple addresses", () => {
     expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 4");

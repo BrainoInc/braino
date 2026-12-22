@@ -27,6 +27,11 @@ vi.mock("@braino/host/marketplace", async (original) => {
   const actual = await original<typeof import("@braino/host/marketplace")>();
   return {
     ...actual,
+    collectionAppNeeds: async () => ({
+      pluginId: "braino.fireflies",
+      secrets: [{ name: "api_key", label: "API key", required: true }],
+      settings: [],
+    }),
     collectionCatalog: async () => ({
       releases: [
         ...actual.BUILT_IN_COLLECTIONS,
@@ -501,6 +506,11 @@ describe("collection onboarding", () => {
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.collections.find((c) => c.id === "braino.meetings")?.name).toBe("Fireflies");
     expect(page.selected[0]).toBe("braino.meetings");
+    await post("collections", {}, ["braino.meetings"]);
+    expect(await visit()).toMatchObject({
+      step: "apps",
+      apps: [{ app: "Fireflies", way: { kind: "keys", pluginId: "braino.fireflies" } }],
+    });
   });
   it("accepts a custom tool alone and leaves unmatched names out of the catalog and model request", async () => {
     await post("audience", { audience: "team" });
