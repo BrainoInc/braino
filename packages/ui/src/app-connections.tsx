@@ -12,11 +12,60 @@ export type AppWay =
     };
 export type SetupApp = {
   app: string;
+  /** The built-in import connector, independent of the app’s display name. */
+  provider?: string;
   fills: string[];
   connected: boolean;
   way: AppWay;
   status?: "synced" | "syncing" | "failed" | "connected";
 };
+
+export function SlackTokenHelp() {
+  const t = useT();
+  return (
+    <details className="text-xs leading-relaxed text-muted-foreground">
+      <summary className="w-fit cursor-pointer text-primary hover:underline">
+        {t("How to get a Slack bot token")}
+      </summary>
+      <ol className="mt-2 list-decimal space-y-1 ps-5">
+        <li>
+          {t.rich("<apps>Create or open a Slack app</apps> for your workspace.", {
+            apps: (children) => (
+              <a
+                href="https://api.slack.com/apps"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary underline"
+              >
+                {children}
+              </a>
+            ),
+          })}
+        </li>
+        <li>
+          {t.rich("In OAuth & Permissions, add <scopes></scopes> under Bot Token Scopes.", {
+            scopes: () => <code dir="ltr">{"channels:read, channels:history, users:read"}</code>,
+          })}
+        </li>
+        <li>
+          {t(
+            "Install or reinstall the app, then invite it to each public, non-shared channel you want to import.",
+          )}
+        </li>
+        <li>
+          {t.rich(
+            "In OAuth & Permissions, copy the Bot User OAuth Token starting with <prefix></prefix> and paste it above.",
+            {
+              prefix: () => <code dir="ltr">{"xoxb-"}</code>,
+            },
+          )}
+        </li>
+      </ol>
+      <p className="mt-2">{t("Braino encrypts the token with this instance’s encryption key.")}</p>
+    </details>
+  );
+}
+
 export function AppConnections({
   apps,
   githubHref,
@@ -50,7 +99,7 @@ export function AppConnections({
         <p className="text-sm text-muted-foreground">{t("No apps to connect.")}</p>
       ) : (
         <ul className="space-y-2">
-          {apps.map(({ app, fills, connected, way, status }) => (
+          {apps.map(({ app, provider, fills, connected, way, status }) => (
             <li
               key={way.kind === "keys" ? way.collectionId : app}
               className="neu-surface space-y-3 rounded-md p-3"
@@ -130,6 +179,7 @@ export function AppConnections({
                       />
                     </label>
                   ))}
+                  {provider === "slack" ? <SlackTokenHelp /> : null}
                   {failure?.failed === way.collectionId ? (
                     <p className="text-xs text-destructive">
                       {failure.runtime

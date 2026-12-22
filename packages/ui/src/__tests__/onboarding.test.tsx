@@ -53,6 +53,64 @@ describe("shared setup", () => {
     expect(html).toContain("Import failed");
     expect(html).toContain("next");
   });
+  it("explains Slack bot tokens only inside the manual Slack import form", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const imports = ["slack", "notion"].map((provider) => ({
+      provider,
+      app: provider === "slack" ? "Slack" : "Notion",
+      fills: ["Messages"],
+      connected: false,
+      way: {
+        kind: "keys" as const,
+        collectionId: provider,
+        fields: [{ name: "secret:credential", label: "Token", secret: true, required: true }],
+      },
+    }));
+    await act(async () =>
+      root.render(<AppConnections apps={imports} githubHref="/github" next={null} />),
+    );
+    try {
+      const [slack, notion] = container.querySelectorAll("button");
+      expect(container.querySelector("details")).toBeNull();
+      await act(async () => slack.click());
+      const hint = container.querySelector("details");
+      expect(hint?.open).toBe(false);
+      expect(hint?.querySelector("summary")?.textContent).toBe("How to get a Slack bot token");
+      expect(hint?.querySelector("a")?.href).toBe("https://api.slack.com/apps");
+      expect(hint?.querySelector("a")?.target).toBe("_blank");
+      for (const term of [
+        "OAuth & Permissions",
+        "channels:read",
+        "channels:history",
+        "users:read",
+        "Bot User OAuth Token",
+        "xoxb-",
+        "invite",
+      ]) {
+        expect(hint?.textContent).toContain(term);
+      }
+      expect(
+        container.querySelector('input[type="password"][name="secret:credential"]'),
+      ).not.toBeNull();
+      await act(async () => notion.click());
+      expect(container.querySelector("details")).toBeNull();
+      await act(async () =>
+        root.render(
+          <AppConnections
+            apps={[{ ...imports[0], way: { kind: "source", integration: "slack" } }]}
+            githubHref="/github"
+            next={null}
+          />,
+        ),
+      );
+      expect(container.textContent).toContain("A Slack admin or owner approves it.");
+      expect(container.querySelector("details")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("shares personal and team progress and multiple addresses", () => {
     expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 4");
     expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 6");
