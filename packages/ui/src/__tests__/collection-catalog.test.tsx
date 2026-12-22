@@ -14,7 +14,7 @@ import {
 /** A publisher's collection.json, without its listing. */
 const listing = {
   id: "braino.meetings",
-  name: "Meetings",
+  name: "Fireflies",
   description: "Every recorded meeting.",
   publisher: "Braino",
   records: [{ name: "Meeting", nodeType: "reference", description: "One meeting." }],
@@ -22,13 +22,13 @@ const listing = {
 
 const meetings: CatalogCollection = {
   id: "braino.meetings",
-  name: "Meetings",
+  name: "Fireflies",
   description: "Every recorded meeting, with who came and who owes what.",
   publisher: "Braino",
   support: "official",
   useCase: "Team communication and meetings",
   app: "Fireflies",
-  keywords: ["calls", "standups"],
+  keywords: ["calls", "standups", "meetings"],
   records: [
     { name: "Meeting", description: "One meeting." },
     { name: "Action item", description: "Who owes what." },
@@ -100,6 +100,17 @@ it("finds collections across every use case by the words people use", async () =
   await type(root.querySelector("input") as HTMLInputElement, "security");
   expect(root.textContent).toContain("Security decisions");
   expect(root.textContent).not.toContain("Product decisions");
+});
+
+it("finds Fireflies by meetings and uses its mark on the card and detail page", async () => {
+  const root = await render([meetings, ideas]);
+  await type(root.querySelector("input") as HTMLInputElement, "meetings");
+  const link = root.querySelector('a[href="/add/braino.meetings"]');
+  expect(link?.textContent).toContain("Fireflies");
+  expect(root.querySelector(".fireflies-logo")).toBeTruthy();
+  expect(renderToStaticMarkup(<CollectionPage collection={meetings} />)).toContain(
+    "fireflies-logo",
+  );
 });
 
 it("shows a use case's first three and finds the rest with its own Search more", async () => {
@@ -183,7 +194,7 @@ it("previews a publisher's collection.json, or says why it isn't valid", async (
       <PublishCollection
         submitHref="https://github.com/BrainoInc/marketplace/issues/new"
         guideHref="https://github.com/BrainoInc/marketplace#publish-a-collection"
-        preview={(json) => (json.includes("Meetings") ? meetings : "Collection name is required.")}
+        preview={(json) => (json.includes("Fireflies") ? meetings : "Collection name is required.")}
       />,
     ),
   );
@@ -196,6 +207,6 @@ it("previews a publisher's collection.json, or says why it isn't valid", async (
     });
   await type("{}");
   expect(root.textContent).toContain("Collection name is required.");
-  await type('{"name":"Meetings"}');
+  await type('{"name":"Fireflies"}');
   expect(root.textContent).toContain("How Fireflies fills it");
 });

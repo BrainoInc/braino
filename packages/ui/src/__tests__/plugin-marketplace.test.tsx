@@ -104,6 +104,26 @@ function tick(host: Element, name: string) {
   act(() => box.click());
 }
 
+it("uses the local Fireflies mark in the marketplace list and extension detail", () => {
+  const plugin = listing("braino.fireflies", "Fireflies", "source.pull", {
+    support: "official",
+    categories: ["Meetings"],
+    featured: [],
+  });
+  for (const selection of [{}, { initialPlugin: plugin.id }]) {
+    const html = renderToStaticMarkup(
+      <PluginMarketplace
+        directoryOnly
+        data={{ ...data, plugins: [plugin] }}
+        labels={labels}
+        initialView="discover"
+        {...selection}
+      />,
+    );
+    expect(html).toContain("fireflies-logo");
+  }
+});
+
 it("lists every plugin as one card that links to its page", () => {
   const markup = renderToStaticMarkup(
     <PluginMarketplace directoryOnly data={data} labels={labels} initialView="discover" />,

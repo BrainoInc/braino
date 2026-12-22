@@ -92,6 +92,7 @@ export const COMMUNICATION_TOOLS = [
   "Email",
   "Google Meet",
   "Zoom",
+  "Fireflies",
 ] as const;
 export const OTHER_TOOLS_MAX_LENGTH = 200;
 
@@ -112,10 +113,13 @@ export function CommunicationChoices() {
               value={tool}
               className="size-4 shrink-0 accent-primary"
             />
+            {tool === "Fireflies" ? (
+              <span aria-hidden="true" className="fireflies-logo size-5 shrink-0" />
+            ) : null}
             <span dir="auto">{tool === "Email" ? t("Email") : tool}</span>
           </label>
         ))}
-        <label className={choice}>
+        <label className={classes(choice, "sm:col-span-3")}>
           <input
             type="checkbox"
             name="not_listed"

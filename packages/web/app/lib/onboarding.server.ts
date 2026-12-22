@@ -7,6 +7,7 @@ import {
   providersManaged,
 } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
+import { collectionUseCase } from "@braino/plugin-runtime";
 import { COMMUNICATION_TOOLS, OTHER_TOOLS_MAX_LENGTH, catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
 import { agentOnboarding } from "./agent-onboarding.server";
@@ -247,7 +248,7 @@ export async function suggestions(
       .filter(({ collection, listing }) =>
         personal
           ? collection.id === "braino.documents"
-          : listing.categories.includes("Team communication and meetings") &&
+          : collectionUseCase(listing.categories) === "Team communication and meetings" &&
             collection.fillsFrom &&
             tools.has(collection.fillsFrom.app.toLowerCase()),
       )

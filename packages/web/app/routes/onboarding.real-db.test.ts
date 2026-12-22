@@ -28,7 +28,30 @@ vi.mock("@braino/host/marketplace", async (original) => {
   return {
     ...actual,
     collectionCatalog: async () => ({
-      releases: [...actual.BUILT_IN_COLLECTIONS],
+      releases: [
+        ...actual.BUILT_IN_COLLECTIONS,
+        ...actual.collectionReleases([
+          {
+            id: "braino.meetings",
+            name: "Fireflies",
+            publisher: "Braino",
+            description: "Recorded meetings.",
+            keywords: ["meetings"],
+            records: [{ name: "Meeting", nodeType: "reference", description: "One meeting." }],
+            fillsFrom: {
+              app: "Fireflies",
+              pluginId: "braino.fireflies",
+              map: { meeting: "Meeting" },
+            },
+            listing: {
+              support: "official",
+              categories: ["Meetings"],
+              sourceUrl: "https://example.test",
+              documentationUrl: "https://example.test/docs",
+            },
+          },
+        ]),
+      ],
       marketplaceUnavailable: true,
     }),
   };
@@ -469,6 +492,15 @@ describe("collection onboarding", () => {
     expect((await db.query("select id from collections")).rows).toHaveLength(9);
     await post("change");
     expect(await visit()).toMatchObject(saved);
+  });
+  it("suggests Fireflies for a team that picks it under its published Meetings category", async () => {
+    await post("audience", { audience: "team" });
+    await post("communication", {}, ["Fireflies"]);
+    await post("uses", { answer: "Track GitHub issues" });
+    const page = await visit();
+    if (page.step !== "collections") throw Error("Expected collections");
+    expect(page.collections.find((c) => c.id === "braino.meetings")?.name).toBe("Fireflies");
+    expect(page.selected[0]).toBe("braino.meetings");
   });
   it("accepts a custom tool alone and leaves unmatched names out of the catalog and model request", async () => {
     await post("audience", { audience: "team" });
