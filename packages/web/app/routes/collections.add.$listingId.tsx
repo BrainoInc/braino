@@ -9,7 +9,14 @@ import {
 } from "@braino/host/marketplace";
 import { validateRequestedCollectionHandle } from "@braino/shared";
 import { useT } from "@braino/shared/i18n/react";
-import { Card, CardContent, CollectionPage, PageMain, catalogCollection } from "@braino/ui";
+import {
+  Card,
+  CardContent,
+  CollectionPage,
+  CredentialHelp,
+  PageMain,
+  catalogCollection,
+} from "@braino/ui";
 import { useState } from "react";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { collectionConnection } from "~/lib/collection-connection";
@@ -216,6 +223,7 @@ export default function CollectionListingRoute() {
                   />
                 </label>
               ))}
+              {needs.secrets.length > 0 ? <CredentialHelp provider={needs.pluginId} /> : null}
               {failed ? (
                 <p className="text-xs text-destructive">
                   {failed === "runtime"

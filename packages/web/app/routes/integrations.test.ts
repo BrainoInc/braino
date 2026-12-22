@@ -36,7 +36,7 @@ vi.mock("~/locales/catalog", () => ({
 
 import IntegrationsPage, { action } from "./integrations";
 
-it("shows the bot token instructions in Sources as well as onboarding", () => {
+it("shows the matching credential instructions for each manual import in Sources", () => {
   const sources = {
     workspace: { handle: "demo" },
     publicHost: "https://demo.example",
@@ -53,6 +53,9 @@ it("shows the bot token instructions in Sources as well as onboarding", () => {
     expect(html).toContain('name="bot_token"');
     expect(html).toContain("How to get a Slack bot token");
     expect(html).toContain("https://api.slack.com/apps");
+    expect(html).toContain("app.notion.com/developers/connections");
+    expect(html).toContain("console.cloud.google.com");
+    expect(html).toContain("client_email");
   } finally {
     router.dispose();
   }

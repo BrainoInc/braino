@@ -451,6 +451,7 @@ export async function collectionAppNeeds(listing: {
   const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
   if (!release || marketplaceCapability(release.manifest) !== "source.pull") return null;
   return {
+    pluginId,
     settings: fields(release.manifest.configurationSchema),
     secrets: fields(release.manifest.secretSchema),
   };

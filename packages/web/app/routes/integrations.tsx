@@ -16,7 +16,7 @@ import { msg } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
-import { PageMain, SlackTokenHelp } from "@braino/ui";
+import { CredentialHelp, PageMain } from "@braino/ui";
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
@@ -270,11 +270,9 @@ function NotionConnectionForm({ reconnect = false }: { reconnect?: boolean }) {
           className="w-full rounded-md px-3 py-2 font-mono text-sm"
         />
       </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Create an internal Notion integration with read content access, share the pages you want with it, then paste its token here. Only pages shared with that integration are copied.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <CredentialHelp provider="notion" />
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
@@ -311,11 +309,9 @@ function GoogleDriveConnectionForm({ reconnect = false }: { reconnect?: boolean 
           className="w-full rounded-md px-3 py-2 font-mono text-xs"
         />
       </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Enable the Google Drive API, create a service-account key, and share the folders or files with its client_email address. Braino imports Google Docs, Sheets, Slides, and text files; the private key is encrypted at rest.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <CredentialHelp provider="google_drive" />
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
@@ -353,7 +349,7 @@ function SlackConnectionForm({ reconnect = false }: { reconnect?: boolean }) {
         />
       </label>
       <div className="sm:col-span-2">
-        <SlackTokenHelp />
+        <CredentialHelp provider="slack" />
       </div>
       <div className="sm:col-span-2 sm:text-end">
         <button

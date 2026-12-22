@@ -78,6 +78,7 @@ export async function loadCollectionApps(workspaceId: string): Promise<SetupApp[
       way = {
         kind: "keys",
         collectionId: row.id,
+        pluginId: needs.pluginId,
         fields: [
           ...needs.secrets.map((f) => ({ ...f, name: `secret:${f.name}`, secret: true })),
           ...needs.settings.map((f) => ({ ...f, name: `config:${f.name}`, secret: false })),
