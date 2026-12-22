@@ -27,9 +27,7 @@ import { sendInvitation } from "~/lib/invitation.server";
 import {
   advance,
   afterApps,
-  afterAudience,
   choices,
-  communicationChoices,
   communicationPicked,
   setupOwner,
   suggestions,
@@ -57,7 +55,6 @@ export async function loader({ request }: { request: Request }) {
     };
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
-  if (p.step === "communication") return { ...p, ...(await communicationChoices(owner)) };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -103,14 +100,18 @@ export async function action({ request }: { request: Request }) {
       const audience = form.get("audience");
       if (audience !== "personal" && audience !== "team")
         throw new Response("Invalid audience", { status: 400 });
-      return advance(owner, await afterAudience(owner, audience === "personal"));
+      return advance(
+        owner,
+        audience === "personal"
+          ? { step: "uses", personal: true }
+          : { step: "communication", personal: false },
+      );
     }
-    case "communication":
-      return advance(owner, {
-        step: "uses",
-        personal: false,
-        communication: await communicationPicked(owner, form.getAll("collection").map(String)),
-      });
+    case "communication": {
+      const communication = communicationPicked(form);
+      if (!communication) return data({ error: t("Enter the name of a tool.") }, { status: 400 });
+      return advance(owner, { step: "uses", personal: false, communication });
+    }
     case "uses": {
       const answer = String(form.get("answer") ?? "").trim();
       if (!answer || answer.length > 2000)
@@ -209,17 +210,7 @@ export default function Onboarding() {
       {p.step === "communication" ? (
         <Form method="post" className="space-y-5">
           <input type="hidden" name="intent" value="communication" />
-          <p className="text-sm">
-            {t(
-              "Pick the apps your team talks and meets in. Braino suggests their collections first.",
-            )}
-          </p>
-          {p.marketplaceUnavailable ? (
-            <p className="text-sm">
-              {t("The marketplace can't be reached, so only Braino's own collections are listed.")}
-            </p>
-          ) : null}
-          <CommunicationChoices collections={p.collections} base="/collections/add" />
+          <CommunicationChoices />
           <div className="flex justify-end">{forward}</div>
         </Form>
       ) : null}

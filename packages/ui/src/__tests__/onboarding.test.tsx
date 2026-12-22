@@ -1,26 +1,15 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   AgentSteps,
   AppConnections,
-  type CatalogCollection,
   CommunicationChoices,
   InviteAddresses,
   SetupStep,
 } from "../index";
-const app = (id: string, name: string, appName: string): CatalogCollection => ({
-  id,
-  name,
-  description: `What is said in ${appName}.`,
-  publisher: "Braino",
-  support: "official",
-  useCase: "Team communication and meetings",
-  app: appName,
-  keywords: [],
-  records: [],
-  policies: [],
-  map: [],
-});
 describe("shared setup", () => {
   it("keeps both agent steps visible while it waits for a note", () => {
     const html = renderToStaticMarkup(
@@ -69,19 +58,43 @@ describe("shared setup", () => {
     expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 6");
     expect(renderToStaticMarkup(<InviteAddresses />).match(/type="email"/g)).toHaveLength(3);
   });
-  it("asks a team how it communicates with its chat and meeting apps together, none assumed", () => {
-    const html = renderToStaticMarkup(
-      <CommunicationChoices
-        collections={[
-          app("braino.slack", "Slack", "Slack"),
-          app("braino.meetings", "Meetings", "Fireflies"),
-        ]}
-        base="/collections/add"
-      />,
+  it("offers common tools without a catalog, connections or preselected answers", async () => {
+    const form = document.createElement("form");
+    const root = createRoot(form);
+    await act(async () => root.render(<CommunicationChoices />));
+    const choices = [...form.querySelectorAll<HTMLInputElement>('input[name="communication"]')];
+    expect(choices.map((c) => c.value)).toEqual(
+      expect.arrayContaining([
+        "Slack",
+        "Microsoft Teams",
+        "Google Meet",
+        "Zoom",
+        "WhatsApp",
+        "Discord",
+        "Email",
+        "Google Chat",
+      ]),
     );
-    expect(html).toContain("Team communication and meetings");
-    expect(html.match(/name="collection"/g)).toHaveLength(2);
-    expect(html).toContain('value="braino.meetings"');
-    expect(html).not.toContain("checked");
+    expect(form.querySelector("a, input:checked, input[name=collection]")).toBeNull();
+    expect(form.textContent).toContain("Not listed");
+    const field = () => form.querySelector<HTMLInputElement>('input[name="other_tools"]');
+    expect(field()).toBeNull();
+    const other = form.querySelector<HTMLInputElement>('input[name="not_listed"]');
+    if (!other) throw Error("Missing Not listed option");
+    await act(async () => {
+      choices.find((c) => c.value === "Slack")?.click();
+      choices.find((c) => c.value === "Zoom")?.click();
+      other.click();
+    });
+    expect(field()?.required).toBe(true);
+    const custom = field();
+    if (!custom) throw Error("Missing custom tools field");
+    custom.value = "Signal, Mattermost";
+    const body = new FormData(form);
+    expect(body.getAll("communication")).toEqual(["Slack", "Zoom"]);
+    expect(body.get("other_tools")).toBe("Signal, Mattermost");
+    await act(async () => other.click());
+    expect(new FormData(form).has("other_tools")).toBe(false);
+    await act(async () => root.unmount());
   });
 });

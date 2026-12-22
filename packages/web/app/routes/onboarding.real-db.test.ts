@@ -38,9 +38,10 @@ let db: PGlite;
 let restore: () => void;
 let cookie: string;
 let ownerId: string;
-const request = (fields?: Record<string, string>, collections: string[] = []) => {
+const request = (fields?: Record<string, string>, picks: string[] = []) => {
   const body = new URLSearchParams(fields);
-  for (const id of collections) body.append("collection", id);
+  for (const value of picks)
+    body.append(fields?.intent === "communication" ? "communication" : "collection", value);
   return new Request(`${origin}/onboarding`, {
     headers: { cookie, origin },
     ...(fields ? { method: "POST", body } : {}),
@@ -80,12 +81,9 @@ afterEach(() => {
 });
 
 const visit = async () => loader({ request: request() });
-const post = async (
-  intent: string,
-  fields: Record<string, string> = {},
-  collections: string[] = [],
-) => action({ request: request({ intent, ...fields }, collections) }).catch((e) => e);
-async function start(audience: string, communication = ["braino.slack"]) {
+const post = async (intent: string, fields: Record<string, string> = {}, picks: string[] = []) =>
+  action({ request: request({ intent, ...fields }, picks) }).catch((e) => e);
+async function start(audience: string, communication = ["Slack"]) {
   expect(await visit()).toMatchObject({ step: "audience" });
   await post("audience", { audience });
   if (audience === "team") {
@@ -445,21 +443,50 @@ describe("collection onboarding", () => {
     ).toEqual([fields]);
     expect(location(await post("finish"))).toBe("/");
   });
-  it("asks a team how it communicates and suggests only what it picked", async () => {
+  it("saves tool names independently and suggests matching collections only at the collection step", async () => {
     await post("audience", { audience: "team" });
-    const page = await visit();
-    if (page.step !== "communication") throw Error("Expected how the team communicates");
-    expect(page.collections.map((c) => c.id)).toEqual(["braino.slack"]);
-    // Only a chat or meeting collection counts as an answer.
-    await post("communication", {}, ["braino.slack", "braino.notion", "bogus"]);
-    expect(await visit()).toMatchObject({ step: "uses", communication: ["braino.slack"] });
+    expect(await visit()).toEqual({ step: "communication", personal: false });
+    expect(location(await navigate("/collections/add/braino.slack"))).toBe("/onboarding");
+    await post(
+      "communication",
+      {
+        not_listed: "on",
+        other_tools: " Signal, Mattermost , slack , Signal ",
+        collection: "braino.notion",
+      },
+      ["Slack", "Microsoft Teams", "Slack", "braino.notion"],
+    );
+    const saved = {
+      step: "uses",
+      communication: ["Slack", "Microsoft Teams", "Signal", "Mattermost"],
+    };
+    expect(await visit()).toEqual({ ...saved, personal: false });
     await post("uses", { answer: "Track GitHub issues" });
     const picked = await visit();
     if (picked.step !== "collections") throw Error("Expected collections");
     expect(picked.selected[0]).toBe("braino.slack");
-    // Changing the answer keeps how the team communicates.
+    expect(picked.selected).not.toContain("braino.notion");
+    expect((await db.query("select id from collections")).rows).toHaveLength(9);
     await post("change");
-    expect(await visit()).toMatchObject({ step: "uses", communication: ["braino.slack"] });
+    expect(await visit()).toMatchObject(saved);
+  });
+  it("accepts a custom tool alone and leaves unmatched names out of the catalog and model request", async () => {
+    await post("audience", { audience: "team" });
+    for (const invalid of ["  ,  ", "x".repeat(201)]) {
+      expect(
+        (await post("communication", { not_listed: "on", other_tools: invalid })).init.status,
+      ).toBe(400);
+      expect(await visit()).toMatchObject({ step: "communication" });
+    }
+    await post("communication", { not_listed: "on", other_tools: "  Team radio  " });
+    expect(await visit()).toMatchObject({ step: "uses", communication: ["Team radio"] });
+    await post("uses", { answer: "Track GitHub issues" });
+    expect(JSON.stringify(mocks.complete.mock.calls)).not.toContain("Team radio");
+    const picked = await visit();
+    if (picked.step !== "collections") throw Error("Expected collections");
+    expect(picked.selected).not.toContain("braino.slack");
+    await post("collections");
+    expect(await visit()).toMatchObject({ step: "apps", apps: [] });
   });
   it("assumes no chat app for a team that picked none", async () => {
     await start("team", []);
@@ -467,14 +494,16 @@ describe("collection onboarding", () => {
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.selected).not.toContain("braino.slack");
   });
-  it("doesn't ask a team how it communicates once there is nothing left to pick", async () => {
+  it("still asks how a team communicates when all available chat collections were added", async () => {
     await start("team");
     await post("collections", {}, ["braino.slack"]);
     await post("apps");
     await post("finish");
     await post("start");
     await post("audience", { audience: "team" });
-    expect(await visit()).toMatchObject({ step: "uses", personal: false });
+    expect(await visit()).toEqual({ step: "communication", personal: false });
+    await post("communication", { other_tools: "Signal" }, ["Zoom"]);
+    expect(await visit()).toMatchObject({ step: "uses", communication: ["Zoom"] });
   });
   it("skips unused steps and clears the private answer when finished", async () => {
     await start("personal");
