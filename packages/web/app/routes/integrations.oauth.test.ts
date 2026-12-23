@@ -1,6 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ connect: vi.fn(), sync: vi.fn(), user: vi.fn(), role: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  connect: vi.fn(),
+  sync: vi.fn(),
+  user: vi.fn(),
+  role: vi.fn(),
+  configure: vi.fn(),
+}));
 vi.mock("@braino/db", () => ({ withClient: (op: (c: object) => unknown) => op({}) }));
+vi.mock("@braino/host/marketplace", () => ({ marketplaceAction: mocks.configure }));
 vi.mock("@braino/host", () => ({
   getSingleWorkspaceState: async () => ({ initialized: true, workspace: { id: "ws" } }),
   getWorkspaceRole: mocks.role,
@@ -86,3 +93,48 @@ it.each(["different user", "different browser", "expired", "bad state", "cancell
     expect(mocks.connect).not.toHaveBeenCalled();
   },
 );
+it("sends repository scope only to the server exchange and never in a redirect", async () => {
+  const form = new FormData();
+  const grant = `brn_oauth_github_source_${"z".repeat(43)}`;
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ provider: "github_source", grant }));
+  form.set("oauth", "github_source");
+  form.set("config:repository", "Example/Private");
+  form.set("config:adr_path", "docs/adr");
+  form.set("secret:token", "must be ignored");
+  const response = beginOAuth(
+    new Request(`${origin}/extensions/installed`, { method: "POST", headers: { origin } }),
+    owner,
+    form,
+    {
+      kind: "extension",
+      id: "braino.github-source",
+      installationId: "installed",
+      back: "/extensions/installed",
+    },
+  );
+  const target = new URL(response.headers.get("location") ?? "");
+  expect(target.href).not.toContain("Private");
+  const callback = new URL(`${origin}/integrations/oauth`);
+  callback.searchParams.set("state", target.searchParams.get("state") ?? "");
+  callback.searchParams.set("code", "once");
+  const completed = await loader({
+    request: new Request(callback, {
+      headers: { cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" },
+    }),
+  });
+  expect(completed.headers.get("location")).toBe("/extensions/installed");
+  expect(mocks.configure).toHaveBeenCalledOnce();
+  const settings = mocks.configure.mock.calls[0]?.[2] as FormData;
+  expect(Object.fromEntries(settings)).toEqual({
+    intent: "configure",
+    pluginId: "braino.github-source",
+    installationId: "installed",
+    "secret:token": grant,
+    "config:repository": "Example/Private",
+    "config:adr_path": "docs/adr",
+  });
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body)).resource).toEqual({
+    repository: "Example/Private",
+    adr_path: "docs/adr",
+  });
+});

@@ -67,6 +67,8 @@ export function beginOAuth(request: Request, owner: Owner, form: FormData, targe
   // Retain only non-secret settings required to finish this specific connection.
   const config: Record<string, string> = {};
   for (const name of [
+    "repository",
+    "adr_path",
     "site",
     "space",
     "project",
@@ -153,7 +155,14 @@ export async function redeem(p: Pending, code: string) {
     method: "POST",
     redirect: "error",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ provider: p.provider, code, verifier: p.verifier }),
+    body: JSON.stringify({
+      provider: p.provider,
+      code,
+      verifier: p.verifier,
+      ...(p.provider === "github_source"
+        ? { resource: { repository: p.config.repository, adr_path: p.config.adr_path } }
+        : {}),
+    }),
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw Error("Exchange failed");

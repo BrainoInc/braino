@@ -9,11 +9,12 @@ it.each([
   ["google_drive", "Google Drive"],
   ["linear", "Linear"],
   ["jira", "Jira"],
+  ["github_source", "GitHub issues and discussions"],
   ["confluence", "Confluence"],
 ])("offers %s consent before manual secrets", async (provider, app) => {
   const container = document.createElement("div");
   const root = createRoot(container);
-  const plugin = ["jira", "linear", "confluence"].includes(provider);
+  const plugin = ["jira", "linear", "confluence", "github_source"].includes(provider);
   await act(async () =>
     root.render(
       <OAuthProviders value={[provider]}>
@@ -29,7 +30,7 @@ it.each([
               way: {
                 kind: "keys",
                 collectionId: "c",
-                pluginId: plugin ? `braino.${provider}` : undefined,
+                pluginId: plugin ? `braino.${provider.replace("_", "-")}` : undefined,
                 fields: [{ name: "secret:credential", secret: true, required: true, label: "Key" }],
               },
             },
