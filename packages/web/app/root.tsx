@@ -95,9 +95,11 @@ export default function App() {
   const data = useLoaderData() as RootData;
   const t = useT();
   const failed = new URLSearchParams(useLocation().search).get("authorization") === "failed";
+  const rail = Boolean(data.user && data.modelsReady && !data.onboarding);
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <SiteHeader
+        rail={rail}
         user={data.user}
         isOwner={data.isOwner}
         onboarding={data.onboarding}
@@ -106,7 +108,7 @@ export default function App() {
         theme={data.theme}
       />
       <div className="braino-shell-body flex min-h-0 flex-1">
-        {data.user && data.modelsReady && !data.onboarding ? <AgentSidebar /> : null}
+        {rail ? <AgentSidebar /> : null}
         <main className="braino-shell-main min-w-0 flex-1 overflow-y-auto">
           {failed ? (
             <p role="alert" className="mx-auto max-w-3xl px-5 pt-4 text-sm text-destructive">
