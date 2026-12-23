@@ -22,6 +22,7 @@ import {
   CardTitle,
   CatalogPluginLogo,
   CredentialHelp,
+  OAuthFields,
   PageHeader,
   PageMain,
 } from "@braino/ui";
@@ -30,6 +31,7 @@ import { builtInPluginCopy, needCopy } from "~/lib/built-in-plugins";
 import { bundledModelPlugin, bundledPlugin } from "~/lib/bundled-model-plugins.server";
 import { cn } from "~/lib/cn";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { beginOAuth } from "~/lib/integration-oauth.server";
 import { marketplaceUrl } from "~/lib/marketplace";
 import { type InstalledModelPlugin, MODEL_CAPABILITY } from "~/lib/model-plugin-catalog";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
@@ -225,7 +227,10 @@ async function selection(request: Request, context: NeedContext, option?: Provid
     let installUrl: string | null = null;
     if (enabled.length === 0 && stateSecret && origin.startsWith("https://")) {
       const url = new URL("/v1/providers/slack/install", brainoPluginGatewayUrl());
-      url.searchParams.set("callback_url", new URL("/plugins/slack/callback", origin).toString());
+      url.searchParams.set(
+        "callback_url",
+        new URL("/integrations/slack-app/callback", origin).toString(),
+      );
       url.searchParams.set(
         "state",
         createPluginGatewayState(
@@ -279,6 +284,7 @@ async function removeProvider(context: NeedContext, id: PluginPageId, t: Transla
     try {
       await withClient((client) =>
         removePluginInstallation(client, {
+          encryptionKey: pluginSecretsKey(),
           workspaceId: context.setup.workspace.id,
           userId: context.setup.userId,
           installationId: installation.id,
@@ -499,6 +505,13 @@ export async function action({ request, params }: { request: Request; params: Pa
       : chooseAddedModel(option, need, context, t);
   }
   if (need === "email" && intent === "connect" && option.builtIn) {
+    if (option.builtIn === "resend" && form.has("oauth"))
+      return beginOAuth(
+        request,
+        { workspaceId: context.setup.workspace.id, userId: context.setup.userId },
+        form,
+        { kind: "email", id: "braino.resend", back: defaultsPath("email", "resend") },
+      );
     return connectEmail(context, option.builtIn as EmailPluginPageId, form, t);
   }
   return { error: t("Unsupported action.") };
@@ -849,20 +862,22 @@ function EmailPanel({
               />
             </label>
             {selected.type === "resend" ? (
-              <div className="space-y-2">
-                <label className="block text-xs">
-                  <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
-                  <input
-                    name="api_key"
-                    type="password"
-                    required
-                    autoComplete="off"
-                    placeholder={"re_…"}
-                    className="w-full rounded-md px-3 py-2 font-mono text-sm"
-                  />
-                </label>
-                <CredentialHelp provider={PLUGIN_MANIFEST_IDS[selected.id]} />
-              </div>
+              <OAuthFields id="braino.resend">
+                <div className="space-y-2">
+                  <label className="block text-xs">
+                    <span className="mb-1 block text-muted-foreground">{t("Resend API key")}</span>
+                    <input
+                      name="api_key"
+                      type="password"
+                      required
+                      autoComplete="off"
+                      placeholder={"re_…"}
+                      className="w-full rounded-md px-3 py-2 font-mono text-sm"
+                    />
+                  </label>
+                  <CredentialHelp provider={PLUGIN_MANIFEST_IDS[selected.id]} />
+                </div>
+              </OAuthFields>
             ) : (
               <SmtpFields />
             )}

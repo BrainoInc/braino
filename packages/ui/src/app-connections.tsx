@@ -2,6 +2,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { CollectionLogo } from "./collection-catalog.js";
 import { CredentialHelp } from "./credential-help.js";
+import { OAuthFields } from "./oauth-fields.js";
 
 export type AppWay =
   | { kind: "source"; integration: string }
@@ -121,22 +122,20 @@ export function AppConnections({
                   <input type="hidden" name="intent" value="connect" />
                   <input type="hidden" name="app" value={app} />
                   <input type="hidden" name="collectionId" value={way.collectionId} />
-                  {way.fields.map((field) => (
-                    <label key={field.name} className="block text-xs">
-                      <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
-                        {t(field.label)}
-                      </span>
-                      <input
-                        name={field.name}
-                        type={field.secret ? "password" : "text"}
-                        required={field.required}
-                        autoComplete="off"
-                        className="w-full rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
-                      />
-                    </label>
-                  ))}
-                  {way.fields.some((field) => field.secret) ? (
-                    <CredentialHelp provider={provider ?? way.pluginId} />
+                  {way.fields
+                    .filter((f) => !f.secret)
+                    .map((field) => (
+                      <ConnectionField key={field.name} field={field} />
+                    ))}
+                  {way.fields.some((f) => f.secret) ? (
+                    <OAuthFields id={provider ?? way.pluginId}>
+                      {way.fields
+                        .filter((f) => f.secret)
+                        .map((field) => (
+                          <ConnectionField key={field.name} field={field} />
+                        ))}
+                      <CredentialHelp provider={provider ?? way.pluginId} />
+                    </OAuthFields>
                   ) : null}
                   {failure?.failed === way.collectionId ? (
                     <p className="text-xs text-destructive">
@@ -173,5 +172,23 @@ export function AppConnections({
         </span>
       </div>
     </>
+  );
+}
+
+function ConnectionField({
+  field,
+}: { field: Extract<AppWay, { kind: "keys" }>["fields"][number] }) {
+  const t = useT();
+  return (
+    <label className="block text-xs">
+      <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">{t(field.label)}</span>
+      <input
+        name={field.name}
+        type={field.secret ? "password" : "text"}
+        required={field.required}
+        autoComplete="off"
+        className="w-full rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+      />
+    </label>
   );
 }

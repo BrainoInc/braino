@@ -25,6 +25,7 @@ import {
 } from "@braino/shared";
 import {
   openIntegrationSecret as openSecret,
+  revokeStoredGrant,
   sealIntegrationSecret as sealSecret,
 } from "@braino/shared/integration-secret";
 import { importPolicyCheck } from "./changesets.js";
@@ -344,6 +345,7 @@ export async function connectConnector(
             409,
           );
         }
+        await revokeStoredGrant(existing.credential_sealed, input.encryptionKey, credential);
         await client.query(
           `UPDATE connector_connections
             SET source_name = $2, credential_sealed = $3, config = $4::jsonb,
@@ -452,21 +454,24 @@ export async function listConnectorConnections(
 
 export async function disconnectConnector(
   client: PoolClient,
-  input: { connectionId: string; userId: string },
+  input: { connectionId: string; userId: string; encryptionKey?: string | null },
 ): Promise<void> {
-  const found = await client.query<{ workspace_id: string }>(
-    "SELECT workspace_id FROM connector_connections WHERE id = $1 AND plugin_installation_id IS NULL",
+  const found = await client.query<{ workspace_id: string; credential_sealed: string | null }>(
+    "SELECT workspace_id,credential_sealed FROM connector_connections WHERE id = $1 AND plugin_installation_id IS NULL",
     [input.connectionId],
   );
   const row = found.rows[0];
   if (!row) throw new ConnectorError("Connector not found.", "connection_not_found", 404);
   await requireOwner(client, row.workspace_id, input.userId);
-  await client.query(
+  await revokeStoredGrant(row.credential_sealed, input.encryptionKey);
+  const removed = await client.query(
     `UPDATE connector_connections
         SET active = false, credential_sealed = NULL
-      WHERE id = $1`,
-    [input.connectionId],
+      WHERE id = $1 AND credential_sealed IS NOT DISTINCT FROM $2 RETURNING id`,
+    [input.connectionId, row.credential_sealed],
   );
+  if (!removed.rows.length)
+    throw new ConnectorError("The connection changed.", "connection_conflict", 409);
 }
 
 interface RecordTarget {

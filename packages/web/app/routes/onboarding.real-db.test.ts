@@ -11,6 +11,8 @@ import { createSessionCookie } from "../lib/session.server";
 import { loader as root } from "../root";
 import { loader as home } from "./_index";
 import { loader as addCollection } from "./collections.add";
+import { action as sourceAction } from "./integrations";
+import { loader as finishOAuth } from "./integrations.oauth";
 import { action, loader } from "./onboarding";
 import { middleware } from "./workspace-pages";
 const mocks = vi.hoisted(() => ({ ready: true, complete: vi.fn(), email: vi.fn(), send: vi.fn() }));
@@ -106,6 +108,7 @@ beforeEach(async () => {
 afterEach(() => {
   restore();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 const visit = async () => loader({ request: request() });
@@ -270,6 +273,60 @@ describe("collection onboarding", () => {
     expect(await enter()).toMatchObject({ screen: "dashboard" });
   });
 
+  it("connects the selected Notion collection through OAuth and revokes it on disconnect", async () => {
+    await start("personal");
+    await post("collections", {}, ["braino.notion"]);
+    const {
+      rows: [collection],
+    } = await db.query<{ id: string }>("select id from collections where handle='acme-notion'");
+    const res = await post("connect", { collectionId: collection.id, oauth: "notion" });
+    const startUrl = new URL(location(res) ?? "");
+    expect(startUrl.pathname).toBe("/v1/connections/notion/start");
+    const pending = res.headers.get("set-cookie").split(";")[0];
+    const callback = new URL("/integrations/oauth", origin);
+    callback.searchParams.set("state", startUrl.searchParams.get("state") ?? "");
+    callback.searchParams.set("code", "one-use-code");
+    const grant = `brn_oauth_notion_${"a".repeat(43)}`;
+    const send = vi.fn(async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/exchange")) return Response.json({ provider: "notion", grant });
+      if (path.endsWith("/revoke")) return Response.json({ ok: true });
+      const { url: target } = JSON.parse(String(init.body));
+      if (target.endsWith("/users/me"))
+        return Response.json({ id: "bot", bot: { workspace_id: "team" } });
+      if (target.endsWith("/search")) return Response.json({ results: [], has_more: false });
+      throw Error("unexpected request");
+    });
+    vi.stubGlobal("fetch", send);
+    const connected = await finishOAuth({
+      request: new Request(callback, { headers: { cookie: `${cookie}; ${pending}` } }),
+    });
+    expect(location(connected)).toBe("/onboarding");
+    expect(await visit()).toMatchObject({ apps: [{ connected: true, status: "synced" }] });
+    const {
+      rows: [connection],
+    } = await db.query<{ id: string; collection_id: string; credential_sealed: string }>(
+      "select * from connector_connections",
+    );
+    expect(connection.collection_id).toBe(collection.id);
+    expect(connection.credential_sealed).not.toContain(grant);
+    await sourceAction({
+      request: request({
+        intent: "disconnect_connector",
+        connection_id: connection.id,
+        provider: "notion",
+      }),
+    });
+    expect(send.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+      "/v1/connections/exchange",
+      "/v1/connections/notion/request",
+      "/v1/connections/notion/request",
+      "/v1/connections/notion/revoke",
+    ]);
+    expect(new Headers(send.mock.lastCall?.[1].headers).get("authorization")).toBe(
+      `Bearer ${grant}`,
+    );
+  });
   it("tracks connections from the actual collections and lets an owner defer them", async () => {
     await start("personal");
     await post("collections", {}, ["braino.notion"]);
@@ -581,4 +638,20 @@ describe("collection onboarding", () => {
     expect(await visit()).toMatchObject({ step: "uses", personal: false });
     expect((await db.query("select id from collections")).rows).toHaveLength(9);
   });
+});
+it("only discovers connections on owner setup screens and keeps manual entry on gateway failures", async () => {
+  vi.stubEnv("BRAINO_PLUGIN_GATEWAY_URL", "https://plugins.braino.dev");
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ providers: ["slack", "notion", "google_drive"] }))
+    .mockRejectedValueOnce(Error("down"));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await navigate("/")).toMatchObject({ oauth: [] });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await navigate("/onboarding")).toMatchObject({
+    oauth: ["slack", "notion", "google_drive"],
+  });
+  vi.stubEnv("BRAINO_PLUGIN_GATEWAY_URL", "https://offline.example");
+  expect(await navigate("/onboarding")).toMatchObject({ oauth: [] });
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

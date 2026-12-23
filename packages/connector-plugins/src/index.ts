@@ -6,6 +6,7 @@ import {
   definePlugin,
   pluginCapability,
 } from "@braino/plugin-runtime";
+import { connectionInput } from "./gateway.js";
 import { googleDriveConnector } from "./google-drive.js";
 import { notionConnector } from "./notion.js";
 import { slackConnector } from "./slack.js";
@@ -31,9 +32,14 @@ function defineConnectorPlugin(input: {
     capabilities: { "source.pull": 1 },
     permissions: { network: input.network },
   };
+  const adapter: SourcePullCapability = {
+    ...input.adapter,
+    verify: (args) => input.adapter.verify(connectionInput(input.adapter.provider, args)),
+    documents: (args) => input.adapter.documents(connectionInput(input.adapter.provider, args)),
+  };
   const plugin = definePlugin({
     manifest,
-    capabilities: { "source.pull": input.adapter },
+    capabilities: { "source.pull": adapter },
   });
   return Object.freeze({
     ...plugin,

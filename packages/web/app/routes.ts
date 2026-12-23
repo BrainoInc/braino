@@ -36,8 +36,9 @@ export default [
     route(":collectionHandle/:nodeId", "routes/$collectionHandle.$nodeId.tsx"),
   ]),
   route("api/v1/marketplace/statistics", "routes/api.v1.marketplace.statistics.ts"),
-  // Slack and the plugin gateway know this return address, so it keeps its old path.
-  route("plugins/slack/callback", "routes/plugins.slack.callback.ts"),
+  route("integrations/oauth", "routes/integrations.oauth.ts"),
+  // The gateway verifies the complete callback path before starting Slack OAuth.
+  route("integrations/slack-app/callback", "routes/plugins.slack.callback.ts"),
   // The store's old addresses, under /extensions or /plugins, lead to the
   // marketplace, or back here for the hand-offs it links to.
   route("extensions/*", "routes/extensions.moved.ts", { id: "extensions-moved" }),

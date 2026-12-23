@@ -6,6 +6,97 @@ use std::{
 };
 use tokio::net::lookup_host;
 
+// The guest receives a placeholder. Both the installed manifest and the gateway
+// must permit each source operation. The provider token never enters this host.
+pub(crate) struct Connection {
+    provider: &'static str,
+    grant: String,
+    pub(crate) gateway: String,
+}
+
+fn gateway_host(origin: &str) -> Result<String, &'static str> {
+    let invalid = "invalid OAuth gateway origin";
+    let url = Url::parse(origin.trim()).map_err(|_| invalid)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid);
+    }
+    Ok(url.domain().ok_or(invalid)?.to_string())
+}
+
+impl Connection {
+    pub(crate) fn take(
+        plugin: &str,
+        secrets: &mut std::collections::HashMap<String, String>,
+    ) -> Result<Option<Self>, String> {
+        let mut connection = None;
+        for (field, value) in secrets.iter_mut() {
+            if !value.starts_with("brn_oauth_") {
+                continue;
+            }
+            let provider = match (plugin, field.as_str()) {
+                ("braino.notion", "token") => "notion",
+                ("braino.linear", "api_key") => "linear",
+                ("braino.jira", "api_token") => "jira",
+                ("braino.confluence", "api_token") => "confluence",
+                ("braino.openai-compatible-chat", "api_key") => "openrouter",
+                ("braino.resend", "api_key") => "resend",
+                _ => return Err("connection is unavailable to this extension".into()),
+            };
+            let key = value
+                .strip_prefix(&format!("brn_oauth_{provider}_"))
+                .ok_or("wrong connection provider")?;
+            if key.len() != 43
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err("invalid connection".into());
+            }
+            connection = Some(Self {
+                provider,
+                grant: std::mem::replace(value, "oauth".into()),
+                gateway: gateway_host(
+                    &std::env::var("BRAINO_PLUGIN_GATEWAY_URL")
+                        .ok()
+                        .filter(|v| !v.trim().is_empty())
+                        .unwrap_or_else(|| "https://plugins.braino.dev".into()),
+                )?,
+            });
+        }
+        Ok(connection)
+    }
+    pub(crate) fn proxy(
+        &self,
+        request: HttpRequest,
+        hosts: &[String],
+    ) -> Result<HttpRequest, String> {
+        request_is_local(&request.url, hosts, &[])?;
+        let body = String::from_utf8(request.body).map_err(|_| "invalid provider request")?;
+        Ok(HttpRequest {
+            url: format!(
+                "https://{}/v1/connections/{}/request",
+                self.gateway, self.provider
+            ),
+            method: "POST".into(),
+            headers: vec![
+                ("Authorization".into(), format!("Bearer {}", self.grant)),
+                ("Content-Type".into(), "application/json".into()),
+            ],
+            body: serde_json::to_vec(
+                &serde_json::json!({"url":request.url,"method":request.method,"body":body}),
+            )
+            .map_err(|_| "invalid provider request")?,
+        })
+    }
+}
+
 pub(crate) async fn mediated_request(
     request: HttpRequest,
     allowed_hosts: &[String],
@@ -258,5 +349,54 @@ mod tests {
             &[]
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod oauth_tests {
+    use super::*;
+    #[test]
+    fn only_the_operator_can_set_the_https_gateway_origin() {
+        assert_eq!(gateway_host("https://example.net/").unwrap(), "example.net");
+        for invalid in [
+            "https://user@example.net",
+            "https://example.net/other",
+            "https://example.net?a=b",
+            "http://example.net",
+            "https://example.net:8443",
+        ] {
+            assert!(gateway_host(invalid).is_err());
+        }
+    }
+    #[test]
+    fn oauth_keeps_grants_out_of_guest_code_and_honors_manifest_hosts() {
+        let grant = format!("brn_oauth_linear_{}", "x".repeat(43));
+        let mut secrets = std::collections::HashMap::from([("api_key".to_string(), grant.clone())]);
+        let connection = Connection::take("braino.linear", &mut secrets)
+            .unwrap()
+            .unwrap();
+        assert!(!secrets["api_key"].contains(&grant));
+        let request = || HttpRequest {
+            method: "POST".into(),
+            url: "https://api.linear.app/graphql".into(),
+            headers: vec![("Authorization".into(), "discard".into())],
+            body: b"{}".to_vec(),
+        };
+        assert!(connection.proxy(request(), &[]).is_err());
+        let req = connection
+            .proxy(request(), &["api.linear.app".into()])
+            .unwrap();
+        assert!(req.url.ends_with("/v1/connections/linear/request"));
+        assert!(!String::from_utf8(req.body).unwrap().contains("discard"));
+        assert!(req
+            .headers
+            .iter()
+            .any(|(_, v)| v == &format!("Bearer {grant}")));
+        let mut wrong = std::collections::HashMap::from([("api_key".into(), grant)]);
+        assert!(Connection::take("other.plugin", &mut wrong).is_err());
+        let mut manual = std::collections::HashMap::from([("api_key".into(), "other".into())]);
+        assert!(Connection::take("braino.linear", &mut manual)
+            .unwrap()
+            .is_none());
     }
 }

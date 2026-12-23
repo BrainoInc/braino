@@ -14,6 +14,7 @@ import {
   CardContent,
   CollectionPage,
   CredentialHelp,
+  OAuthFields,
   PageMain,
   catalogCollection,
 } from "@braino/ui";
@@ -26,6 +27,7 @@ import {
   friendlyHandleValidationError,
   handleValidityMessage,
 } from "~/lib/handle-format";
+import { beginOAuth } from "~/lib/integration-oauth.server";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
@@ -106,6 +108,13 @@ export async function action({
         ),
       );
     const collectionId = String(form.get("collectionId") ?? "");
+    if (form.has("oauth") && found.collection.fillsFrom)
+      return beginOAuth(request, principal, form, {
+        kind: "collection",
+        id: found.collection.fillsFrom.pluginId,
+        collectionId,
+        back: "/collections/connect",
+      });
     try {
       await connectCollectionApp(
         withClient,
@@ -207,23 +216,17 @@ export default function CollectionListingRoute() {
             <Form method="post" className="space-y-3">
               <input type="hidden" name="intent" value="connect" />
               <input type="hidden" name="collectionId" value={connect} />
-              {[
-                ...needs.secrets.map((field) => ({ ...field, prefix: "secret:", secret: true })),
-                ...needs.settings.map((field) => ({ ...field, prefix: "config:", secret: false })),
-              ].map((field) => (
-                <label key={field.prefix + field.name} className="block text-xs">
-                  <span className="mb-1 block text-muted-foreground">{field.label}</span>
-                  <input
-                    name={field.prefix + field.name}
-                    type={field.secret ? "password" : "text"}
-                    required={field.required}
-                    defaultValue={field.defaultValue}
-                    autoComplete="off"
-                    className="w-full rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
-                  />
-                </label>
+              {needs.settings.map((field) => (
+                <SetupField key={field.name} field={field} secret={false} />
               ))}
-              {needs.secrets.length > 0 ? <CredentialHelp provider={needs.pluginId} /> : null}
+              {needs.secrets.length > 0 ? (
+                <OAuthFields id={needs.pluginId}>
+                  {needs.secrets.map((field) => (
+                    <SetupField key={field.name} field={field} secret />
+                  ))}
+                  <CredentialHelp provider={needs.pluginId} />
+                </OAuthFields>
+              ) : null}
               {failed ? (
                 <p className="text-xs text-destructive">
                   {failed === "runtime"
@@ -319,5 +322,27 @@ export default function CollectionListingRoute() {
         }
       />
     </PageMain>
+  );
+}
+
+function SetupField({
+  field,
+  secret,
+}: {
+  field: NonNullable<Awaited<ReturnType<typeof collectionAppNeeds>>>["settings"][number];
+  secret: boolean;
+}) {
+  return (
+    <label key={(secret ? "secret:" : "config:") + field.name} className="block text-xs">
+      <span className="mb-1 block text-muted-foreground">{field.label}</span>
+      <input
+        name={(secret ? "secret:" : "config:") + field.name}
+        type={secret ? "password" : "text"}
+        required={field.required}
+        defaultValue={field.defaultValue}
+        autoComplete="off"
+        className="w-full rounded-md px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+      />
+    </label>
   );
 }

@@ -1,3 +1,4 @@
+import { OAuthProviders } from "@braino/ui";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RouterProvider, createMemoryRouter } from "react-router";
@@ -56,6 +57,17 @@ it("shows the matching credential instructions for each manual import in Sources
     expect(html).toContain("app.notion.com/developers/connections");
     expect(html).toContain("console.cloud.google.com");
     expect(html).toContain("client_email");
+    const enabled = renderToStaticMarkup(
+      createElement(
+        OAuthProviders,
+        { value: ["notion", "slack", "google_drive"] },
+        createElement(RouterProvider, { router }),
+      ),
+    );
+    for (const name of ["notion_token", "bot_token", "service_account_json"])
+      expect(enabled).not.toContain(`name="${name}"`);
+    for (const name of ["notion", "slack", "google_drive"])
+      expect(enabled).toContain(`name="oauth" value="${name}"`);
   } finally {
     router.dispose();
   }
