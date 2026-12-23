@@ -9,6 +9,7 @@ import {
 import { Card } from "./card.js";
 import { classes } from "./classes.js";
 import { CredentialHelp } from "./credential-help.js";
+import { OAuthFields } from "./oauth-fields.js";
 import { BUILT_IN_PLUGIN_BRANDS, type PluginBrand } from "./plugin-logo.js";
 import {
   CatalogPluginLogo,
@@ -685,6 +686,7 @@ function MarketplaceListing({
   back: ReactNode;
 }) {
   const t = useT();
+  const [provider, setProvider] = useState(p.configuration.provider ?? "");
   const chat = p.capabilities.includes("chat.complete");
   const id = (
     <>
@@ -898,22 +900,32 @@ function MarketplaceListing({
                           className={field}
                           name={`config:${f.name}`}
                           defaultValue={p.configuration[f.name]}
+                          onChange={
+                            f.name === "provider"
+                              ? (e) => setProvider(e.currentTarget.value)
+                              : undefined
+                          }
                           required={f.required || (chat && f.name === "model")}
                         />
                       </label>
                     ))}
-                    {p.secrets.map((f) => (
-                      <label key={f.name} className="block text-xs font-semibold">
-                        {f.label}
-                        <input
-                          className={field}
-                          type="password"
-                          autoComplete="new-password"
-                          name={`secret:${f.name}`}
-                        />
-                      </label>
-                    ))}
-                    {p.secrets.length > 0 ? <CredentialHelp provider={p.id} /> : null}
+                    {p.secrets.length > 0 ? (
+                      <OAuthFields id={p.id} modelProvider={provider}>
+                        {" "}
+                        {p.secrets.map((f) => (
+                          <label key={f.name} className="block text-xs font-semibold">
+                            {f.label}
+                            <input
+                              className={field}
+                              type="password"
+                              autoComplete="new-password"
+                              name={`secret:${f.name}`}
+                            />
+                          </label>
+                        ))}
+                        <CredentialHelp provider={p.id} />
+                      </OAuthFields>
+                    ) : null}
                     <div>
                       <Button
                         className="bg-primary text-primary-foreground"

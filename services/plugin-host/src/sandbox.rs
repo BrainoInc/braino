@@ -1,4 +1,8 @@
-use crate::{bindings, egress::mediated_request, mail, PluginHostConfig, PluginHostError};
+use crate::{
+    bindings,
+    egress::{mediated_request, Connection},
+    mail, PluginHostConfig, PluginHostError,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -76,6 +80,7 @@ impl ComponentCache {
 }
 
 struct InvocationState {
+    connection: Option<Connection>,
     configuration: HashMap<String, String>,
     secrets: HashMap<String, String>,
     network_hosts: Vec<String>,
@@ -102,6 +107,17 @@ impl bindings::braino::plugin::host::Host for InvocationState {
         &mut self,
         request: bindings::braino::plugin::host::HttpRequest,
     ) -> Result<bindings::braino::plugin::host::HttpResponse, String> {
+        if let Some(connection) = &self.connection {
+            let proxy = connection.proxy(request, &self.network_hosts)?;
+            return mediated_request(
+                proxy,
+                std::slice::from_ref(&connection.gateway),
+                &[],
+                self.max_response_bytes,
+                self.http_timeout,
+            )
+            .await;
+        }
         mediated_request(
             request,
             &self.network_hosts,
@@ -150,10 +166,12 @@ impl PluginHost {
 
     pub async fn invoke(
         &self,
-        invocation: Invocation,
+        mut invocation: Invocation,
     ) -> Result<InvocationResult, PluginHostError> {
         validate_invocation(&invocation, &self.config)?;
         let component = self.component(&invocation)?;
+        let connection = Connection::take(&invocation.plugin_id, &mut invocation.secrets)
+            .map_err(|e| PluginHostError::new("input_invalid", e))?;
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.config.max_memory_bytes)
             .instances(32)
@@ -164,6 +182,7 @@ impl PluginHost {
         let mut store = Store::new(
             &self.engine,
             InvocationState {
+                connection,
                 configuration: invocation.configuration,
                 secrets: invocation.secrets,
                 network_hosts: invocation.network_hosts,

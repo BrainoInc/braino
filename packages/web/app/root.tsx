@@ -1,6 +1,6 @@
 import { SOURCE_LOCALE, localeDirection, localeFromRequest } from "@braino/shared/i18n";
 import { I18nProvider, useT } from "@braino/shared/i18n/react";
-import { PageMain } from "@braino/ui";
+import { OAuthProviders, PageMain } from "@braino/ui";
 import {
   Link,
   Links,
@@ -9,13 +9,16 @@ import {
   type RouterContextProvider,
   Scripts,
   ScrollRestoration,
+  type ShouldRevalidateFunction,
   isRouteErrorResponse,
   useLoaderData,
+  useLocation,
   useRouteError,
   useRouteLoaderData,
 } from "react-router";
 import { AgentSidebar } from "~/components/agent-sidebar";
 import { SiteHeader } from "~/components/site-header";
+import { enabledProviders } from "~/lib/integration-oauth.server";
 import { pageAccess, pageAccessContext } from "~/lib/page-access.server";
 import { securityHeaders } from "~/lib/security-headers.server";
 import { themeFromCookies } from "~/lib/theme";
@@ -23,6 +26,20 @@ import { catalogs } from "~/locales/catalog";
 import "./app.css";
 
 type RootData = Awaited<ReturnType<typeof loader>>;
+
+function connectionScreen(path: string) {
+  return /^\/(onboarding|integrations|collections\/(connect|add\/[^/]+)|extensions\/installed|admin\/defaults\/email)\/?$/.test(
+    path,
+  );
+}
+
+export const shouldRevalidate: ShouldRevalidateFunction = ({
+  currentUrl,
+  nextUrl,
+  defaultShouldRevalidate,
+}) =>
+  defaultShouldRevalidate ||
+  (!connectionScreen(currentUrl.pathname) && connectionScreen(nextUrl.pathname));
 
 export async function loader({
   request,
@@ -32,7 +49,15 @@ export async function loader({
   const theme = themeFromCookies(request.headers.get("cookie"));
   await catalogs.load(locale);
   const access = context?.get(pageAccessContext) ?? (await pageAccess(request));
-  return { locale, theme, ...access };
+  return {
+    locale,
+    theme,
+    ...access,
+    oauth:
+      access.isOwner && access.origin && connectionScreen(new URL(request.url).pathname)
+        ? await enabledProviders(access.origin)
+        : [],
+  };
 }
 
 export function links() {
@@ -68,6 +93,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const data = useLoaderData() as RootData;
+  const t = useT();
+  const failed = new URLSearchParams(useLocation().search).get("authorization") === "failed";
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <SiteHeader
@@ -81,7 +108,14 @@ export default function App() {
       <div className="braino-shell-body flex min-h-0 flex-1">
         {data.user && data.modelsReady && !data.onboarding ? <AgentSidebar /> : null}
         <main className="braino-shell-main min-w-0 flex-1 overflow-y-auto">
-          <Outlet />
+          {failed ? (
+            <p role="alert" className="mx-auto max-w-3xl px-5 pt-4 text-sm text-destructive">
+              {t("The connection did not finish. Check your permissions and try again.")}
+            </p>
+          ) : null}
+          <OAuthProviders value={data.oauth}>
+            <Outlet />
+          </OAuthProviders>
         </main>
       </div>
     </div>

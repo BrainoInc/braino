@@ -79,7 +79,7 @@ describe("Slack gateway callback", () => {
   it("installs the gateway client with no Slack credential in the instance", async () => {
     const response = (await loader({
       request: new Request(
-        "https://meta.braino.dev/plugins/slack/callback?code=one-time&state=local-state",
+        "https://meta.braino.dev/integrations/slack-app/callback?code=one-time&state=local-state",
       ),
     }).catch((error: Response) => error)) as Response;
 

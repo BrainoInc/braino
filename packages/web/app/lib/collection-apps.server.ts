@@ -9,10 +9,10 @@ import {
 import { msg } from "@braino/shared/i18n";
 import type { AppWay, SetupApp } from "@braino/ui";
 import { data, redirect } from "react-router";
+import { beginOAuth } from "./integration-oauth.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
-// These are owner-provided import connectors. The official Slack OAuth
-// installation belongs to the team chat gateway and is never read here.
+// Import consent is independent of the Slack chat installation.
 const native = [
   { template: "notion", provider: "notion", label: msg("Notion integration token") },
   { template: "slack", provider: "slack", label: msg("Slack bot token") },
@@ -101,6 +101,7 @@ export async function connectApp(
   owner: { workspaceId: string; userId: string },
   form: FormData,
   back: string,
+  request: Request,
 ) {
   const collectionId = String(form.get("collectionId") ?? "");
   const entry = (await loadCollectionApps(owner.workspaceId)).find(
@@ -109,6 +110,23 @@ export async function connectApp(
   if (!entry || entry.way.kind !== "keys")
     throw new Response("Unknown collection", { status: 400 });
   if (entry.connected && entry.status !== "failed") return redirect(back);
+  if (form.has("oauth")) {
+    if (entry.provider)
+      return beginOAuth(request, owner, form, {
+        kind: "native",
+        id: entry.provider,
+        collectionId,
+        back,
+      });
+    if (entry.way.pluginId)
+      return beginOAuth(request, owner, form, {
+        kind: "collection",
+        id: entry.way.pluginId,
+        collectionId,
+        back,
+      });
+    throw new Response("Unknown connection", { status: 400 });
+  }
   const encryptionKey = pluginSecretsKey();
   const host = pluginHostConnection();
   const fail = (runtime: boolean) =>

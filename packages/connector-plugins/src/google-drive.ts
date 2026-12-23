@@ -6,6 +6,7 @@ import {
   type ConnectorSource,
   type SourcePullCapability,
 } from "@braino/plugin-runtime";
+import { isGatewayFetcher } from "./gateway.js";
 
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const TOKEN_URI = "https://oauth2.googleapis.com/token";
@@ -187,17 +188,19 @@ async function verify(input: {
   credential: string;
   fetcher: ConnectorFetcher;
 }): Promise<ConnectorSource> {
-  const account = parseServiceAccount(input.credential);
-  const token = await accessToken(input.fetcher, account);
+  const account = isGatewayFetcher(input.fetcher) ? null : parseServiceAccount(input.credential);
+  const token = account ? await accessToken(input.fetcher, account) : "gateway";
   const identity = await driveIdentity(input.fetcher, token);
   return {
     id: identity.id,
     name: identity.name,
-    config: {
-      service_account_email: identity.email,
-      project_id: account.project_id,
-      ...(account.subject?.trim() ? { delegated_subject: account.subject.trim() } : {}),
-    },
+    config: account
+      ? {
+          service_account_email: identity.email,
+          project_id: account.project_id,
+          ...(account.subject?.trim() ? { delegated_subject: account.subject.trim() } : {}),
+        }
+      : {},
   };
 }
 
@@ -316,8 +319,8 @@ async function* documents(input: {
   source: ConnectorSource;
   fetcher: ConnectorFetcher;
 }): AsyncGenerator<ConnectorDocument> {
-  const account = parseServiceAccount(input.credential);
-  const token = await accessToken(input.fetcher, account);
+  const account = isGatewayFetcher(input.fetcher) ? null : parseServiceAccount(input.credential);
+  const token = account ? await accessToken(input.fetcher, account) : "gateway";
   for await (const file of files(input.fetcher, token)) {
     if (
       !file.id ||

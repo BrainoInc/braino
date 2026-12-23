@@ -85,6 +85,7 @@ export async function action({ request }: { request: Request }) {
       { workspaceId: owner.workspace.id, userId: owner.user.id },
       form,
       "/onboarding",
+      request,
     );
   if (intent === "change" && p.step === "collections")
     return advance(owner, {

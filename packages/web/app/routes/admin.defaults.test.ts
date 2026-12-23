@@ -502,7 +502,7 @@ describe("Defaults", () => {
     expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
   });
 
-  it("gives Slack the address it has always returned to", async () => {
+  it("uses the Slack callback path accepted by the plugin gateway", async () => {
     const data = await loader({
       request: request("/admin/defaults/team-chat"),
       params: { need: "team-chat" },
@@ -511,7 +511,7 @@ describe("Defaults", () => {
     expect(data.selected.type).toBe("slack");
     if (data.selected.type !== "slack") throw new Error("Expected Slack.");
     expect(data.selected.installUrl).toContain(
-      encodeURIComponent("https://meta.braino.dev/plugins/slack/callback"),
+      encodeURIComponent("https://meta.braino.dev/integrations/slack-app/callback"),
     );
   });
 
