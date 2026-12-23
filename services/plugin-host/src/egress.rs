@@ -42,6 +42,7 @@ impl Connection {
             }
             let provider = match (plugin, field.as_str()) {
                 ("braino.notion", "token") => "notion",
+                ("braino.github-source", "token") => "github_source",
                 ("braino.linear", "api_key") => "linear",
                 ("braino.jira", "api_token") => "jira",
                 ("braino.confluence", "api_token") => "confluence",
@@ -367,6 +368,17 @@ mod oauth_tests {
         ] {
             assert!(gateway_host(invalid).is_err());
         }
+    }
+    #[test]
+    fn github_source_grant_is_never_visible_to_the_guest_or_chat_plugin() {
+        let grant = format!("brn_oauth_github_source_{}", "x".repeat(43));
+        let mut secrets = std::collections::HashMap::from([("token".to_string(), grant)]);
+        assert!(Connection::take("braino.github", &mut secrets).is_err());
+        let connection = Connection::take("braino.github-source", &mut secrets)
+            .unwrap()
+            .unwrap();
+        assert_eq!(connection.provider, "github_source");
+        assert_eq!(secrets["token"], "oauth");
     }
     #[test]
     fn oauth_keeps_grants_out_of_guest_code_and_honors_manifest_hosts() {

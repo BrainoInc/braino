@@ -14,6 +14,8 @@ export function oauthProvider(id: string | undefined, modelProvider?: string) {
     case "notion":
     case "braino.notion":
       return "notion";
+    case "braino.github-source":
+      return "github_source";
     case "braino.linear":
       return "linear";
     case "braino.jira":
@@ -32,6 +34,7 @@ const names = {
   slack: "Slack",
   notion: "Notion",
   google_drive: "Google Drive",
+  github_source: "GitHub",
   linear: "Linear",
   jira: "Jira",
   confluence: "Confluence",

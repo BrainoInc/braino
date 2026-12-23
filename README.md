@@ -224,7 +224,9 @@ Sheets, Slides and text files into private collections.
 
 OAuth appears first for providers enabled at the gateway. Linear, Jira,
 Confluence, Resend and OpenRouter use the same flow in their configuration
-forms. GitHub uses its own App installation. Use **Enter credentials manually**
+forms. GitHub uses its own App installation. The separate GitHub Issues and
+Discussions extension can authorize a read-only GitHub App for a single repository
+and its optional decision record folder. Use **Enter credentials manually**
 to supply an existing key instead. This remains available when the gateway
 is offline or a provider has no registration.
 

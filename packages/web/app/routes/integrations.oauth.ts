@@ -64,7 +64,7 @@ export async function loader({ request }: { request: Request }) {
       const secrets: Record<string, string> =
         provider === "jira" || provider === "confluence"
           ? { api_token: grant, email: "oauth" }
-          : provider === "notion"
+          : provider === "notion" || provider === "github_source"
             ? { token: grant }
             : { api_key: grant };
       if (target.kind === "collection") {
