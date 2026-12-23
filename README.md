@@ -75,10 +75,17 @@ manage the deployment, Defaults links there instead of naming these settings.
 
 For a managed service that provisions chat, embeddings and email through
 its own installer, set `BRAINO_MANAGED_PROVIDERS=1` on the web service.
-The workspace opens once both models have been verified and selected.
+Owners can start onboarding while the managed providers come online.
 The flag hides manual provider setup and protects the managed installations.
 It does not install providers. Keep it unset on self-hosted deployments.
 Team chat and source extensions remain available in either mode.
+
+The first owner answers the workspace questions and reviews collections and
+apps before entering the workspace. Connecting external apps and sending
+invitations are optional. Each new member then connects an agent. If they can
+write to Agents chats, their agent posts its first note there. Opening a
+workspace link or signing back in resumes the unfinished step. Upgrading alone
+does not enroll existing members.
 
 To spare the owner from finding and pasting the setup token, give them a setup
 link: the deployment's address followed by `#setup=` and the token, for example
@@ -208,15 +215,26 @@ username, and password. Recovery uses the same hashed one-use-link lifecycle,
 expires after one hour, rate-limits repeated requests, and ends every earlier
 session when the password changes.
 
-Each external source is bound to this Braino workspace, its credential is encrypted with
-`DOCO_ENCRYPTION_KEY`, and its read-only records land in a private collection
-with ordinary search, history, and audit behavior. For Slack, create a bot
-token with `channels:read`, `channels:history`, and `users:read`; only public,
-non-shared channels are copied. For Notion, create an internal integration with
-read-content access and explicitly share the pages Braino should copy. For Google
-Drive, enable the Drive API, create a service-account JSON key, and share the
-folders or files with that service account; Braino imports Docs, Sheets, Slides,
-and text files while ignoring binary files.
+Workspace owners can connect Slack, Notion and Google Drive during onboarding
+or from **Sources**. Choose the app and approve access in the provider's
+browser window. A Slack admin or owner must approve the import. Invite Braino
+to each public, non-shared channel to import. Select the pages to share in
+Notion and pick individual files in Google Drive. Braino imports Docs,
+Sheets, Slides and text files into private collections.
+
+OAuth appears first for providers enabled at the gateway. Linear, Jira,
+Confluence, Resend and OpenRouter use the same flow in their configuration
+forms. GitHub uses its own App installation. Use **Enter credentials manually**
+to supply an existing key instead. This remains available when the gateway
+is offline or a provider has no registration.
+
+For a self-hosted deployment, register the exact HTTPS instance origin with
+the [plugin gateway](https://github.com/BrainoInc/plugin-gateway), then set
+`BRAINO_PLUGIN_GATEWAY_URL` to that gateway's HTTPS origin for the app, workers
+and plugin host. The gateway holds provider tokens. The instance stores a
+revocable grant encrypted with `DOCO_ENCRYPTION_KEY`. Disconnecting removes
+the grant and preserves imported records. Manage the provider's own app
+authorization in its settings.
 
 Slack also has an assistant plugin, separate from that read-only channel import.
 Open **Admin → Integrations → Señor Braino for Slack** and install the official

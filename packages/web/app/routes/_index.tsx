@@ -16,11 +16,12 @@ import { useEffect, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
 import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
-import { agentOnboarding } from "~/lib/agent-onboarding.server";
+import { centralSignIn } from "~/lib/central-sign-in.server";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { MARKETPLACE_URL } from "~/lib/marketplace";
 import { MODEL_KINDS } from "~/lib/model-plugin-catalog";
+import { memberSetup } from "~/lib/onboarding.server";
 import { type OrbitActivity, type OrbitLinks, type OrbitRange, orbitRange } from "~/lib/orbit";
 import { loadOrbitActivity, loadOrbitLinks, sizeCollections } from "~/lib/orbit.server";
 import { hashPassword, passwordError, verifyPassword } from "~/lib/password.server";
@@ -55,8 +56,9 @@ interface WorkspaceView {
 type LoaderData =
   | { screen: "agent"; view: AgentSetupView; owner: boolean }
   /** `modelsToChoose`: how many of the two models this deployment leaves the owner to set up. */
-  | { screen: "setup"; modelsToChoose: number }
-  | { screen: "signin"; workspaceName: string; next: string }
+  | { screen: "setup"; modelsToChoose: number; central: boolean; managed: boolean }
+  /** `central`: whether "Log in with Braino" is offered. */
+  | { screen: "signin"; workspaceName: string; next: string; central: boolean }
   | {
       screen: "dashboard";
       workspace: WorkspaceView;
@@ -75,11 +77,16 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 export async function loader({ request }: { request: Request }): Promise<LoaderData> {
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) {
-    if (providersManaged()) return { screen: "setup", modelsToChoose: 0 };
-    const managed = await managedModels();
+    // Before setup only a deployment that names its accounts client can offer
+    // the owner their central account.
+    const central = Boolean((await centralSignIn()).client);
+    if (providersManaged()) return { screen: "setup", modelsToChoose: 0, central, managed: true };
+    const models = await managedModels();
     return {
       screen: "setup",
-      modelsToChoose: MODEL_KINDS.filter((kind) => !managed[kind]).length,
+      managed: false,
+      modelsToChoose: MODEL_KINDS.filter((kind) => !models[kind]).length,
+      central,
     };
   }
   const user = await getCurrentUser(request);
@@ -88,6 +95,7 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
       screen: "signin",
       workspaceName: state.workspace.name,
       next: safeReturnPath(new URL(request.url).searchParams.get("next")),
+      central: (await centralSignIn()).offered,
     };
   }
   // The managed gateway starts in the background. Collection setup and the
@@ -107,20 +115,10 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     );
     const workspace = workspaceResult.rows[0];
     if (!workspace) throw new Error("The Braino workspace is missing.");
-    const member = await client.query<{ pending: boolean; owner: boolean }>(
-      `SELECT wu.role='owner' AS owner,wu.role='owner' AND u.data ? 'collectionSetup' AS pending
-       FROM workspace_users wu JOIN users u ON u.id=wu.user_id
-       WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
-      [workspace.id, user.id],
-    );
-    if (!member.rows[0]) throw new Response("Workspace access required.", { status: 403 });
-    if (member.rows[0].pending && user.hasSecondFactor && user.hasName)
-      throw redirect("/onboarding");
-    if (user.hasName && user.hasSecondFactor) {
-      const view = await agentOnboarding(client, workspace, user.id);
-      if (view && new URL(request.url).searchParams.get("view") !== "workspace")
-        return { screen: "agent", view, owner: member.rows[0].owner };
-    }
+    const member = await memberSetup(client, workspace, user);
+    if (!member) throw new Response("Workspace access required.", { status: 403 });
+    if (member.step) throw redirect("/onboarding");
+    if (member.agent) return { screen: "agent", view: member.agent, owner: member.owner };
     const collections = await sizeCollections(client, workspace.id);
     const [links, activity] = await Promise.all([
       loadOrbitLinks(client, collections),
@@ -171,7 +169,7 @@ export async function action({ request }: { request: Request }) {
   if (intent === "setup") {
     if (state.initialized) return formError(t("Braino is already initialized."));
     const invalidSetupToken = setupTokenError(text(form, "setup_token"));
-    // Named apart from other errors: a form that got its token from a setup link shows the field again.
+    // A refused link needs a fresh Console link or, on a self-hosted Braino, manual entry.
     if (invalidSetupToken) return { ...formError(t(invalidSetupToken)), tokenRefused: true };
     const password = rawText(form, "password");
     const error = passwordError(password, t);
@@ -248,24 +246,28 @@ export default function Home() {
 
   if (data.screen === "setup") {
     return (
-      <Setup
-        error={actionData?.error}
-        tokenRefused={actionData?.tokenRefused === true}
-        modelsToChoose={data.modelsToChoose}
-      />
+      <Setup error={actionData?.error} tokenRefused={actionData?.tokenRefused === true} {...data} />
     );
   }
   if (data.screen === "signin") {
-    return <SignIn workspaceName={data.workspaceName} next={data.next} error={actionData?.error} />;
+    return (
+      <SignIn
+        workspaceName={data.workspaceName}
+        next={data.next}
+        central={data.central}
+        error={actionData?.error}
+      />
+    );
   }
   if (data.screen === "agent")
     return (
       <NarrowPageMain className="space-y-4 py-8">
         <AgentSteps view={data.view} wait={<WaitForAgent view={data.view} />} />
-        <div className="flex flex-wrap justify-between gap-4 text-sm text-primary">
-          {data.owner ? <Link to="/collections/connect">{t("Connect your apps")}</Link> : null}
-          <Link to="/?view=workspace">{t("Open workspace")}</Link>
-        </div>
+        {data.owner ? (
+          <Link className="text-sm text-primary" to="/collections/connect">
+            {t("Connect your apps")}
+          </Link>
+        ) : null}
       </NarrowPageMain>
     );
   return (
@@ -315,14 +317,19 @@ function Setup({
   error,
   tokenRefused,
   modelsToChoose,
-}: { error?: string; tokenRefused: boolean; modelsToChoose: number }) {
+  central,
+  managed,
+}: Extract<LoaderData, { screen: "setup" }> & { error?: string; tokenRefused: boolean }) {
   const t = useT();
   // A setup link brings the token, and may bring answers already given where the link was made.
-  const [link, setLink] = useState<SetupLink | null>(null);
+  const [withAccount, setWithAccount] = useState(central && !error);
+  // undefined until the browser checks the fragment, null for a direct visit.
+  const [link, setLink] = useState<SetupLink | null>();
   useEffect(() => {
     const found = readSetupLink(window.location.hash);
+    // A repeated effect sees the address after we cleared it. Keep the original link.
+    setLink((current) => current ?? found);
     if (!found) return;
-    setLink(found);
     // The token is a secret: take it out of the address bar and this tab's history.
     window.history.replaceState(
       window.history.state,
@@ -330,8 +337,26 @@ function Setup({
       window.location.pathname + window.location.search,
     );
   }, []);
-  // A token the deployment refuses cannot be fixed by the link, so the field comes back.
-  const tokenFromLink = link !== null && !tokenRefused;
+  const tokenFromLink = link != null && !tokenRefused;
+  // The Console supplies the token. Only self-hosted owners can enter one manually.
+  if (managed && !tokenFromLink) {
+    return (
+      <PageMain className="space-y-4 py-6">
+        <PageHeader
+          breadcrumb={<Breadcrumb>{t("Setup")}</Breadcrumb>}
+          title={t("Create your Braino")}
+        />
+        {link !== undefined ? (
+          <a
+            className="inline-block text-primary hover:underline"
+            href="https://console.braino.dev/"
+          >
+            {t("Open the Braino Console to continue setup")}
+          </a>
+        ) : null}
+      </PageMain>
+    );
+  }
   return (
     <PageMain className="space-y-4 py-6">
       <PageHeader
@@ -352,8 +377,13 @@ function Setup({
       </PageHeader>
       <Card>
         <CardContent className="pt-4">
-          <Form method="post" className="space-y-4">
-            <input type="hidden" name="intent" value="setup" />
+          <Form
+            method="post"
+            action={withAccount ? "/sign-in/braino" : undefined}
+            reloadDocument={withAccount}
+            className="space-y-4"
+          >
+            {withAccount ? null : <input type="hidden" name="intent" value="setup" />}
             {tokenFromLink ? <input type="hidden" name="setup_token" value={link.token} /> : null}
             {/* Keyed on the link so the answers it brings fill fields the server rendered empty. */}
             <div key={link ? "link" : "plain"} className="grid gap-3 sm:grid-cols-2">
@@ -371,26 +401,6 @@ function Setup({
                 pattern="[a-z0-9][a-z0-9_-]*"
                 placeholder={"my-workspace"}
               />
-              <Field
-                label={t("Your name")}
-                name="owner_name"
-                defaultValue={link?.values.owner_name}
-                required
-              />
-              <Field
-                label={t("Username")}
-                name="owner_username"
-                defaultValue={link?.values.owner_username}
-                required
-                pattern="[a-z0-9][a-z0-9_-]*"
-              />
-              <Field
-                label={t("Email")}
-                name="owner_email"
-                type="email"
-                defaultValue={link?.values.owner_email}
-                required
-              />
               {tokenFromLink ? null : (
                 <Field
                   label={t("Setup token")}
@@ -400,23 +410,60 @@ function Setup({
                   required
                 />
               )}
-              <Field
-                label={t("Password")}
-                name="password"
-                type="password"
-                minLength={12}
-                maxLength={200}
-                autoComplete="new-password"
-                required
-              />
+              {withAccount ? null : (
+                <>
+                  <Field
+                    label={t("Your name")}
+                    name="owner_name"
+                    defaultValue={link?.values.owner_name}
+                    required
+                  />
+                  <Field
+                    label={t("Username")}
+                    name="owner_username"
+                    defaultValue={link?.values.owner_username}
+                    required
+                    pattern="[a-z0-9][a-z0-9_-]*"
+                  />
+                  <Field
+                    label={t("Email")}
+                    name="owner_email"
+                    type="email"
+                    defaultValue={link?.values.owner_email}
+                    required
+                  />
+                  <Field
+                    label={t("Password")}
+                    name="password"
+                    type="password"
+                    minLength={12}
+                    maxLength={200}
+                    autoComplete="new-password"
+                    required
+                  />
+                </>
+              )}
             </div>
             <ErrorMessage error={error} />
-            <button
-              type="submit"
-              className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
-            >
-              {t("Create workspace")}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="neu-button rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              >
+                {withAccount ? t("Create with your Braino account") : t("Create workspace")}
+              </button>
+              {central ? (
+                <button
+                  type="button"
+                  onClick={() => setWithAccount(!withAccount)}
+                  className="rounded-md border border-border px-4 py-2 text-sm font-semibold text-foreground hover:bg-secondary"
+                >
+                  {withAccount
+                    ? t("Create with a password instead")
+                    : t("Create with your Braino account")}
+                </button>
+              ) : null}
+            </div>
           </Form>
         </CardContent>
       </Card>
@@ -427,10 +474,12 @@ function Setup({
 function SignIn({
   workspaceName,
   next,
+  central,
   error,
 }: {
   workspaceName: string;
   next: string;
+  central: boolean;
   error?: string;
 }) {
   const t = useT();
@@ -445,6 +494,20 @@ function SignIn({
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {central ? (
+            <div className="mb-4 space-y-3">
+              {/* A plain link: it leaves for the accounts service, so the app's router must not take it. */}
+              <a
+                href={`/sign-in/braino${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}`}
+                className="neu-button flex w-full items-center justify-center rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90"
+              >
+                {t("Log in with Braino")}
+              </a>
+              <p className="text-center text-[11px] text-muted-foreground">
+                {t("Or sign in with this Braino's own password:")}
+              </p>
+            </div>
+          ) : null}
           <Form method="post" className="space-y-3">
             <input type="hidden" name="intent" value="signin" />
             <input type="hidden" name="next" value={next} />
@@ -488,11 +551,6 @@ function WorkspaceHome({ data }: { data: Extract<LoaderData, { screen: "dashboar
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
-        breadcrumb={
-          <Breadcrumb>
-            {t("Workspaces")} › {data.workspace.handle}
-          </Breadcrumb>
-        }
         title={data.workspace.handle}
         actions={
           <>

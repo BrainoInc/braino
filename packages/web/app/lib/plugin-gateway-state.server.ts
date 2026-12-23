@@ -67,11 +67,4 @@ export function verifyPluginGatewayState(
   return { userId: state.userId, workspaceId: state.workspaceId };
 }
 
-export function brainoPluginGatewayUrl(): string {
-  const configured = process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.dev";
-  const url = new URL(configured);
-  if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("BRAINO_PLUGIN_GATEWAY_URL must be an HTTPS origin.");
-  }
-  return url.origin;
-}
+export { brainoPluginGatewayUrl } from "@braino/shared/integration-secret";

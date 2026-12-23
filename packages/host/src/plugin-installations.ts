@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "@braino/db";
 import { type PluginManifest, parsePluginManifest } from "@braino/plugin-runtime";
 import { generateUlid } from "@braino/shared";
-import { sealIntegrationSecret as sealSecret } from "@braino/shared/integration-secret";
+import {
+  revokeStoredGrant,
+  sealIntegrationSecret as sealSecret,
+} from "@braino/shared/integration-secret";
 
 const MAX_COMPONENT_BYTES = 16 * 1024 * 1024;
 const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -340,9 +343,32 @@ export async function setPluginInstallationEnabled(
 }
 
 /** Removes an inactive workspace plugin and lets its workspace-scoped secrets cascade. */
+// Run only after the owner and the affected installation are locked and validated.
+async function revokeInstallationGrants(
+  client: PoolClient,
+  id: string,
+  key: string | null | undefined,
+  changes?: Readonly<Record<string, string | null>>,
+) {
+  if (!key || (changes && !Object.keys(changes).length)) return;
+  const stored = await client.query<{ name: string; value_sealed: string }>(
+    "SELECT name,value_sealed FROM plugin_installation_secrets WHERE installation_id=$1",
+    [id],
+  );
+  for (const { name, value_sealed } of stored.rows) {
+    if (!changes || Object.hasOwn(changes, name))
+      await revokeStoredGrant(value_sealed, key, changes?.[name]);
+  }
+}
+
 export async function removePluginInstallation(
   client: PoolClient,
-  input: { workspaceId: string; userId: string; installationId: string },
+  input: {
+    workspaceId: string;
+    userId: string;
+    installationId: string;
+    encryptionKey?: string | null;
+  },
 ): Promise<void> {
   await client.query("BEGIN");
   try {
@@ -372,6 +398,7 @@ export async function removePluginInstallation(
         409,
       );
     }
+    await revokeInstallationGrants(client, input.installationId, input.encryptionKey);
     await client.query("DELETE FROM plugin_installations WHERE id = $1", [input.installationId]);
     await client.query("COMMIT");
   } catch (error) {
@@ -417,6 +444,7 @@ export async function configurePluginInstallation(
     const manifest = parsePluginManifest(row.manifest);
     requireDeclaredKeys(configured.configuration, manifest.configurationSchema, "configuration");
     const secrets = validatedSecretChanges(proposedSecrets, manifest.secretSchema);
+    await revokeInstallationGrants(client, input.installationId, input.encryptionKey, secrets);
     const updated = await client.query<InstallationRow>(
       `UPDATE plugin_installations
           SET configuration = $3::jsonb,

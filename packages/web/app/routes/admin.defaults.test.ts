@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RouterProvider, createMemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelPluginEntry, ModelStep } from "~/lib/model-plugin-catalog";
 
@@ -53,7 +56,7 @@ vi.mock("~/lib/model-setup.server", () => ({
 }));
 
 import { action as indexAction, loader as indexLoader } from "./admin.defaults";
-import { action, loader } from "./admin.defaults.$need";
+import NeedPage, { action, loader } from "./admin.defaults.$need";
 
 const entry = (
   id: string,
@@ -277,6 +280,30 @@ describe("Defaults", () => {
     expect(data.selected).toMatchObject({ type: "model", id: "openai-chat", active: true });
   });
 
+  it.each([
+    ["chat", "openai-chat", "platform.openai.com/api-keys"],
+    ["embedding", "openai-embedding", "platform.openai.com/api-keys"],
+    ["email", "resend", "resend.com/api-keys"],
+    ["chat", "ollama-chat", null],
+    ["team-chat", "slack", null],
+  ])("shows help only when %s asks for a %s API key", async (need, provider, href) => {
+    const page = await loader({
+      request: request(`/admin/defaults/${need}?provider=${provider}`),
+      params: { need },
+    });
+    const router = createMemoryRouter([{ id: "page", path: "/", Component: NeedPage }], {
+      hydrationData: { loaderData: { page } },
+    });
+    try {
+      const html = renderToStaticMarkup(createElement(RouterProvider, { router }));
+      expect(html.includes('name="api_key"')).toBe(!!href);
+      if (href) expect(html).toContain(href);
+      else expect(html).not.toContain("How to get");
+    } finally {
+      router.dispose();
+    }
+  });
+
   it("presents OpenAI chat as one provider with one model and one key", async () => {
     const data = await loader({
       request: request("/admin/defaults/chat?provider=openai-chat"),
@@ -475,7 +502,7 @@ describe("Defaults", () => {
     expect(mocks.installWorkspaceModelPlugin).not.toHaveBeenCalled();
   });
 
-  it("gives Slack the address it has always returned to", async () => {
+  it("uses the Slack callback path accepted by the plugin gateway", async () => {
     const data = await loader({
       request: request("/admin/defaults/team-chat"),
       params: { need: "team-chat" },
@@ -484,7 +511,7 @@ describe("Defaults", () => {
     expect(data.selected.type).toBe("slack");
     if (data.selected.type !== "slack") throw new Error("Expected Slack.");
     expect(data.selected.installUrl).toContain(
-      encodeURIComponent("https://meta.braino.dev/plugins/slack/callback"),
+      encodeURIComponent("https://meta.braino.dev/integrations/slack-app/callback"),
     );
   });
 

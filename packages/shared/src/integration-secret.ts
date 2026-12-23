@@ -45,3 +45,42 @@ export function openIntegrationSecret(sealed: string, encryptionKey: string): st
     throw new Error("The encrypted integration credential cannot be opened.");
   }
 }
+
+export function brainoPluginGatewayUrl(): string {
+  const configured = process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.dev";
+  const url = new URL(configured);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("BRAINO_PLUGIN_GATEWAY_URL must be an HTTPS origin.");
+  }
+  return url.origin;
+}
+
+export async function revokeGrant(grant: string) {
+  const provider = grant.match(/^brn_oauth_(\w+)_[\w-]{43}$/)?.[1];
+  if (!provider) return;
+  const result = await fetch(`${brainoPluginGatewayUrl()}/v1/connections/${provider}/revoke`, {
+    method: "POST",
+    redirect: "error",
+    headers: { authorization: `Bearer ${grant}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!result.ok && result.status !== 401) throw Error("Gateway unavailable");
+}
+
+/** Only revoke a replaced gateway reference. Local keys never leave the instance. */
+export async function revokeStoredGrant(
+  sealed: string | null,
+  key: string | null | undefined,
+  replacement?: string | null,
+) {
+  if (!sealed || !key) return;
+  const old = openIntegrationSecret(sealed, key);
+  if (old !== replacement) await revokeGrant(old);
+}

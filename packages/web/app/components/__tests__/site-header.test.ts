@@ -26,9 +26,14 @@ const user = {
   hasName: true,
 };
 
-function render(path = "/", isOwner = true, origin = "https://braino.example.org"): string {
+function render(
+  path = "/",
+  isOwner = true,
+  origin = "https://braino.example.org",
+  onboarding = false,
+): string {
   const router = createMemoryRouter(
-    [{ path: "*", element: createElement(SiteHeader, { user, isOwner, origin }) }],
+    [{ path: "*", element: createElement(SiteHeader, { user, isOwner, origin, onboarding }) }],
     { initialEntries: [path] },
   );
   return renderToStaticMarkup(createElement(RouterProvider, { router }));
@@ -56,6 +61,35 @@ describe("SiteHeader", () => {
     expect(markup).not.toContain("Sign out everywhere");
     expect(markup).not.toContain("Search workspace");
     expect(markup).not.toContain(">Times</a>");
+  });
+
+  it("keeps sign-out and preferences available without workspace links during setup", () => {
+    const html = render("/onboarding", true, undefined, true);
+    expect(html).toContain(">Sign out</button>");
+    expect(html).toContain("Theme");
+    expect(html).toContain("Language");
+    expect(html).not.toMatch(
+      />Workspace<|>Collaborators<|>Admin<|>Extensions<|>Agent access<|href="\/users/,
+    );
+  });
+  it("sends sign-out from onboarding to the index action even when the root shares its path", async () => {
+    const html = render("/onboarding");
+    const target = html.match(/<form[^>]*action="([^"]+)"[^>]*><input[^>]*value="signout"/)?.[1];
+    expect(target).toBeDefined();
+    const signOut = vi.fn(() => null);
+    const router = createMemoryRouter(
+      [{ path: "/", children: [{ index: true, action: signOut }, { path: "onboarding" }] }],
+      { initialEntries: ["/onboarding"] },
+    );
+    try {
+      const formData = new FormData();
+      formData.set("intent", "signout");
+      await router.navigate(target ?? "", { formMethod: "post", formData });
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(router.state.errors).toBeNull();
+    } finally {
+      router.dispose();
+    }
   });
 
   it("keeps navigation in the hosted-style menu until the row has room", () => {

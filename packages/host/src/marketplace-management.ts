@@ -268,7 +268,8 @@ export async function marketplaceAction(
   const installation = installed.find(
     (i) => i.id === form.get("installationId") && marketplaceCapability(i.manifest),
   );
-  if (!installation) invalid("Unknown plugin installation.", 404);
+  if (!installation || (form.has("pluginId") && installation.manifest.id !== form.get("pluginId")))
+    invalid("Unknown plugin installation.", 404);
   const capability = marketplaceCapability(installation.manifest);
   const target = {
     ...owner,
@@ -292,7 +293,9 @@ export async function marketplaceAction(
     return;
   }
   if (intent === "uninstall")
-    return withClient((client) => removePluginInstallation(client, target));
+    return withClient((client) =>
+      removePluginInstallation(client, { ...target, encryptionKey: runtime.encryptionKey }),
+    );
   if (intent === "configure") {
     if (!runtime.encryptionKey) invalid("Plugin secret storage is unavailable.", 503);
     const secrets = formValues(fields(installation.manifest.secretSchema), form, "secret:");
@@ -375,6 +378,7 @@ export async function connectCollectionApp(
   withClient: ClientScope,
   owner: Owner,
   input: {
+    expectedPluginId?: string;
     collectionId: string;
     secrets: Record<string, string>;
     configuration: Record<string, string>;
@@ -395,7 +399,12 @@ export async function connectCollectionApp(
     (release) => release.collection.id === listingId,
   )?.collection;
   const pluginId = listing?.fillsFrom?.pluginId;
-  if (!listing || !pluginId || listing.template)
+  if (
+    !listing ||
+    !pluginId ||
+    listing.template ||
+    (input.expectedPluginId && pluginId !== input.expectedPluginId)
+  )
     invalid("This collection doesn't fill from a marketplace app.", 409);
   const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
   if (!release || marketplaceCapability(release.manifest) !== "source.pull")
@@ -451,6 +460,7 @@ export async function collectionAppNeeds(listing: {
   const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
   if (!release || marketplaceCapability(release.manifest) !== "source.pull") return null;
   return {
+    pluginId,
     settings: fields(release.manifest.configurationSchema),
     secrets: fields(release.manifest.secretSchema),
   };

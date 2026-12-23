@@ -73,7 +73,7 @@ describe("the instance's old extension store", () => {
     const config = [
       { path: "extensions/installed" },
       { path: "extensions/install" },
-      { path: "plugins/slack/callback" },
+      { path: "integrations/slack-app/callback" },
       { path: "extensions/*" },
       { path: "plugins/*" },
     ];
@@ -83,11 +83,13 @@ describe("the instance's old extension store", () => {
     expect(route("/plugins")).toBe("plugins/*");
     expect(route("/extensions/installed")).toBe("extensions/installed");
     expect(route("/extensions/install")).toBe("extensions/install");
-    expect(route("/plugins/slack/callback")).toBe("plugins/slack/callback");
+    expect(route("/integrations/slack-app/callback")).toBe("integrations/slack-app/callback");
   });
 
-  it("keeps Slack's registered return address on its old path", () => {
-    expect(routes).toContain('route("plugins/slack/callback", "routes/plugins.slack.callback.ts")');
+  it("registers the exact Slack return address required by the gateway", () => {
+    expect(routes).toContain(
+      'route("integrations/slack-app/callback", "routes/plugins.slack.callback.ts")',
+    );
     expect(routes).toContain('route("plugins/*", "routes/extensions.moved.ts"');
     expect(routes).not.toContain("plugins.marketplace.tsx");
     expect(routes).not.toContain("plugins.directory.tsx");

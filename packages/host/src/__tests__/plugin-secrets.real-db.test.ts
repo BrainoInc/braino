@@ -1,13 +1,14 @@
 import type { PoolClient } from "@braino/db";
 import type { PluginManifest } from "@braino/plugin-runtime";
 import type { PGlite } from "@electric-sql/pglite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
 import {
   PluginInstallationError,
   configurePluginInstallation,
   installPlugin,
   listPluginSecretNames,
+  removePluginInstallation,
 } from "../plugin-installations.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 
@@ -74,6 +75,44 @@ async function fixture() {
 }
 
 describe("workspace-bound plugin secrets", () => {
+  it("drops replaced and removed gateway grants without forwarding manual secrets", async () => {
+    const { workspace, owner, installation } = await fixture();
+    const input = {
+      workspaceId: workspace.id,
+      userId: owner.id,
+      installationId: installation.id,
+      encryptionKey,
+    };
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ ok: true }));
+    try {
+      for (const char of ["a", "b"]) {
+        await configurePluginInstallation(client(), {
+          ...input,
+          configuration: {},
+          secrets: {
+            server_token: `brn_oauth_resend_${char.repeat(43)}`,
+            webhook_secret: "private",
+          },
+        });
+      }
+      await removePluginInstallation(client(), input);
+      expect(
+        send.mock.calls.map(([url, init]) => [
+          String(url),
+          new Headers(init?.headers).get("authorization"),
+        ]),
+      ).toEqual(
+        ["a", "b"].map((c) => [
+          "https://plugins.braino.dev/v1/connections/resend/revoke",
+          `Bearer brn_oauth_resend_${c.repeat(43)}`,
+        ]),
+      );
+    } finally {
+      send.mockRestore();
+    }
+  });
   it("can seal initial secrets in the same operation that installs a plugin", async () => {
     const initialized = await initializeSingleWorkspace(client(), {
       workspaceHandle: "acme",

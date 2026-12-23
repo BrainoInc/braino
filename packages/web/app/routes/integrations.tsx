@@ -6,6 +6,7 @@ import {
   createIncomingWebhook,
   disconnectConnector,
   getSingleWorkspaceState,
+  getWorkspaceRole,
   listConnectorConnections,
   listGithubConnections,
   listIncomingWebhooks,
@@ -16,9 +17,10 @@ import { msg } from "@braino/shared/i18n";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
-import { PageMain } from "@braino/ui";
+import { CredentialHelp, OAuthFields, PageMain } from "@braino/ui";
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import { getCurrentUser } from "~/lib/current-user.server";
+import { beginOAuth } from "~/lib/integration-oauth.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
 interface ActionData {
@@ -89,6 +91,22 @@ export async function action({ request }: { request: Request }): Promise<ActionD
     return Response.json({ error: t("Finish setup first.") }, { status: 409 });
   const form = await request.formData();
   const intent = text(form, "intent");
+
+  if (
+    form.has("oauth") &&
+    ["connect_slack", "connect_notion", "connect_google_drive"].includes(intent)
+  ) {
+    const role = await withClient((client) =>
+      getWorkspaceRole(client, state.workspace.id, user.id),
+    );
+    if (role !== "owner") throw new Response("Owner access required", { status: 403 });
+    const id = intent.slice("connect_".length);
+    return beginOAuth(request, { workspaceId: state.workspace.id, userId: user.id }, form, {
+      kind: "native",
+      id,
+      back: `/integrations#${id.replace("_", "-")}`,
+    });
+  }
 
   if (intent === "connect_slack") {
     try {
@@ -206,6 +224,7 @@ export async function action({ request }: { request: Request }): Promise<ActionD
       const plugin = connectorPlugin(provider);
       await withClient((client) =>
         disconnectConnector(client, {
+          encryptionKey: process.env.DOCO_ENCRYPTION_KEY ?? null,
           connectionId: text(form, "connection_id"),
           userId: user.id,
         }),
@@ -259,22 +278,29 @@ function NotionConnectionForm({ reconnect = false }: { reconnect?: boolean }) {
   return (
     <Form method="post" className="grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="intent" value="connect_notion" />
-      <label className="text-xs sm:col-span-2">
-        <span className="mb-1 block text-muted-foreground">{t("Notion integration token")}</span>
-        <input
-          name="notion_token"
-          type="password"
-          required
-          autoComplete="new-password"
-          placeholder={t("ntn_… or secret_…")}
-          className="w-full rounded-md px-3 py-2 font-mono text-sm"
-        />
-      </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Create an internal Notion integration with read content access, share the pages you want with it, then paste its token here. Only pages shared with that integration are copied.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <OAuthFields id="notion">
+          <div className="grid gap-3">
+            {" "}
+            <label className="text-xs sm:col-span-2">
+              <span className="mb-1 block text-muted-foreground">
+                {t("Notion integration token")}
+              </span>
+              <input
+                name="notion_token"
+                type="password"
+                required
+                autoComplete="new-password"
+                placeholder={t("ntn_… or secret_…")}
+                className="w-full rounded-md px-3 py-2 font-mono text-sm"
+              />
+            </label>
+            <div className="sm:col-span-2">
+              <CredentialHelp provider="notion" />
+            </div>
+          </div>
+        </OAuthFields>
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
@@ -300,22 +326,29 @@ function GoogleDriveConnectionForm({ reconnect = false }: { reconnect?: boolean 
   return (
     <Form method="post" className="grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="intent" value="connect_google_drive" />
-      <label className="text-xs sm:col-span-2">
-        <span className="mb-1 block text-muted-foreground">{t("Google service-account JSON")}</span>
-        <textarea
-          name="service_account_json"
-          required
-          rows={7}
-          autoComplete="off"
-          placeholder={'{"type":"service_account", …}'}
-          className="w-full rounded-md px-3 py-2 font-mono text-xs"
-        />
-      </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Enable the Google Drive API, create a service-account key, and share the folders or files with its client_email address. Braino imports Google Docs, Sheets, Slides, and text files; the private key is encrypted at rest.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <OAuthFields id="google_drive">
+          <div className="grid gap-3">
+            {" "}
+            <label className="text-xs sm:col-span-2">
+              <span className="mb-1 block text-muted-foreground">
+                {t("Google service-account JSON")}
+              </span>
+              <textarea
+                name="service_account_json"
+                required
+                rows={7}
+                autoComplete="off"
+                placeholder={'{"type":"service_account", …}'}
+                className="w-full rounded-md px-3 py-2 font-mono text-xs"
+              />
+            </label>
+            <div className="sm:col-span-2">
+              <CredentialHelp provider="google_drive" />
+            </div>
+          </div>
+        </OAuthFields>
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
@@ -341,22 +374,27 @@ function SlackConnectionForm({ reconnect = false }: { reconnect?: boolean }) {
   return (
     <Form method="post" className="grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="intent" value="connect_slack" />
-      <label className="text-xs sm:col-span-2">
-        <span className="mb-1 block text-muted-foreground">{t("Slack bot token")}</span>
-        <input
-          name="bot_token"
-          type="password"
-          required
-          autoComplete="new-password"
-          placeholder={"xoxb-…"}
-          className="w-full rounded-md px-3 py-2 font-mono text-sm"
-        />
-      </label>
-      <p className="text-xs text-muted-foreground sm:col-span-2">
-        {t(
-          "Use a bot token with channels:read, channels:history, and users:read. Braino copies public, non-shared channels only and encrypts the token with this deployment's encryption key.",
-        )}
-      </p>
+      <div className="sm:col-span-2">
+        <OAuthFields id="slack">
+          <div className="grid gap-3">
+            {" "}
+            <label className="text-xs sm:col-span-2">
+              <span className="mb-1 block text-muted-foreground">{t("Slack bot token")}</span>
+              <input
+                name="bot_token"
+                type="password"
+                required
+                autoComplete="new-password"
+                placeholder={"xoxb-…"}
+                className="w-full rounded-md px-3 py-2 font-mono text-sm"
+              />
+            </label>
+            <div className="sm:col-span-2">
+              <CredentialHelp provider="slack" />
+            </div>
+          </div>
+        </OAuthFields>
+      </div>
       <div className="sm:col-span-2 sm:text-end">
         <button
           type="submit"
@@ -555,7 +593,7 @@ export default function IntegrationsPage() {
           <CardTitle>{"Google Drive"}</CardTitle>
           <CardDescription>
             {t(
-              "Copy the Workspace documents and text files shared with one service account into a private Braino collection. Binary files and folders are ignored.",
+              "Copy selected Google Drive documents and text files into a private Braino collection.",
             )}
           </CardDescription>
         </CardHeader>

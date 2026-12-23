@@ -2,16 +2,21 @@ import type { CollectionRole } from "@braino/db";
 import { withClient } from "@braino/db";
 import {
   AccountLinkError,
+  EmailEndingError,
   WorkspaceAccessError,
   createPasswordResetLink,
   getSingleWorkspaceState,
   listWorkspaceCollaborators,
   listWorkspaceInvitations,
   removeWorkspaceCollaborator,
+  requireWorkspaceOwner,
   resetCollaboratorAccount,
   resetCollaboratorSecondFactor,
   resolveWorkspaceEmailPlugin,
   revokeWorkspaceInvitation,
+  saveCentralSignInRegistration,
+  setCentralSignInEmailEndings,
+  setCentralSignInEnabled,
   updateWorkspaceCollaborator,
 } from "@braino/host";
 import { useT } from "@braino/shared/i18n/react";
@@ -26,6 +31,11 @@ import {
   RoleSelect,
   WriteTypeSelect,
 } from "~/components/invitation-fields";
+import {
+  CentralSignInFailure,
+  centralSignIn,
+  registerWithCentralService,
+} from "~/lib/central-sign-in.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { sendInvitation } from "~/lib/invitation.server";
 import { pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
@@ -35,6 +45,7 @@ import {
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
+import { encryptSecret } from "~/lib/secret-box.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
 interface LoaderData {
@@ -43,6 +54,10 @@ interface LoaderData {
   canManage: boolean;
   collaborators: Awaited<ReturnType<typeof listWorkspaceCollaborators>>;
   invitations: Awaited<ReturnType<typeof listWorkspaceInvitations>>;
+  /** "Log in with Braino", for the owner: whether people are offered it, whether
+   *  this instance has what it needs to (`ready`), and the email endings that
+   *  let people in uninvited. Null for everyone else. */
+  central: { on: boolean; ready: boolean; emailEndings: string[] } | null;
 }
 
 interface ActionData {
@@ -60,6 +75,7 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
   if (!user) return redirect("/");
   const state = await withClient(getSingleWorkspaceState);
   if (!state.initialized) return redirect("/");
+  const central = await centralSignIn();
   return withClient(async (client) => {
     const membership = await client.query<{ role: string }>(
       "SELECT role FROM workspace_users WHERE workspace_id = $1 AND user_id = $2",
@@ -67,6 +83,14 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     );
     if (!membership.rows[0]) return redirect("/");
     return {
+      central:
+        membership.rows[0].role === "owner"
+          ? {
+              on: central.offered,
+              ready: Boolean(central.client),
+              emailEndings: central.emailEndings,
+            }
+          : null,
       workspace: state.workspace,
       currentUserId: user.id,
       canManage: membership.rows[0].role === "owner",
@@ -197,6 +221,60 @@ export async function action({ request }: { request: Request }): Promise<Respons
           userId: text(form, "user_id"),
         }),
       );
+    } else if (intent === "central_on" || intent === "central_off") {
+      // "Log in with Braino" (decision_01MACH9393GCHD1CE7MZ29QTPZ): the
+      // owner's switch. Turning it on where this instance has nothing to sign
+      // in with yet registers it with the accounts service first
+      // (decision_01MACFWQPEGE2WBZ2F7KHJ6DGP).
+      await withClient((client) => requireWorkspaceOwner(client, state.workspace.id, user.id));
+      if (intent === "central_on" && !(await centralSignIn()).client) {
+        try {
+          const made = await registerWithCentralService(request, state.workspace.name);
+          await withClient((client) =>
+            saveCentralSignInRegistration(client, state.workspace.id, {
+              issuer: made.issuer,
+              clientId: made.clientId,
+              sealedClientSecret: encryptSecret(made.clientSecret),
+            }),
+          );
+        } catch (error) {
+          if (!(error instanceof CentralSignInFailure)) throw error;
+          console.warn(`[log-in-with-braino] ${error.message}`);
+          return {
+            error: t(
+              "This Braino couldn't register with Braino's accounts service. It needs a public https address, and the service must be reachable from here.",
+            ),
+          };
+        }
+      } else {
+        await withClient((client) =>
+          setCentralSignInEnabled(client, state.workspace.id, intent === "central_on"),
+        );
+      }
+    } else if (intent === "central_endings") {
+      await withClient((client) => requireWorkspaceOwner(client, state.workspace.id, user.id));
+      try {
+        await withClient((client) =>
+          setCentralSignInEmailEndings(
+            client,
+            state.workspace.id,
+            text(form, "email_endings").split(/[\s,]+/),
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof EmailEndingError)) throw error;
+        return {
+          error:
+            error.reason === "public"
+              ? t(
+                  "Anyone can get an address at {ending}, so it can't be listed. Invite those people one by one.",
+                  { ending: error.ending },
+                )
+              : t("{ending} isn't an email ending. Type a domain, like example.com.", {
+                  ending: error.ending,
+                }),
+        };
+      }
     } else {
       return { error: t("Unknown collaborator action.") };
     }
@@ -237,6 +315,71 @@ function Breadcrumb({ handle }: { handle: string }) {
   );
 }
 
+/** The owner's settings for "Log in with Braino": the switch, and the email
+ *  endings that stand as an invitation (decision_01MAC39H8MNKA2ACWAPHSXEGJE). */
+function LogInWithBraino({ central }: { central: NonNullable<LoaderData["central"]> }) {
+  const t = useT();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("Log in with Braino")}</CardTitle>
+        <CardDescription>
+          {central.on
+            ? t(
+                "People you invite can sign in with their Braino account instead of a password for this Braino. You still decide who gets in.",
+              )
+            : t(
+                "Let people you invite sign in with their Braino account instead of a password for this Braino. You still decide who gets in.",
+              )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Form method="post">
+          <button
+            type="submit"
+            name="intent"
+            value={central.on ? "central_off" : "central_on"}
+            className="neu-button rounded-md px-3 py-2 text-xs font-semibold"
+          >
+            {central.on ? t("Turn off Log in with Braino") : t("Turn on Log in with Braino")}
+          </button>
+          {central.on || central.ready ? null : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t(
+                "Turning it on tells Braino's accounts service this Braino's name and address. Each person is shown both before their first sign-in here.",
+              )}
+            </p>
+          )}
+        </Form>
+        {central.on ? (
+          <Form method="post" className="grid gap-3 sm:grid-cols-[1fr_auto]">
+            <input type="hidden" name="intent" value="central_endings" />
+            <Field
+              label={t("Email endings that join without an invitation")}
+              name="email_endings"
+              defaultValue={central.emailEndings.join(", ")}
+              placeholder={"example.com"}
+            />
+            <div className="flex items-end">
+              <button
+                type="submit"
+                className="neu-button rounded-md px-3 py-2 text-xs font-semibold"
+              >
+                {t("Save email endings")}
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              {t(
+                "Anyone whose Braino account has a confirmed email at one of these joins as a reader the first time they sign in. Leave it empty to let in only people you invite.",
+              )}
+            </p>
+          </Form>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function Collaborators() {
   const t = useT();
   const data = useLoaderData() as LoaderData;
@@ -262,6 +405,8 @@ export default function Collaborators() {
           {t("Reset {name}'s account and sent a setup link to {email}.", actionData.reset)}
         </output>
       ) : null}
+
+      {data.central ? <LogInWithBraino central={data.central} /> : null}
 
       <section className="space-y-3">
         {data.collaborators.map((person) => {

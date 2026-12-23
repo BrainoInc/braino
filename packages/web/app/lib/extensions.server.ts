@@ -1,6 +1,7 @@
 import { withClient } from "@braino/db";
 import { marketplaceAction, marketplaceView } from "@braino/host/marketplace";
 import { data, redirect } from "react-router";
+import { beginOAuth } from "~/lib/integration-oauth.server";
 import { loadModelSetup, pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import { publicOrigin } from "~/lib/public-origin.server";
 
@@ -38,6 +39,13 @@ export async function extensionsAction(request: Request) {
     throw new Response("Invalid request origin", { status: 403 });
   const form = await request.formData();
   const plugin = String(form.get("pluginId") ?? "");
+  if (form.get("intent") === "configure" && form.has("oauth"))
+    return beginOAuth(request, principal, form, {
+      kind: "extension",
+      id: plugin,
+      installationId: String(form.get("installationId") ?? ""),
+      back: `/extensions/installed?${new URLSearchParams({ plugin })}`,
+    });
   try {
     await marketplaceAction(withClient, principal, form, {
       host: pluginHostConnection(),

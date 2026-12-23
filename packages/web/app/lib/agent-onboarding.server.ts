@@ -3,7 +3,7 @@ import { agentProgressColumns, isPersonalWorkspace } from "@braino/host";
 import type { AgentSetupView } from "@braino/ui";
 
 // A version upgrade alone never enrolls an existing workspace. A new owner
-// enters after choosing or skipping collections, an invitee on accepting.
+// enters after reviewing collections, an invitee on accepting.
 export async function agentOnboarding(
   client: PoolClient,
   workspace: { id: string; handle: string },

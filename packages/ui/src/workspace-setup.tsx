@@ -81,51 +81,73 @@ export function WorkspaceAudience({
     </fieldset>
   );
 }
-/**
- * How a team communicates: the chat and meeting apps Braino can keep, each a
- * checkbox named `collection`. What is picked here is suggested first when
- * the team chooses its collections.
- */
-export function CommunicationChoices({
-  collections,
-  base,
-}: {
-  collections: CatalogCollection[];
-  base: string;
-}) {
+// These are answers to a question about the team, independent of which
+// integrations are installed or available on this instance.
+export const COMMUNICATION_TOOLS = [
+  "Slack",
+  "Microsoft Teams",
+  "Google Chat",
+  "WhatsApp",
+  "Discord",
+  "Email",
+  "Google Meet",
+  "Zoom",
+  "Fireflies",
+] as const;
+export const OTHER_TOOLS_MAX_LENGTH = 200;
+
+export function CommunicationChoices() {
   const t = useT();
-  const [on, setOn] = useState<string[]>([]);
-  if (!collections.length)
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("Nothing more to suggest from that. Add collections any time.")}
-      </p>
-    );
+  const [other, setOther] = useState(false);
+  const choice =
+    "neu-button flex min-h-12 cursor-pointer items-center gap-3 rounded-md px-4 py-3 text-sm has-checked:bg-primary/10 has-checked:ring-1 has-checked:ring-primary";
   return (
-    <div className="neu-surface rounded-lg p-3">
-      <UseCaseSection
-        useCase="Team communication and meetings"
-        collections={collections}
-        keep={on}
-        row={(collection) => (
-          <CollectionRow
-            collection={collection}
-            href={`${base}/${collection.id}`}
-            choose={{
-              checked: on.includes(collection.id),
-              onChange: () =>
-                setOn((now) =>
-                  now.includes(collection.id)
-                    ? now.filter((id) => id !== collection.id)
-                    : [...now, collection.id],
-                ),
-            }}
+    <fieldset className="space-y-4">
+      <legend className="text-sm text-muted-foreground">{t("Select all that apply.")}</legend>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {COMMUNICATION_TOOLS.map((tool) => (
+          <label key={tool} className={choice}>
+            <input
+              type="checkbox"
+              name="communication"
+              value={tool}
+              className="size-4 shrink-0 accent-primary"
+            />
+            {tool === "Fireflies" ? (
+              <span aria-hidden="true" className="fireflies-logo size-5 shrink-0" />
+            ) : null}
+            <span dir="auto">{tool === "Email" ? t("Email") : tool}</span>
+          </label>
+        ))}
+        <label className={classes(choice, "sm:col-span-3")}>
+          <input
+            type="checkbox"
+            name="not_listed"
+            className="size-4 shrink-0 accent-primary"
+            checked={other}
+            onChange={(e) => setOther(e.currentTarget.checked)}
           />
-        )}
-      />
-    </div>
+          {t("Not listed")}
+        </label>
+      </div>
+      {other ? (
+        <label className="block space-y-2 text-sm">
+          <span>{t("Other tools")}</span>
+          <input
+            type="text"
+            name="other_tools"
+            dir="auto"
+            required
+            maxLength={OTHER_TOOLS_MAX_LENGTH}
+            placeholder={t("Separate names with commas")}
+            className="block w-full rounded-md px-3 py-2.5"
+          />
+        </label>
+      ) : null}
+    </fieldset>
   );
 }
+
 export function UseAnswer({ answer, maxLength }: { answer?: string | null; maxLength: number }) {
   const t = useT();
   return (

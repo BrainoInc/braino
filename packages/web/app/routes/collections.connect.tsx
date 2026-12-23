@@ -28,7 +28,7 @@ export async function action({ request }: { request: Request }) {
     throw new Response("Invalid origin", { status: 403 });
   const who = await owner(request);
   const form = await readBoundedUrlEncodedForm(request, MAX_FORM_BODY_BYTES);
-  return connectApp(who, form, "/collections/connect");
+  return connectApp(who, form, "/collections/connect", request);
 }
 export default function ConnectApps() {
   const apps = useLoaderData<typeof loader>();

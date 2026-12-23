@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RouterProvider, createMemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -57,7 +60,7 @@ vi.mock("~/lib/second-factor.server", () => ({
 vi.mock("~/lib/setup-token.server", () => ({ setupTokenError: mocks.setupTokenError }));
 vi.mock("~/lib/sign-in.server", () => ({ passwordAttemptBuckets: vi.fn() }));
 
-import { action, loader } from "./_index";
+import Home, { action, loader } from "./_index";
 
 describe("sign out", () => {
   it("ends only the current browser session", async () => {
@@ -77,7 +80,51 @@ describe("sign out", () => {
   });
 });
 
+function renderHome(home: object) {
+  const router = createMemoryRouter([{ id: "home", path: "/", Component: Home }], {
+    hydrationData: { loaderData: { home } },
+  });
+  try {
+    return renderToStaticMarkup(createElement(RouterProvider, { router }));
+  } finally {
+    router.dispose();
+  }
+}
+
 describe("first-run workspace setup", () => {
+  it("never serves a manual token field or an unready form on a managed Braino", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    try {
+      mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
+      const data = await loader({ request: new Request("https://acme.braino.space/") });
+      const html = renderHome(data);
+      expect(html).toContain("Create your Braino");
+      expect(html).not.toContain("Setup token");
+      expect(html).not.toContain('name="setup_token"');
+      expect(html).not.toContain("<form");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps manual setup on self-hosted Brainos even with both models configured", () => {
+    const render = (central: boolean) =>
+      renderHome({ screen: "setup", modelsToChoose: 0, managed: false, central });
+    const account = render(true);
+    expect(account).toContain('action="/sign-in/braino"');
+    expect(account).toContain('name="workspace_name"');
+    expect(account).toContain('name="workspace_handle"');
+    expect(account).toContain('name="setup_token"');
+    expect(account).not.toContain('name="owner_username"');
+    expect(account).not.toContain('name="owner_email"');
+    expect(account).not.toContain('name="password"');
+    expect(account).toContain("Create with a password instead");
+    const local = render(false);
+    expect(local).not.toContain("/sign-in/braino");
+    expect(local).toContain('name="owner_username"');
+    expect(local).toContain('name="password"');
+  });
+
   it("creates the workspace before asking the owner to install an AI app", async () => {
     mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
     mocks.hashPassword.mockResolvedValue("scrypt$test");
@@ -150,16 +197,6 @@ describe("first-run workspace setup", () => {
     });
 
     expect(result).toEqual({ error: "Setup token is incorrect.", tokenRefused: true });
-  });
-
-  it("asks for no setup token when a setup link brought it", () => {
-    const source = readFileSync(new URL("./_index.tsx", import.meta.url), "utf8");
-    const setup = source.slice(source.indexOf("function Setup"), source.indexOf("function SignIn"));
-
-    expect(setup).toContain("readSetupLink(window.location.hash)");
-    expect(setup).toContain('<input type="hidden" name="setup_token" value={link.token} />');
-    // The token leaves the address bar once it is read.
-    expect(setup).toContain("window.history.replaceState");
   });
 
   it("preserves password characters exactly", async () => {
@@ -236,7 +273,12 @@ describe("models the deployment's environment sets", () => {
       mocks.managedModels.mockClear();
       const home = () => loader({ request: new Request("https://workspace.example/") });
       mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
-      await expect(home()).resolves.toEqual({ screen: "setup", modelsToChoose: 0 });
+      await expect(home()).resolves.toEqual({
+        screen: "setup",
+        modelsToChoose: 0,
+        managed: true,
+        central: false,
+      });
       expect(mocks.managedModels).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
@@ -249,17 +291,23 @@ describe("models the deployment's environment sets", () => {
 
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
+      managed: false,
       modelsToChoose: 2,
+      central: false,
     });
     mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: null });
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
+      managed: false,
       modelsToChoose: 1,
+      central: false,
     });
     mocks.managedModels.mockResolvedValueOnce({ chat: managed, embedding: managed });
     await expect(loader({ request: request() })).resolves.toEqual({
       screen: "setup",
+      managed: false,
       modelsToChoose: 0,
+      central: false,
     });
   });
 
@@ -354,6 +402,19 @@ describe("AI app readiness gate", () => {
 });
 
 describe("workspace homepage", () => {
+  it("shows the workspace directly without a directory breadcrumb", () => {
+    const html = renderHome({
+      screen: "dashboard",
+      workspace: { id: "ws", handle: "acme", name: "Acme", constitution: "" },
+      user: { name: "Owner" },
+      collections: [],
+      range: "live",
+    });
+    expect(html).toMatch(/<h1[^>]*>acme<\/h1>/);
+    expect(html).not.toContain("Workspaces");
+    expect(html.slice(0, html.indexOf("<h1"))).not.toContain("<nav");
+  });
+
   it("uses the hosted Braino Orbit experience instead of the legacy collection directory", () => {
     const source = readFileSync(new URL("./_index.tsx", import.meta.url), "utf8");
     const home = source.slice(source.indexOf("function WorkspaceHome"));
