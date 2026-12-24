@@ -98,7 +98,8 @@ describe("first-run workspace setup", () => {
       mocks.getSingleWorkspaceState.mockResolvedValue({ initialized: false });
       const data = await loader({ request: new Request("https://acme.braino.space/") });
       const html = renderHome(data);
-      expect(html).toContain("Create your Braino");
+      expect(html).toContain("Connecting…");
+      expect(html).not.toContain("Create your Braino");
       expect(html).not.toContain("Setup token");
       expect(html).not.toContain('name="setup_token"');
       expect(html).not.toContain("<form");
@@ -111,6 +112,8 @@ describe("first-run workspace setup", () => {
     const render = (central: boolean) =>
       renderHome({ screen: "setup", modelsToChoose: 0, managed: false, central });
     const account = render(true);
+    expect(account).toMatch(/<main class="[^"]*max-w-md/);
+    expect(account).not.toContain("sm:grid-cols-2");
     expect(account).toContain('action="/sign-in/braino"');
     expect(account).toContain('name="workspace_name"');
     expect(account).toContain('name="workspace_handle"');

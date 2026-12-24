@@ -12,7 +12,7 @@ import { type AgentSetupView, AgentSteps } from "@braino/ui";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { NarrowPageMain, PageMain } from "@braino/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
 import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
@@ -338,27 +338,53 @@ function Setup({
     );
   }, []);
   const tokenFromLink = link != null && !tokenRefused;
+  // The Console already collected these answers. Use the same local POST as
+  // the manual form so the server verifies the token and Accounts verifies the owner.
+  const name = link?.values.workspace_name;
+  const handle = link?.values.workspace_handle;
+  const automatic =
+    managed &&
+    central &&
+    !error &&
+    tokenFromLink &&
+    name &&
+    handle &&
+    /^[a-z0-9][a-z0-9_-]*$/.test(handle);
+  const accountForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (automatic) accountForm.current?.requestSubmit();
+  }, [automatic]);
+
+  if (managed && (link === undefined || automatic)) {
+    return (
+      <NarrowPageMain className="py-10">
+        <output>{t("Connecting…")}</output>
+        {automatic && (
+          <form ref={accountForm} method="post" action="/sign-in/braino" hidden>
+            <input type="hidden" name="setup_token" value={link.token} />
+            <input type="hidden" name="workspace_name" value={name} />
+            <input type="hidden" name="workspace_handle" value={handle} />
+          </form>
+        )}
+      </NarrowPageMain>
+    );
+  }
   // The Console supplies the token. Only self-hosted owners can enter one manually.
   if (managed && !tokenFromLink) {
     return (
-      <PageMain className="space-y-4 py-6">
+      <NarrowPageMain className="space-y-4 py-10">
         <PageHeader
           breadcrumb={<Breadcrumb>{t("Setup")}</Breadcrumb>}
           title={t("Create your Braino")}
         />
-        {link !== undefined ? (
-          <a
-            className="inline-block text-primary hover:underline"
-            href="https://console.braino.dev/"
-          >
-            {t("Open the Braino Console to continue setup")}
-          </a>
-        ) : null}
-      </PageMain>
+        <a className="inline-block text-primary hover:underline" href="https://console.braino.dev/">
+          {t("Open the Braino Console to continue setup")}
+        </a>
+      </NarrowPageMain>
     );
   }
   return (
-    <PageMain className="space-y-4 py-6">
+    <NarrowPageMain className="space-y-4 py-10">
       <PageHeader
         breadcrumb={<Breadcrumb>{modelsToChoose > 0 ? t("Step 1 of 2") : t("Setup")}</Breadcrumb>}
         title={t("Create your Braino")}
@@ -386,7 +412,7 @@ function Setup({
             {withAccount ? null : <input type="hidden" name="intent" value="setup" />}
             {tokenFromLink ? <input type="hidden" name="setup_token" value={link.token} /> : null}
             {/* Keyed on the link so the answers it brings fill fields the server rendered empty. */}
-            <div key={link ? "link" : "plain"} className="grid gap-3 sm:grid-cols-2">
+            <div key={link ? "link" : "plain"} className="grid gap-3">
               <Field
                 label={t("Workspace name")}
                 name="workspace_name"
@@ -467,7 +493,7 @@ function Setup({
           </Form>
         </CardContent>
       </Card>
-    </PageMain>
+    </NarrowPageMain>
   );
 }
 
