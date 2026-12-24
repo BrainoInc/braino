@@ -25,6 +25,7 @@ export default [
     route("integrations/github-app", "routes/integrations.github-app.tsx"),
     route("integrations/github-app/own", "routes/integrations.github-app.own.tsx"),
     route("mcp-tokens", "routes/mcp-tokens.tsx"),
+    route("whatsapp", "routes/whatsapp.tsx"),
     route("workspaces/:workspaceHandle/agent", "routes/workspace-agent.tsx"),
     route("agents", "routes/agents.tsx"),
     route("device", "routes/device.tsx"),
@@ -128,6 +129,7 @@ export default [
   route("api/v1/webhooks/:token", "routes/api.v1.webhooks.$token.ts"),
   route("api/v1/github/webhooks/:connectionId", "routes/api.v1.github.webhooks.$connectionId.ts"),
   route("api/v1/plugins/slack/events", "routes/api.v1.plugins.slack.events.ts"),
+  route("api/v1/plugins/whatsapp/events", "routes/api.v1.plugins.whatsapp.events.ts"),
   route("api/v1/plugins/github/events", "routes/api.v1.plugins.github.events.ts"),
   route(
     ":collectionHandle/api/authoring-contract.json",

@@ -172,13 +172,6 @@ send a unique `Idempotency-Key` header. Deliveries use the same authoring
 policies, history, permissions, and changeset response as Braino's API; retrying
 the same key returns the original response without writing twice.
 
-WhatsApp groups arrive through such a webhook. `braino-whatsapp`
-([packages/whatsapp](packages/whatsapp/README.md)) is a daemon each person runs
-on their own computer: it links a WhatsApp account by QR code and delivers new
-messages from the groups they tick, and nothing else. It uses an unofficial
-WhatsApp client, which WhatsApp's terms prohibit; its README says what that
-risks.
-
 Owners can connect Slack, Notion, and Google Drive from the same page. They are
 built-in `source.pull` plugins using the same versioned manifest and capability
 protocol that other plugin categories will use. The manifest declares each
@@ -255,6 +248,23 @@ normalizes the event, and signs delivery to this deployment's public HTTPS
 returns replies through the same gateway contract. The gateway cannot access
 this instance's PostgreSQL, Qdrant, model credentials, retrieval state, or agent
 tools, and no Braino instance can access another installation.
+
+Señor Braino also answers in WhatsApp. Open **Admin → WhatsApp**, press
+**Connect WhatsApp**, add the number shown to a WhatsApp group and post the
+one-time code there. He then answers in that group when someone tags him or
+replies to him. WhatsApp gives Braino no email to know people by, so each
+member links their own WhatsApp once on the same page: they get a personal
+code and send it to him in the group. One group per workspace for now, and the
+deployment needs a public HTTPS `BRAINO_PUBLIC_HOST`.
+
+Know what this is before you use it. The number is Braino's own, kept online by
+the same plugin gateway with an unofficial WhatsApp client, which WhatsApp's
+terms do not allow; WhatsApp may ban the number, and that would stop WhatsApp
+for every Braino at once. As a member of the group, the gateway receives every
+message in it. It passes on to this deployment only messages that tag Señor
+Braino or reply to him, and stores no message text. His answers are posted in
+the group, where every member reads them, including people who are not members
+of the workspace.
 
 Owners connect one GitHub repository from **Admin → Integrations → Braino for
 GitHub** by installing the official GitHub App. The independently deployed

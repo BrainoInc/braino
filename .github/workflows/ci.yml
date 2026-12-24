@@ -48,6 +48,8 @@ jobs:
       - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path plugins/openai-embedding/Cargo.toml
       - run: cargo fmt --check --manifest-path plugins/slack/Cargo.toml
       - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path plugins/slack/Cargo.toml
+      - run: cargo fmt --check --manifest-path plugins/whatsapp/Cargo.toml
+      - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path plugins/whatsapp/Cargo.toml
       - run: cargo fmt --check --manifest-path plugins/resend/Cargo.toml
       - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path plugins/resend/Cargo.toml
       - run: cargo fmt --check --manifest-path plugins/smtp/Cargo.toml

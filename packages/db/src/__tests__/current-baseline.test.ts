@@ -63,6 +63,7 @@ describe("current database baseline", () => {
       "033_github_auditor_optional.sql",
       "034_github_several_repositories.sql",
       "035_log_in_with_braino.sql",
+      "036_whatsapp_team_chat.sql",
     ]);
     expect(schemaSql).not.toMatch(/\bapplied_migrations\b/);
     expect(schemaSql).not.toMatch(/\bschema_applied\b/);

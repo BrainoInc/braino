@@ -11,6 +11,7 @@ COPY plugins/ollama-embedding plugins/ollama-embedding
 COPY plugins/openai-chat plugins/openai-chat
 COPY plugins/openai-embedding plugins/openai-embedding
 COPY plugins/slack plugins/slack
+COPY plugins/whatsapp plugins/whatsapp
 COPY plugins/github plugins/github
 COPY plugins/resend plugins/resend
 COPY plugins/smtp plugins/smtp
@@ -27,6 +28,8 @@ RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/openai-embedding/Cargo.toml
 RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/slack/Cargo.toml
+RUN cargo build --locked --release --target wasm32-wasip2 \
+  --manifest-path plugins/whatsapp/Cargo.toml
 RUN cargo build --locked --release --target wasm32-wasip2 \
   --manifest-path plugins/github/Cargo.toml
 RUN cargo build --locked --release --target wasm32-wasip2 \
@@ -107,6 +110,12 @@ COPY --from=plugin-build --chown=node:node \
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/slack/manifest.json \
   /app/plugins/braino_slack.manifest.json
+COPY --from=plugin-build --chown=node:node \
+  /source/plugins/whatsapp/target/wasm32-wasip2/release/braino_whatsapp.wasm \
+  /app/plugins/braino_whatsapp.wasm
+COPY --from=plugin-build --chown=node:node \
+  /source/plugins/whatsapp/manifest.json \
+  /app/plugins/braino_whatsapp.manifest.json
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/github/target/wasm32-wasip2/release/braino_github.wasm \
   /app/plugins/braino_github.wasm

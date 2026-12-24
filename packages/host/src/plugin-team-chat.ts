@@ -118,6 +118,41 @@ export async function resolveWorkspaceTeamChatPlugin(
   );
 }
 
+/**
+ * The enabled plugin behind one installation that can receive chat events and
+ * send messages. A queued question is answered through the installation it
+ * came in on, whichever chat that is.
+ */
+export async function resolveTeamChatInstallation(
+  client: PoolClient,
+  input: {
+    workspaceId: string;
+    installationId: string;
+    encryptionKey: string;
+    host: PluginHostConnection;
+    fetcher?: Fetcher;
+  },
+): Promise<PluginTeamChatProvider | null> {
+  const found = await client.query<TeamChatInstallationRow>(
+    `SELECT id, manifest->>'id' AS plugin_id
+       FROM plugin_installations
+      WHERE workspace_id = $1 AND id = $2 AND enabled
+        AND manifest->'capabilities' ?& ARRAY['event.receive', 'team_chat.send']`,
+    [input.workspaceId, input.installationId],
+  );
+  const row = found.rows[0];
+  if (!row) return null;
+  return new PluginTeamChatProvider(
+    client,
+    { workspaceId: input.workspaceId, installationId: row.id, pluginId: row.plugin_id },
+    {
+      encryptionKey: input.encryptionKey,
+      host: input.host,
+      ...(input.fetcher ? { fetcher: input.fetcher } : {}),
+    },
+  );
+}
+
 /** Install, live-verify, and exclusively assign one team-chat provider atomically. */
 export async function connectWorkspaceTeamChatPlugin(
   client: PoolClient,
