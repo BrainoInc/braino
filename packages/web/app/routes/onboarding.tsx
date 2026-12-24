@@ -6,6 +6,7 @@ import {
   CollectionChoices,
   CommunicationChoices,
   InviteAddresses,
+  PageMain,
   SetupStep,
   UseAnswer,
   WorkspaceAudience,
@@ -191,7 +192,7 @@ export default function Onboarding() {
   const chosen = p.step === "audience" ? personal : p.personal;
   const active = order(chosen ?? false).indexOf(p.step);
   return (
-    <section key={p.step} className="mx-auto w-full max-w-3xl space-y-6 px-5 py-8 sm:px-8 sm:py-12">
+    <PageMain key={p.step} className="space-y-6 py-8 sm:py-12">
       <header className="space-y-4">
         <SetupStep step={active + 1} personal={chosen} />
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
@@ -330,6 +331,6 @@ export default function Onboarding() {
           </Form>
         </>
       ) : null}
-    </section>
+    </PageMain>
   );
 }
