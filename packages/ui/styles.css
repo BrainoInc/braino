@@ -314,3 +314,10 @@ a:focus-visible {
   filter: drop-shadow(1px 2px 1px var(--neu-ink)) drop-shadow(7px 7px 16px var(--neu-shadow))
     drop-shadow(-7px -7px 16px var(--neu-highlight));
 }
+
+.fireflies-logo {
+  background-image: url("./src/fireflies.svg");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 72%;
+}

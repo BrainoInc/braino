@@ -8,7 +8,9 @@ import {
 } from "react";
 import { Card } from "./card.js";
 import { classes } from "./classes.js";
-import { BUILT_IN_PLUGIN_BRANDS, type LogoId } from "./plugin-logo.js";
+import { CredentialHelp } from "./credential-help.js";
+import { OAuthFields } from "./oauth-fields.js";
+import { BUILT_IN_PLUGIN_BRANDS, type PluginBrand } from "./plugin-logo.js";
 import {
   CatalogPluginLogo,
   PluginCatalog,
@@ -60,8 +62,9 @@ function MarketplaceAnchor({ to, ...props }: UiLinkProps) {
   return <a href={to} {...props} />;
 }
 
-const marketplaceBrands = new Map<string, LogoId>([
+const marketplaceBrands = new Map<string, PluginBrand>([
   ...Object.entries(BUILT_IN_PLUGIN_BRANDS).map(([id, brand]) => [`braino.${id}`, brand] as const),
+  ["braino.fireflies", "fireflies"],
   ["braino.gemini-chat", "gemini"],
   ["braino.notion", "notion"],
 ]);
@@ -200,6 +203,8 @@ export function PluginMarketplace({
   directoryOnly = false,
   directoryAction,
   defaultsPath,
+  hideViews = false,
+  backLink,
 }: {
   data: {
     catalogUnavailable: boolean;
@@ -220,6 +225,13 @@ export function PluginMarketplace({
    * instead of offering to make itself active.
    */
   defaultsPath?: (plugin: MarketplacePlugin) => string;
+  /**
+   * Shows one view alone, without the Discover, Installed and Publish tabs: an
+   * instance's installed extensions, or the one it is about to install.
+   */
+  hideViews?: boolean;
+  /** Where an extension's page leads back to, when not to the list it was opened from. */
+  backLink?: { to: string; label: string };
 }) {
   const t = useT();
   // Standalone consumers can use ordinary links. Router hosts provide the same
@@ -364,11 +376,13 @@ export function PluginMarketplace({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PluginViews
-          LinkComponent={LinkComponent}
-          viewsLabel={t("Extension views")}
-          views={views}
-        />
+        {!hideViews && (
+          <PluginViews
+            LinkComponent={LinkComponent}
+            viewsLabel={t("Extension views")}
+            views={views}
+          />
+        )}
         {browsing && (
           <label className="relative block w-full sm:w-72">
             <span className="sr-only">{searchLabel}</span>
@@ -422,11 +436,11 @@ export function PluginMarketplace({
           defaultsPath={defaultsPath}
           back={
             <LinkComponent
-              to={catalogHref(view)}
+              to={backLink?.to ?? catalogHref(view)}
               className="inline-flex items-center gap-1.5 font-mono text-xs"
             >
               <Arrow back />
-              {view === "installed" ? l.installed : (l.discover ?? "Discover")}
+              {backLink?.label ?? (view === "installed" ? l.installed : (l.discover ?? "Discover"))}
             </LinkComponent>
           }
         />
@@ -672,6 +686,7 @@ function MarketplaceListing({
   back: ReactNode;
 }) {
   const t = useT();
+  const [provider, setProvider] = useState(p.configuration.provider ?? "");
   const chat = p.capabilities.includes("chat.complete");
   const id = (
     <>
@@ -885,21 +900,32 @@ function MarketplaceListing({
                           className={field}
                           name={`config:${f.name}`}
                           defaultValue={p.configuration[f.name]}
+                          onChange={
+                            f.name === "provider"
+                              ? (e) => setProvider(e.currentTarget.value)
+                              : undefined
+                          }
                           required={f.required || (chat && f.name === "model")}
                         />
                       </label>
                     ))}
-                    {p.secrets.map((f) => (
-                      <label key={f.name} className="block text-xs font-semibold">
-                        {f.label}
-                        <input
-                          className={field}
-                          type="password"
-                          autoComplete="new-password"
-                          name={`secret:${f.name}`}
-                        />
-                      </label>
-                    ))}
+                    {p.secrets.length > 0 ? (
+                      <OAuthFields id={p.id} modelProvider={provider}>
+                        {" "}
+                        {p.secrets.map((f) => (
+                          <label key={f.name} className="block text-xs font-semibold">
+                            {f.label}
+                            <input
+                              className={field}
+                              type="password"
+                              autoComplete="new-password"
+                              name={`secret:${f.name}`}
+                            />
+                          </label>
+                        ))}
+                        <CredentialHelp provider={p.id} />
+                      </OAuthFields>
+                    ) : null}
                     <div>
                       <Button
                         className="bg-primary text-primary-foreground"

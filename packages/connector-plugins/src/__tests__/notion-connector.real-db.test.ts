@@ -138,6 +138,21 @@ function fakeNotion(state: NotionState): typeof fetch {
 }
 
 describe("Notion connector", () => {
+  it("never falls back to creating a new collection for a missing selection", async () => {
+    const setup = await fixture();
+    await expect(
+      connectConnector(scope, {
+        workspaceId: setup.workspace.id,
+        userId: setup.owner.id,
+        collectionId: "missing",
+        credential: accessToken,
+        encryptionKey,
+        adapter: notionConnector,
+        fetcher: fakeNotion({ includePage: false, edited: false }),
+      }),
+    ).rejects.toMatchObject({ code: "collection_conflict" });
+    expect((await db.query("SELECT id FROM connector_connections")).rows).toHaveLength(0);
+  });
   it("imports shared pages with nested block content, then updates and retires them", async () => {
     const setup = await fixture();
     const state: NotionState = { includePage: true, edited: false };

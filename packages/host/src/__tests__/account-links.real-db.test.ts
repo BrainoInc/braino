@@ -61,6 +61,14 @@ describe("workspace invitation links", () => {
       passwordHash: "scrypt$writer$key",
     });
 
+    expect(
+      (
+        await db.query(
+          "SELECT joined_as FROM workspace_onboarding WHERE workspace_id=$1 AND user_id=$2",
+          [setup.workspace.id, accepted.user.id],
+        )
+      ).rows,
+    ).toEqual([{ joined_as: "invitee" }]);
     expect(accepted).toMatchObject({
       workspace: setup.workspace,
       user: {

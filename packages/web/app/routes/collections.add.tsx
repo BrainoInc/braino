@@ -1,8 +1,9 @@
 import { collectionCatalog } from "@braino/host/marketplace";
 import { useT } from "@braino/shared/i18n/react";
 import { CollectionCatalog, PageHeader, PageMain, catalogCollection } from "@braino/ui";
-import { Link, useLoaderData } from "react-router";
+import { Form, Link, useLoaderData } from "react-router";
 import { loadModelSetup } from "~/lib/model-setup.server";
+import { canStartGuide } from "~/lib/onboarding.server";
 import { metaTranslator } from "~/locales/catalog";
 
 /**
@@ -22,18 +23,38 @@ export async function loader({ request }: { request: Request }) {
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
   const { releases, marketplaceUnavailable } = await collectionCatalog();
   return {
+    canStartGuide: await canStartGuide(setup.workspace.id, setup.userId, setup.ready),
     marketplaceUnavailable,
     collections: releases.map((release) => catalogCollection(release.collection, release.listing)),
   };
 }
 
 export default function AddCollection() {
-  const { collections, marketplaceUnavailable } = useLoaderData<typeof loader>();
+  const { collections, marketplaceUnavailable, canStartGuide } = useLoaderData<typeof loader>();
   const t = useT();
   return (
     <PageMain className="space-y-5 py-6">
       <PageHeader
         title={t("Add a collection")}
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            <Link className="text-sm text-primary" to="/collections/connect">
+              {t("Connect your apps")}
+            </Link>
+            {canStartGuide ? (
+              <Form method="post" action="/onboarding">
+                <button
+                  type="submit"
+                  name="intent"
+                  value="start"
+                  className="neu-button rounded-md px-3 py-2 text-sm font-semibold text-primary"
+                >
+                  {t("Help me choose collections")}
+                </button>
+              </Form>
+            ) : null}
+          </div>
+        }
         breadcrumb={
           <nav
             aria-label={t("Navigation")}

@@ -331,6 +331,11 @@ export async function acceptWorkspaceInvitation(
        VALUES ($1, $2, $3, $4, $5)`,
       [link.workspace_id, userId, link.role, link.write_types, now.toISOString()],
     );
+    await client.query(
+      `INSERT INTO workspace_onboarding (workspace_id,user_id,joined_as)
+       VALUES ($1,$2,'invitee') ON CONFLICT DO NOTHING`,
+      [link.workspace_id, userId],
+    );
     await client.query("UPDATE account_links SET consumed_at = $2 WHERE id = $1", [
       link.id,
       now.toISOString(),

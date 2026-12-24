@@ -1,23 +1,16 @@
-import { withClient } from "@braino/db";
-import { getSingleWorkspaceState, getWorkspaceRole } from "@braino/host";
-import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
-import {
-  type Locale,
-  SOURCE_LOCALE,
-  localeDirection,
-  localeFromRequest,
-} from "@braino/shared/i18n";
+import { SOURCE_LOCALE, localeDirection, localeFromRequest } from "@braino/shared/i18n";
 import { I18nProvider, useT } from "@braino/shared/i18n/react";
-import { PageMain } from "@braino/ui";
+import { OAuthProviders, PageMain } from "@braino/ui";
 import {
   Link,
   Links,
   Meta,
   Outlet,
+  type RouterContextProvider,
   Scripts,
   ScrollRestoration,
+  type ShouldRevalidateFunction,
   isRouteErrorResponse,
-  redirect,
   useLoaderData,
   useLocation,
   useRouteError,
@@ -25,73 +18,45 @@ import {
 } from "react-router";
 import { AgentSidebar } from "~/components/agent-sidebar";
 import { SiteHeader } from "~/components/site-header";
-import { type CurrentUser, getCurrentUser } from "~/lib/current-user.server";
+import { enabledProviders } from "~/lib/integration-oauth.server";
+import { pageAccess, pageAccessContext } from "~/lib/page-access.server";
 import { securityHeaders } from "~/lib/security-headers.server";
-import { type Theme, themeFromCookies } from "~/lib/theme";
+import { themeFromCookies } from "~/lib/theme";
 import { catalogs } from "~/locales/catalog";
 import "./app.css";
 
-interface RootData {
-  locale: Locale;
-  initialized: boolean;
-  user: CurrentUser | null;
-  isOwner: boolean;
-  modelsReady: boolean;
-  theme: Theme;
+type RootData = Awaited<ReturnType<typeof loader>>;
+
+function connectionScreen(path: string) {
+  return /^\/(onboarding|integrations|collections\/(connect|add\/[^/]+)|extensions\/installed|admin\/defaults\/email)\/?$/.test(
+    path,
+  );
 }
 
-/**
- * The pages someone signed in without a second factor may still open; every
- * other page sends them to /secure-account first, to come back after
- * (decision_01M644G6E43RGT50NFWW92CM08). Signing out posts to /, whose action
- * runs before this loader. Resource routes (the API, MCP, webhooks) never run
- * it, so agents and integrations keep answering.
- */
-export const UNSECURED_PAGES = [
-  "/secure-account",
-  "/recovery-codes",
-  "/sign-in/confirm",
-  "/sign-in/approve",
-];
+export const shouldRevalidate: ShouldRevalidateFunction = ({
+  currentUrl,
+  nextUrl,
+  defaultShouldRevalidate,
+}) =>
+  defaultShouldRevalidate ||
+  (!connectionScreen(currentUrl.pathname) && connectionScreen(nextUrl.pathname));
 
-/**
- * Then anyone without a name gives it, so everything that names a person, and
- * draws their initials where there's no room for a name, can (Alexander,
- * 2026-11-16: "Every person needs to have a name."; ported from Hosted Braino's
- * root).
- */
-export const UNNAMED_PAGES = [...UNSECURED_PAGES, "/your-name", "/confirm-email"];
-
-export async function loader({ request }: { request: Request }): Promise<RootData> {
+export async function loader({
+  request,
+  context,
+}: { request: Request; context?: Readonly<RouterContextProvider> }) {
   const locale = localeFromRequest(request);
   const theme = themeFromCookies(request.headers.get("cookie"));
   await catalogs.load(locale);
-  const state = await withClient(getSingleWorkspaceState);
-  if (!state.initialized) {
-    return { locale, theme, initialized: false, user: null, isOwner: false, modelsReady: false };
-  }
-  const user = await getCurrentUser(request);
-  const url = new URL(request.url);
-  const here = encodeURIComponent(`${url.pathname}${url.search}`);
-  if (user && !user.hasSecondFactor && !UNSECURED_PAGES.includes(url.pathname)) {
-    throw redirect(`/secure-account?next=${here}`);
-  }
-  if (user && !user.hasName && !UNNAMED_PAGES.includes(url.pathname)) {
-    throw redirect(`/your-name?next=${here}`);
-  }
-  const modelsReady = (
-    await withClient((client) => getWorkspaceModelPluginReadiness(client, state.workspace.id))
-  ).ready;
+  const access = context?.get(pageAccessContext) ?? (await pageAccess(request));
   return {
     locale,
     theme,
-    initialized: true,
-    user,
-    modelsReady,
-    isOwner: user
-      ? (await withClient((client) => getWorkspaceRole(client, state.workspace.id, user.id))) ===
-        "owner"
-      : false,
+    ...access,
+    oauth:
+      access.isOwner && access.origin && connectionScreen(new URL(request.url).pathname)
+        ? await enabledProviders(access.origin)
+        : [],
   };
 }
 
@@ -128,19 +93,31 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const data = useLoaderData() as RootData;
-  const { pathname } = useLocation();
+  const t = useT();
+  const failed = new URLSearchParams(useLocation().search).get("authorization") === "failed";
+  const rail = Boolean(data.user && data.modelsReady && !data.onboarding);
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <SiteHeader
+        rail={rail}
         user={data.user}
         isOwner={data.isOwner}
+        onboarding={data.onboarding}
+        origin={data.origin}
         initialized={data.initialized}
         theme={data.theme}
       />
       <div className="braino-shell-body flex min-h-0 flex-1">
-        {data.user && data.modelsReady && pathname !== "/onboarding" ? <AgentSidebar /> : null}
+        {rail ? <AgentSidebar /> : null}
         <main className="braino-shell-main min-w-0 flex-1 overflow-y-auto">
-          <Outlet />
+          {failed ? (
+            <p role="alert" className="mx-auto max-w-3xl px-5 pt-4 text-sm text-destructive">
+              {t("The connection did not finish. Check your permissions and try again.")}
+            </p>
+          ) : null}
+          <OAuthProviders value={data.oauth}>
+            <Outlet />
+          </OAuthProviders>
         </main>
       </div>
     </div>

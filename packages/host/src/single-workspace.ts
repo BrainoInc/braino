@@ -32,7 +32,11 @@ export interface InitializeSingleWorkspaceInput {
   ownerEmail: string;
   ownerUsername: string;
   ownerName: string;
-  ownerPasswordHash: string;
+  /** Null when the owner signs in with their central Braino account alone. */
+  ownerPasswordHash: string | null;
+  /** The central account setting this Braino up, which the owner is from then
+   *  on ("Log in with Braino", decision_01MACH9393GCHD1CE7MZ29QTPZ). */
+  centralAccount?: { issuer: string; subject: string };
 }
 
 export interface InitializedSingleWorkspace {
@@ -70,7 +74,10 @@ export async function initializeSingleWorkspace(
   const ownerEmail = required(input.ownerEmail, "Owner email").toLowerCase();
   const ownerUsername = required(input.ownerUsername, "Owner username").toLowerCase();
   const ownerName = required(input.ownerName, "Owner name");
-  const ownerPasswordHash = required(input.ownerPasswordHash, "Owner password hash");
+  const ownerPasswordHash =
+    input.ownerPasswordHash === null && input.centralAccount
+      ? null
+      : required(input.ownerPasswordHash ?? "", "Owner password hash");
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
     throw new Error("Owner email is invalid.");
@@ -94,6 +101,14 @@ export async function initializeSingleWorkspace(
     );
     const ownerStamp = insertedOwner.rows[0]?.stamp;
     if (!ownerStamp) throw new Error("The owner session stamp was not created.");
+
+    if (input.centralAccount) {
+      await client.query(
+        `INSERT INTO external_identities (issuer, subject, user_id, last_sign_in_at)
+         VALUES ($1, $2, $3, now())`,
+        [input.centralAccount.issuer, input.centralAccount.subject, ownerId],
+      );
+    }
 
     const created = await addWorkspaceByHandle(
       { handle: workspaceHandle, ownerUserId: ownerId },
@@ -132,7 +147,10 @@ export async function isPersonalWorkspace(
   workspaceId: string,
 ): Promise<boolean> {
   const found = await client.query<{ personal: boolean }>(
-    "SELECT personal_user_id IS NOT NULL AS personal FROM workspaces WHERE id = $1",
+    `SELECT personal_user_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM workspace_onboarding o JOIN users u ON u.id=o.user_id
+        WHERE o.workspace_id=$1 AND o.joined_as='creator' AND u.data->'personalUse'='true'::jsonb
+      ) AS personal FROM workspaces WHERE id = $1`,
     [workspaceId],
   );
   return found.rows[0]?.personal ?? false;

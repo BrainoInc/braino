@@ -23,6 +23,7 @@ pnpm --filter @braino/web exec vitest run \
   app/lib/__tests__/self-hosted-compose.test.ts \
   app/design-language.test.ts \
   app/admin-console.test.ts \
+  app/routes/onboarding.real-db.test.ts \
   app/routes/oauth-metadata.test.ts \
   app/routes/oauth-endpoints.test.ts \
   app/routes/oauth-authorize.test.ts \
@@ -170,23 +171,78 @@ embedding_status=$(curl --silent --show-error -o "$runtime/embedding-provider-re
   --data-urlencode 'model=embeddinggemma-2:270m')
 [[ "$embedding_status" == "302" || "$embedding_status" == "303" ]]
 
-curl --fail --silent --show-error -b "$cookies" "$origin/" >"$runtime/dashboard"
-grep -q 'Conformance Workspace' "$runtime/dashboard"
+# Once self-hosted providers are ready, the initial owner chooses collections.
+# An old skip form must leave them on the guide. Walk the personal path.
+guide=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/")
+[[ "$guide" == "302 $origin/onboarding" ]]
+curl --fail --silent --show-error -b "$cookies" "$origin/onboarding" >"$runtime/guide"
+grep -q 'Is this workspace for personal use or for a team?' "$runtime/guide"
+guide_step() {
+  local result
+  result=$(curl --fail --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+    -b "$cookies" "$origin/onboarding" -H "Origin: $origin" --data "$1")
+  [[ "$result" == "302 $origin$2" ]]
+}
+guide_step 'intent=skip' /onboarding
+guide_step 'intent=audience&audience=personal' /onboarding
+guide_step 'intent=uses&answer=Keep+documents' /onboarding
+guide_step 'intent=collections&collection=braino.documents' /onboarding
+guide_step 'intent=apps' /
+
+curl --fail --silent --show-error -b "$cookies" "$origin/?view=workspace" >"$runtime/dashboard"
+grep -q 'Connect Braino to your agent' "$runtime/dashboard"
+grep -q 'Ask your agent to start using Braino' "$runtime/dashboard"
+blocked=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
+  -b "$cookies" "$origin/admin")
+[[ "$blocked" == "302 $origin/" ]]
+
+# Use an agent for the first note. The credential stays in the test container.
+docker compose exec -T app node --input-type=module -e '
+  import { closePool, withClient } from "@braino/db";
+  import { createMcpToken, revokeMcpToken } from "@braino/host";
+  const member = await withClient(async (client) =>
+    (await client.query("SELECT user_id, workspace_id FROM workspace_users")).rows[0]);
+  const userId = member.user_id;
+  const { accessToken, tokenId } = await withClient((client) =>
+    createMcpToken(client, { workspaceId: member.workspace_id, userId, label: "Conformance" }));
+  try {
+    const response = await fetch("http://127.0.0.1:3000/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "braino_capture",
+        arguments: { collection: "conformance-agents-chats", type: "log", body: {
+          prose: "Checked first-run setup.", verb: "chatted", happened_at: new Date().toISOString()
+        } }
+      } })
+    });
+    const result = (await response.json()).result;
+    if (!response.ok || result?.isError || !result?.structuredContent) throw Error("First note failed");
+  } finally {
+    await withClient((client) => revokeMcpToken(client, { userId, tokenId }));
+    await closePool();
+  }
+'
 curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
 grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"
 grep -q 'Defaults' "$runtime/admin"
 grep -q 'Extensions' "$runtime/admin"
 grep -q 'Agent access' "$runtime/admin"
-# Defaults shows the providers now in use; Extensions holds only what the
-# workspace adds, so its address leads to the marketplace.
+# Defaults shows the providers now in use. Extensions are found on the
+# marketplace alone, so the old store address leads there, and the instance
+# keeps only what it installed.
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/admin/defaults" >"$runtime/management-defaults.html"
 grep -q 'Ollama Chat' "$runtime/management-defaults.html"
 grep -q 'Ollama Embeddings' "$runtime/management-defaults.html"
 plugins_home=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/extensions")
-[[ "$plugins_home" == "302 $origin/extensions/marketplace" ]]
+[[ "$plugins_home" == "301 https://marketplace.braino.dev/" ]]
+curl --fail --silent --show-error -b "$cookies" \
+  "$origin/extensions/installed" >"$runtime/management-extensions.html"
+grep -q 'Installed extensions' "$runtime/management-extensions.html"
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/integrations" >"$runtime/management-sources.html"
 grep -q 'Sources' "$runtime/management-sources.html"

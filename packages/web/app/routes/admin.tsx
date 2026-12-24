@@ -512,7 +512,7 @@ export default function AdminPage() {
                 />
               )}
               <AdminLink
-                to="/extensions"
+                to="/extensions/installed"
                 title={t("Extensions")}
                 description={t("Add sources and more providers from the marketplace.")}
               />

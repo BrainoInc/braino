@@ -25,6 +25,7 @@ import {
 } from "@braino/shared";
 import {
   openIntegrationSecret as openSecret,
+  revokeStoredGrant,
   sealIntegrationSecret as sealSecret,
 } from "@braino/shared/integration-secret";
 import { importPolicyCheck } from "./changesets.js";
@@ -287,6 +288,7 @@ export async function connectConnector(
   input: {
     workspaceId: string;
     userId: string;
+    collectionId?: string;
     credential: string;
     encryptionKey: string;
     adapter: ConnectorAdapter;
@@ -323,26 +325,37 @@ export async function connectConnector(
     );
     const existing = current.rows[0];
     const sealed = sealSecret(credential, input.encryptionKey);
-    if (existing) {
-      if (existing.source_id !== source.id) {
-        throw new ConnectorError(
-          `Disconnect ${existing.source_name} before connecting another ${provider} source.`,
-          "provider_already_connected",
-          409,
+    await client.query("BEGIN");
+    try {
+      // The guide connects exactly the collection the owner selected. A stale
+      // selection must never fall back to a similarly named collection.
+      if (input.collectionId !== undefined) {
+        const target = await client.query(
+          "SELECT id FROM collections WHERE id=$1 AND workspace_id=$2 AND deleted_at IS NULL AND visibility='private' AND data->>'template_handle'=$3 FOR UPDATE",
+          [input.collectionId, input.workspaceId, input.adapter.collectionTemplate],
         );
+        if (!target.rows.length || (existing && existing.collection_id !== input.collectionId))
+          throw new ConnectorError("The collection changed.", "collection_conflict", 409);
       }
-      await client.query(
-        `UPDATE connector_connections
+      if (existing) {
+        if (existing.source_id !== source.id) {
+          throw new ConnectorError(
+            `Disconnect ${existing.source_name} before connecting another ${provider} source.`,
+            "provider_already_connected",
+            409,
+          );
+        }
+        await revokeStoredGrant(existing.credential_sealed, input.encryptionKey, credential);
+        await client.query(
+          `UPDATE connector_connections
             SET source_name = $2, credential_sealed = $3, config = $4::jsonb,
                 active = true, last_error = NULL
           WHERE id = $1`,
-        [existing.id, source.name, sealed, JSON.stringify(source.config ?? {})],
-      );
-      return connectionSummary(client, existing.id);
-    }
-
-    await client.query("BEGIN");
-    try {
+          [existing.id, source.name, sealed, JSON.stringify(source.config ?? {})],
+        );
+        await client.query("COMMIT");
+        return connectionSummary(client, existing.id);
+      }
       const workspace = await client.query<{ handle: string }>(
         "SELECT handle FROM workspaces WHERE id = $1",
         [input.workspaceId],
@@ -363,7 +376,8 @@ export async function connectConnector(
       );
       const existingCollection = canonical.rows[0];
       let collectionId: string;
-      if (existingCollection) {
+      if (input.collectionId !== undefined) collectionId = input.collectionId;
+      else if (existingCollection) {
         if (
           existingCollection.workspace_id !== input.workspaceId ||
           existingCollection.template_handle !== input.adapter.collectionTemplate
@@ -440,21 +454,24 @@ export async function listConnectorConnections(
 
 export async function disconnectConnector(
   client: PoolClient,
-  input: { connectionId: string; userId: string },
+  input: { connectionId: string; userId: string; encryptionKey?: string | null },
 ): Promise<void> {
-  const found = await client.query<{ workspace_id: string }>(
-    "SELECT workspace_id FROM connector_connections WHERE id = $1 AND plugin_installation_id IS NULL",
+  const found = await client.query<{ workspace_id: string; credential_sealed: string | null }>(
+    "SELECT workspace_id,credential_sealed FROM connector_connections WHERE id = $1 AND plugin_installation_id IS NULL",
     [input.connectionId],
   );
   const row = found.rows[0];
   if (!row) throw new ConnectorError("Connector not found.", "connection_not_found", 404);
   await requireOwner(client, row.workspace_id, input.userId);
-  await client.query(
+  await revokeStoredGrant(row.credential_sealed, input.encryptionKey);
+  const removed = await client.query(
     `UPDATE connector_connections
         SET active = false, credential_sealed = NULL
-      WHERE id = $1`,
-    [input.connectionId],
+      WHERE id = $1 AND credential_sealed IS NOT DISTINCT FROM $2 RETURNING id`,
+    [input.connectionId, row.credential_sealed],
   );
+  if (!removed.rows.length)
+    throw new ConnectorError("The connection changed.", "connection_conflict", 409);
 }
 
 interface RecordTarget {

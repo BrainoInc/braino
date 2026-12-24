@@ -85,7 +85,7 @@ describe("BUILT_IN_COLLECTIONS", () => {
   it("names each one's use case", () => {
     const useCase = (id: string) =>
       BUILT_IN_COLLECTIONS.find((r) => r.collection.id === id)?.listing.categories;
-    expect(useCase("braino.slack")).toEqual(["Team communication"]);
+    expect(useCase("braino.slack")).toEqual(["Team communication and meetings"]);
     expect(useCase("braino.codebase")).toEqual(["Version control"]);
     expect(useCase("braino.github-issues")).toEqual(["Issue tracking"]);
     expect(

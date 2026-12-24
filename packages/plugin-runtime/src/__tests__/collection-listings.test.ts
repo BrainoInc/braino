@@ -106,8 +106,16 @@ describe("parseConnectorRecord", () => {
 
 describe("collectionUseCase", () => {
   it("is the one use case a listing's categories name", () => {
-    expect(collectionUseCase(["Meetings"])).toBe("Meetings");
+    expect(collectionUseCase(["Team communication and meetings"])).toBe(
+      "Team communication and meetings",
+    );
     expect(collectionUseCase(["Version control"])).toBe("Version control");
+  });
+
+  it("keeps a listing published as chat or as meetings, now that they are one use case", () => {
+    expect(collectionUseCase(["Team communication"])).toBe("Team communication and meetings");
+    expect(collectionUseCase(["Meetings"])).toBe("Team communication and meetings");
+    expect(collectionUseCase(["toString"])).toBeUndefined();
   });
 
   it("is nothing for a category that isn't a use case, or for more than one", () => {

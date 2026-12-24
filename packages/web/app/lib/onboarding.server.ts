@@ -1,30 +1,124 @@
 import { type PoolClient, withClient } from "@braino/db";
 import { getSingleWorkspaceState, resolveWorkspaceChatProvider } from "@braino/host";
-import { type CollectionRelease, addCollection, collectionCatalog } from "@braino/host/marketplace";
+import {
+  type CollectionRelease,
+  addCollection,
+  collectionCatalog,
+  providersManaged,
+} from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
-import { catalogCollection } from "@braino/ui";
+import { collectionUseCase } from "@braino/plugin-runtime";
+import { COMMUNICATION_TOOLS, OTHER_TOOLS_MAX_LENGTH, catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
-import { collectionConnection } from "./collection-connection";
-import { getCurrentUser } from "./current-user.server";
+import { agentOnboarding } from "./agent-onboarding.server";
+import { type CurrentUser, getCurrentUser } from "./current-user.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
-type App = { name: string; href: string; collections: string[] };
 type Progress =
   | { step: "audience" }
-  | { step: "uses"; personal: boolean; answer?: string }
-  | { step: "collections"; personal: boolean; answer: string; selected: string[] }
-  | { step: "apps"; personal: boolean; apps: App[] }
+  | { step: "communication"; personal: false }
+  // Tool names stay with the use answer until the owner confirms collections.
+  | { step: "uses"; personal: boolean; answer?: string; communication?: string[] }
+  | {
+      step: "collections";
+      personal: boolean;
+      answer: string;
+      selected: string[];
+      communication?: string[];
+    }
+  | { step: "apps"; personal: boolean }
   | { step: "invite"; personal: false };
 
 type Owner = {
   user: { id: string; name: string };
-  workspace: { id: string; name: string };
+  workspace: { id: string; name: string; handle: string };
   progress: Progress;
 };
 
-// Only initialization sets the marker. Old installations, invited owners and
-// people who have already skipped or finished never acquire it on a page load.
-export async function setupOwner(request: Request): Promise<Owner> {
+// addWorkspaceByHandle gives only the initial owner the workspace creation timestamp.
+// An invitation or promotion later on must not grant access to first-run setup.
+const initialOwner = `SELECT wu.user_id FROM workspace_users wu
+JOIN workspaces w ON w.id=wu.workspace_id
+WHERE wu.workspace_id=$1 AND wu.user_id=$2 AND wu.role='owner' AND wu.joined_at=w.created_at`;
+
+// Both the workspace and the app shell use the same saved step. Never send
+// someone to an owner-only guide they cannot open (e.g. after a role change).
+export async function memberSetup(
+  client: PoolClient,
+  workspace: { id: string; handle: string },
+  user: CurrentUser,
+) {
+  const {
+    rows: [member],
+  } = await client.query<{
+    owner: boolean;
+    step: Progress["step"] | null;
+    enrolled: boolean;
+  }>(
+    `SELECT wu.role='owner' AS owner,
+      CASE WHEN wu.role='owner' AND wu.joined_at=w.created_at THEN u.data->'collectionSetup'->>'step' END AS step,
+      o.user_id IS NOT NULL AS enrolled
+    FROM workspace_users wu JOIN workspaces w ON w.id=wu.workspace_id
+    JOIN users u ON u.id=wu.user_id
+    LEFT JOIN workspace_onboarding o ON o.workspace_id=wu.workspace_id AND o.user_id=wu.user_id
+    WHERE wu.workspace_id=$1 AND wu.user_id=$2`,
+    [workspace.id, user.id],
+  );
+  if (!member) return null;
+  const secured = user.hasName && user.hasSecondFactor;
+  const step = secured ? member.step : null;
+  const agent =
+    secured && !step && member.enrolled ? await agentOnboarding(client, workspace, user.id) : null;
+  return { owner: member.owner, step, agent };
+}
+
+// Only the pages needed for the current step may open alongside it. Resource
+// routes (callbacks, MCP, APIs and the progress poll) do not run the root loader.
+export function requireSetup(
+  member: NonNullable<Awaited<ReturnType<typeof memberSetup>>>,
+  ready: boolean,
+  path: string,
+) {
+  // Home renders the agent instructions and applies self-hosted model defaults.
+  if (path === "/") return;
+  if (!providersManaged() && !ready) {
+    if (
+      ![
+        "/admin/defaults",
+        "/admin/defaults/chat",
+        "/admin/defaults/embedding",
+        "/extensions/install",
+        "/extensions/installed",
+      ].includes(path)
+    )
+      throw redirect("/admin/defaults");
+    return;
+  }
+  if (member.step) {
+    if (path === "/onboarding") return;
+    if (member.step === "collections" && /^\/collections\/add\/[^/]+$/.test(path)) return;
+    if (member.step === "invite" && path === "/admin/defaults/email") return;
+    if (member.step !== "apps" || !githubSetup(path)) throw redirect("/onboarding");
+  } else if (member.agent) {
+    if (path === `/workspaces/${member.agent.workspaceHandle}/agent`) return;
+    if (["/agents", "/device", "/oauth/authorize", "/mcp-tokens"].includes(path)) return;
+    if (member.owner && (path === "/collections/connect" || githubSetup(path))) return;
+    throw redirect("/");
+  }
+}
+
+function githubSetup(path: string) {
+  return path === "/integrations/github-app" || path === "/integrations/github-app/own";
+}
+
+export async function canStartGuide(workspaceId: string, userId: string, ready: boolean) {
+  if (!providersManaged() && !ready) return false;
+  return withClient(
+    async (client) => (await client.query(initialOwner, [workspaceId, userId])).rows.length > 0,
+  );
+}
+
+export async function setupOwner(request: Request, start = false): Promise<Owner> {
   const user = await getCurrentUser(request);
   if (!user) throw redirect("/");
   if (!user.hasSecondFactor) throw redirect("/secure-account?next=%2Fonboarding");
@@ -33,17 +127,26 @@ export async function setupOwner(request: Request): Promise<Owner> {
     const state = await getSingleWorkspaceState(client);
     if (!state.initialized) throw redirect("/");
     const workspaceId = state.workspace.id;
+    if (!providersManaged() && !(await getWorkspaceModelPluginReadiness(client, workspaceId)).ready)
+      throw redirect("/");
+    // Only a deliberate opt-in can give an existing owner a marker. A second
+    // click resumes the current step and never overwrites a saved answer.
+    if (start) {
+      await client.query(
+        `UPDATE users SET data=jsonb_set(data,'{collectionSetup}','{"step":"audience"}'::jsonb)
+WHERE id IN (${initialOwner}) AND deactivated_at IS NULL AND NOT (data ? 'collectionSetup')`,
+        [workspaceId, user.id],
+      );
+    }
     const {
       rows: [owner],
     } = await client.query<{ progress: Progress | null }>(
       `SELECT u.data->'collectionSetup' AS progress
-FROM users u JOIN workspace_users wu ON wu.user_id=u.id
-WHERE wu.workspace_id=$1 AND u.id=$2 AND wu.role='owner'`,
+FROM users u WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL`,
       [workspaceId, user.id],
     );
     if (!owner) throw new Response("Owner access required", { status: 403 });
-    if (!owner.progress || !(await getWorkspaceModelPluginReadiness(client, workspaceId)).ready)
-      throw redirect("/");
+    if (!owner.progress) throw redirect("/");
     return { user, workspace: state.workspace, progress: owner.progress };
   });
 }
@@ -129,17 +232,29 @@ async function recommend(
   return match(answer, releases);
 }
 
-export async function suggestions(owner: Owner, answer: string, personal: boolean) {
+export async function suggestions(
+  owner: Owner,
+  answer: string,
+  personal: boolean,
+  communication: string[] = [],
+) {
   const { releases } = await collectionCatalog();
   return withClient(async (client) => {
     const open = await available(client, owner.workspace.id, releases);
-    const first = personal ? "braino.documents" : "braino.slack";
+    // Only a matching app in the signed catalog can become a suggestion.
+    // Keep free-form tool names out of the model prompt.
+    const tools = new Set(communication.map((name) => name.toLowerCase()));
+    const first = open
+      .filter(({ collection, listing }) =>
+        personal
+          ? collection.id === "braino.documents"
+          : collectionUseCase(listing.categories) === "Team communication and meetings" &&
+            collection.fillsFrom &&
+            tools.has(collection.fillsFrom.app.toLowerCase()),
+      )
+      .map(({ collection }) => collection.id);
     const picks = await recommend(client, owner.workspace.id, answer, open);
-    const include = open.some((r) => r.collection.id === first);
-    return [...new Set([...(include ? [first] : []), ...picks])].slice(
-      0,
-      maximum + Number(include),
-    );
+    return [...new Set([...first, ...picks])].slice(0, maximum + first.length);
   });
 }
 
@@ -152,6 +267,24 @@ export async function choices(owner: Owner) {
   };
 }
 
+export function communicationPicked(form: FormData): string[] | null {
+  const selected = new Set(form.getAll("communication"));
+  const tools: string[] = COMMUNICATION_TOOLS.filter((tool) => selected.has(tool));
+  if (!form.has("not_listed")) return tools;
+
+  const raw = form.get("other_tools");
+  if (typeof raw !== "string" || raw.length > OTHER_TOOLS_MAX_LENGTH) return null;
+  const names = raw
+    .split(/[,،，、]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  if (!names.length) return null;
+  for (const name of names) {
+    if (!tools.some((tool) => tool.toLowerCase() === name.toLowerCase())) tools.push(name);
+  }
+  return tools;
+}
+
 async function addPicked(
   client: PoolClient,
   owner: Owner,
@@ -162,19 +295,12 @@ async function addPicked(
     workspace: { id: workspaceId },
     user: { id: userId },
   } = owner;
-  const apps = new Map<string, App>();
   const open = await available(client, workspaceId, releases);
   for (const release of open) {
     const { collection } = release;
     if (!ids.has(collection.id)) continue;
-    const added = await addCollection(client, { workspaceId, userId, release });
-    const href = collectionConnection(collection, added.collectionId);
-    if (!href || !collection.fillsFrom) continue;
-    const app = apps.get(href) ?? { name: collection.fillsFrom.app, href, collections: [] };
-    app.collections.push(collection.name);
-    apps.set(href, app);
+    await addCollection(client, { workspaceId, userId, release });
   }
-  return [...apps.values()];
 }
 
 // Lock the owner and compare the step before adding anything. A double submit,
@@ -203,15 +329,24 @@ WHERE u.id=$1 AND wu.workspace_id=$2 AND wu.role='owner' AND u.deactivated_at IS
         for (const id of updated)
           if (!catalog.releases.some((r) => r.collection.id === id))
             throw new Response("Unknown collection", { status: 400 });
-        const apps = await addPicked(client, owner, updated, catalog.releases);
-        updated = apps.length
-          ? { step: "apps", personal: progress.personal, apps }
-          : afterApps(progress.personal);
+        await addPicked(client, owner, updated, catalog.releases);
+        updated = { step: "apps", personal: progress.personal };
+      }
+      if (!updated) {
+        await client.query(
+          `INSERT INTO workspace_onboarding(workspace_id,user_id,joined_as)
+        VALUES($1,$2,'creator') ON CONFLICT DO NOTHING`,
+          [workspaceId, userId],
+        );
       }
       await client.query(
-        `UPDATE users SET data=CASE WHEN $2::jsonb IS NULL THEN data-'collectionSetup'
+        `UPDATE users SET data=CASE WHEN $2::jsonb IS NULL THEN (data-'collectionSetup'-'personalUse') || $3::jsonb
 ELSE jsonb_set(data,'{collectionSetup}',$2::jsonb) END WHERE id=$1`,
-        [userId, updated ? JSON.stringify(updated) : null],
+        [
+          userId,
+          updated ? JSON.stringify(updated) : null,
+          JSON.stringify("personal" in progress && progress.personal ? { personalUse: true } : {}),
+        ],
       );
       await client.query("COMMIT");
       return redirect(updated ? "/onboarding" : "/");

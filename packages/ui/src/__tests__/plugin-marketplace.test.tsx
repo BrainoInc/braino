@@ -104,6 +104,26 @@ function tick(host: Element, name: string) {
   act(() => box.click());
 }
 
+it("uses the local Fireflies mark in the marketplace list and extension detail", () => {
+  const plugin = listing("braino.fireflies", "Fireflies", "source.pull", {
+    support: "official",
+    categories: ["Meetings"],
+    featured: [],
+  });
+  for (const selection of [{}, { initialPlugin: plugin.id }]) {
+    const html = renderToStaticMarkup(
+      <PluginMarketplace
+        directoryOnly
+        data={{ ...data, plugins: [plugin] }}
+        labels={labels}
+        initialView="discover"
+        {...selection}
+      />,
+    );
+    expect(html).toContain("fireflies-logo");
+  }
+});
+
 it("lists every plugin as one card that links to its page", () => {
   const markup = renderToStaticMarkup(
     <PluginMarketplace directoryOnly data={data} labels={labels} initialView="discover" />,
@@ -377,4 +397,85 @@ it("sends a workspace that chooses its providers in settings there, instead of o
   expect(alone).toMatch(/<button [^>]*value="activate"/);
   expect(withSettings).not.toMatch(/value="activate"/);
   expect(withSettings).toContain(`href="/admin/defaults/chat?provider=${chat.id}"`);
+});
+
+it("shows an instance one view alone, with no store tabs, and leads an extension back where the host says", () => {
+  const first = data.plugins.find((plugin) => !plugin.installationId && !plugin.builtIn);
+  if (!first) throw new Error("Expected a plugin in the fixture.");
+  const listed = { ...first, releaseKey: "release-1" };
+  const markup = renderToStaticMarkup(
+    <PluginMarketplace
+      hideViews
+      data={{ ...data, plugins: [listed] }}
+      labels={labels}
+      initialView="discover"
+      initialPlugin={listed.id}
+      backLink={{ to: "https://marketplace.braino.dev/", label: "Extension marketplace" }}
+    />,
+  );
+  expect(markup).not.toContain('aria-label="Extension views"');
+  expect(markup).toMatch(
+    /href="https:\/\/marketplace\.braino\.dev\/"[^>]*>.*Extension marketplace/,
+  );
+  // Installing still takes the owner's review: the release key travels in a form.
+  expect(markup).toContain(`name="releaseKey" value="${listed.releaseKey}"`);
+  expect(markup).toMatch(/<button [^>]*value="install"/);
+});
+
+function installedPlugin(id: string, secret = true) {
+  const plugin = {
+    ...listing(id, "Display name", "source.pull", {
+      support: "official",
+      categories: [],
+      featured: [],
+    }),
+    installationId: "i1",
+    version: "1.0.0",
+    releaseKey: "r1",
+    settings: [{ name: "site", label: "Site", required: true }],
+    secrets: secret ? [{ name: "api_key", label: "Key", required: true }] : [],
+  };
+  return renderToStaticMarkup(
+    <PluginMarketplace
+      labels={labels}
+      data={{ ...data, plugins: [plugin] }}
+      initialView="installed"
+      initialPlugin={id}
+    />,
+  );
+}
+
+it.each([
+  ["braino.linear", "linear.app/settings/account/security", "Read"],
+  ["braino.confluence", "id.atlassian.com", "without scopes"],
+  ["braino.jira", "id.atlassian.com", "without scopes"],
+  ["braino.github-source", "github.com/settings", "Discussions"],
+  ["braino.notion", "app.notion.com", "Content access"],
+  ["braino.fireflies", "app.fireflies.ai", "Fireflies API"],
+  ["braino.openai-chat", "platform.openai.com", "OpenAI"],
+  ["braino.openai-embedding", "platform.openai.com", "OpenAI"],
+  ["braino.anthropic-chat", "platform.claude.com", "Anthropic"],
+  ["braino.gemini-chat", "aistudio.google.com", "Gemini"],
+  ["braino.voyage-embedding", "voyageai.com", "Voyage"],
+  ["braino.resend", "resend.com", "Sending access"],
+  ["braino.openai-compatible-chat", "console.groq.com", "OpenRouter"],
+])("provides one collapsed guide for %s in extension settings", (id, host, detail) => {
+  const html = installedPlugin(id);
+  expect(html).toContain('name="secret:api_key"');
+  expect(html.match(/<summary[^>]*>How to get/g)).toHaveLength(1);
+  expect(html).toContain(host);
+  expect(html).toContain(detail);
+});
+
+it("explains the scope of Fireflies imports and how to authenticate an internal Notion connection", () => {
+  expect(installedPlugin("braino.fireflies")).toContain("every meeting");
+  expect(installedPlugin("braino.notion")).toContain("choose API token");
+});
+
+it("does not suggest copying keys for settings-only forms or gateway credentials", () => {
+  for (const id of ["braino.github", "braino.slack", "braino.smtp", "braino.ollama-chat"]) {
+    expect(installedPlugin(id)).not.toContain("How to get");
+  }
+  expect(installedPlugin("braino.linear", false)).not.toContain("How to get");
+  expect(installedPlugin("acme.linear")).not.toContain("linear.app/settings");
 });

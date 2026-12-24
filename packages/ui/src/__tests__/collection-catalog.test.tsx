@@ -14,7 +14,7 @@ import {
 /** A publisher's collection.json, without its listing. */
 const listing = {
   id: "braino.meetings",
-  name: "Meetings",
+  name: "Fireflies",
   description: "Every recorded meeting.",
   publisher: "Braino",
   records: [{ name: "Meeting", nodeType: "reference", description: "One meeting." }],
@@ -22,13 +22,13 @@ const listing = {
 
 const meetings: CatalogCollection = {
   id: "braino.meetings",
-  name: "Meetings",
+  name: "Fireflies",
   description: "Every recorded meeting, with who came and who owes what.",
   publisher: "Braino",
   support: "official",
-  useCase: "Meetings",
+  useCase: "Team communication and meetings",
   app: "Fireflies",
-  keywords: ["calls", "standups"],
+  keywords: ["calls", "standups", "meetings"],
   records: [
     { name: "Meeting", description: "One meeting." },
     { name: "Action item", description: "Who owes what." },
@@ -89,17 +89,28 @@ const headings = (root: HTMLElement) => [...root.querySelectorAll("h2")].map((h)
 
 it("lists collections under what they're for, in the order use cases go", async () => {
   const root = await render([ideas, ...decisions, meetings]);
-  expect(headings(root)).toEqual(["Meetings", "Decisions", "Product ideas"]);
+  expect(headings(root)).toEqual(["Team communication and meetings", "Decisions", "Product ideas"]);
 });
 
 it("finds collections across every use case by the words people use", async () => {
   const root = await render([meetings, ideas, ...decisions]);
   await type(root.querySelector("input") as HTMLInputElement, "standups");
-  expect(headings(root)).toEqual(["Meetings"]);
+  expect(headings(root)).toEqual(["Team communication and meetings"]);
   expect(root.querySelector("a")?.getAttribute("href")).toBe("/add/braino.meetings");
   await type(root.querySelector("input") as HTMLInputElement, "security");
   expect(root.textContent).toContain("Security decisions");
   expect(root.textContent).not.toContain("Product decisions");
+});
+
+it("finds Fireflies by meetings and uses its mark on the card and detail page", async () => {
+  const root = await render([meetings, ideas]);
+  await type(root.querySelector("input") as HTMLInputElement, "meetings");
+  const link = root.querySelector('a[href="/add/braino.meetings"]');
+  expect(link?.textContent).toContain("Fireflies");
+  expect(root.querySelector(".fireflies-logo")).toBeTruthy();
+  expect(renderToStaticMarkup(<CollectionPage collection={meetings} />)).toContain(
+    "fireflies-logo",
+  );
 });
 
 it("shows a use case's first three and finds the rest with its own Search more", async () => {
@@ -164,7 +175,7 @@ it("tells a publisher to name one use case", () => {
   ).toMatch(/use case/);
   expect(
     previewCollection(JSON.stringify({ ...listing, listing: { categories: ["Meetings"] } })),
-  ).toMatchObject({ useCase: "Meetings" });
+  ).toMatchObject({ useCase: "Team communication and meetings" });
 });
 
 it("shows what a collection keeps, how its app fills it and the policies its agents follow", () => {
@@ -183,7 +194,7 @@ it("previews a publisher's collection.json, or says why it isn't valid", async (
       <PublishCollection
         submitHref="https://github.com/BrainoInc/marketplace/issues/new"
         guideHref="https://github.com/BrainoInc/marketplace#publish-a-collection"
-        preview={(json) => (json.includes("Meetings") ? meetings : "Collection name is required.")}
+        preview={(json) => (json.includes("Fireflies") ? meetings : "Collection name is required.")}
       />,
     ),
   );
@@ -196,6 +207,6 @@ it("previews a publisher's collection.json, or says why it isn't valid", async (
     });
   await type("{}");
   expect(root.textContent).toContain("Collection name is required.");
-  await type('{"name":"Meetings"}');
+  await type('{"name":"Fireflies"}');
   expect(root.textContent).toContain("How Fireflies fills it");
 });

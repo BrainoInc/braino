@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type PoolClient, withClient as defaultClientScope } from "@braino/db";
+import type { PoolClient } from "@braino/db";
 import { type PluginManifest, pluginConfigurationChoices } from "@braino/plugin-runtime";
 import type { ClientScope } from "./client-scope.js";
 import { listingRecordMap } from "./collection-adding.js";
@@ -105,27 +105,6 @@ function listingDetails(manifest: Readonly<PluginManifest>, release?: Marketplac
     capabilities: Object.keys(manifest.capabilities),
     settings: fields(manifest.configurationSchema),
     secrets: fields(manifest.secretSchema),
-  };
-}
-
-/** Public discovery exposes release metadata and aggregate statistics only. */
-export async function publicMarketplaceDirectory(withClient: ClientScope = defaultClientScope) {
-  const { releases, catalogUnavailable } = await compatibleReleases();
-  const statistics = await marketplaceStatistics(
-    withClient,
-    releases.map((r) => r.manifest.id),
-  );
-  return {
-    catalogUnavailable,
-    collections: [],
-    plugins: releases.map((release) => ({
-      ...listingDetails(release.manifest, release),
-      statistics: statistics(release.manifest.id),
-      releaseKey: null,
-      expandedAccess: false,
-      grants: [],
-      configuration: {},
-    })),
   };
 }
 
@@ -289,7 +268,8 @@ export async function marketplaceAction(
   const installation = installed.find(
     (i) => i.id === form.get("installationId") && marketplaceCapability(i.manifest),
   );
-  if (!installation) invalid("Unknown plugin installation.", 404);
+  if (!installation || (form.has("pluginId") && installation.manifest.id !== form.get("pluginId")))
+    invalid("Unknown plugin installation.", 404);
   const capability = marketplaceCapability(installation.manifest);
   const target = {
     ...owner,
@@ -313,7 +293,9 @@ export async function marketplaceAction(
     return;
   }
   if (intent === "uninstall")
-    return withClient((client) => removePluginInstallation(client, target));
+    return withClient((client) =>
+      removePluginInstallation(client, { ...target, encryptionKey: runtime.encryptionKey }),
+    );
   if (intent === "configure") {
     if (!runtime.encryptionKey) invalid("Plugin secret storage is unavailable.", 503);
     const secrets = formValues(fields(installation.manifest.secretSchema), form, "secret:");
@@ -396,6 +378,7 @@ export async function connectCollectionApp(
   withClient: ClientScope,
   owner: Owner,
   input: {
+    expectedPluginId?: string;
     collectionId: string;
     secrets: Record<string, string>;
     configuration: Record<string, string>;
@@ -416,7 +399,12 @@ export async function connectCollectionApp(
     (release) => release.collection.id === listingId,
   )?.collection;
   const pluginId = listing?.fillsFrom?.pluginId;
-  if (!listing || !pluginId || listing.template)
+  if (
+    !listing ||
+    !pluginId ||
+    listing.template ||
+    (input.expectedPluginId && pluginId !== input.expectedPluginId)
+  )
     invalid("This collection doesn't fill from a marketplace app.", 409);
   const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
   if (!release || marketplaceCapability(release.manifest) !== "source.pull")
@@ -472,6 +460,7 @@ export async function collectionAppNeeds(listing: {
   const release = (await marketplaceCatalog()).find((r) => r.manifest.id === pluginId);
   if (!release || marketplaceCapability(release.manifest) !== "source.pull") return null;
   return {
+    pluginId,
     settings: fields(release.manifest.configurationSchema),
     secrets: fields(release.manifest.secretSchema),
   };

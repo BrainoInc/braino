@@ -9,7 +9,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Card, CardContent } from "./card.js";
 import { classes } from "./classes.js";
-import { LOGOS, type LogoId } from "./logos.js";
+import { type PluginBrand, PluginLogo } from "./plugin-logo.js";
 
 /**
  * The collections a workspace can add, and one collection's own page: what
@@ -87,7 +87,8 @@ function Anchor({ to, ...props }: { to: string; className?: string; children: Re
   return <a href={to} {...props} />;
 }
 
-const APP_LOGOS: Record<string, LogoId> = {
+const APP_LOGOS: Record<string, PluginBrand> = {
+  Fireflies: "fireflies",
   Slack: "slack",
   Notion: "notion",
   "Google Drive": "google-drive",
@@ -103,21 +104,7 @@ export function CollectionLogo({
 }) {
   const brand = collection.app ? APP_LOGOS[collection.app] : undefined;
   const size = large ? "size-14 rounded-2xl" : "size-10 rounded-xl";
-  if (brand) {
-    const logo = LOGOS[brand];
-    return (
-      <span
-        aria-hidden="true"
-        className={classes("flex shrink-0 items-center justify-center shadow-sm", size)}
-        style={{ backgroundColor: logo.color }}
-      >
-        <svg viewBox="0 0 24 24" className={classes("fill-white", large ? "size-8" : "size-6")}>
-          <title>{logo.name}</title>
-          <path d={logo.path} />
-        </svg>
-      </span>
-    );
-  }
+  if (brand) return <PluginLogo brand={brand} large={Boolean(large)} />;
   return (
     <span
       aria-hidden="true"
@@ -172,10 +159,10 @@ export function useCaseCopy(
   useCase: CollectionUseCase,
 ): { name: string; about: string } {
   switch (useCase) {
-    case "Team communication":
+    case "Team communication and meetings":
       return {
-        name: t("Team communication"),
-        about: t("What your team says in chat, searchable next to everything else."),
+        name: t("Team communication and meetings"),
+        about: t("What your team says in chat and in meetings, and who took which action."),
       };
     case "Version control":
       return {
@@ -184,11 +171,6 @@ export function useCaseCopy(
       };
     case "Issue tracking":
       return { name: t("Issue tracking"), about: t("Issues and bugs, from report to fix.") };
-    case "Meetings":
-      return {
-        name: t("Meetings"),
-        about: t("What was said in meetings, and who took which action."),
-      };
     case "Docs and notes":
       return {
         name: t("Docs and notes"),
@@ -221,7 +203,7 @@ export function useCaseCopy(
 
 /** Each use case's icon, drawn as strokes on a 24-unit grid. */
 const USE_CASE_ICONS: Record<CollectionUseCase, readonly string[]> = {
-  "Team communication": [
+  "Team communication and meetings": [
     "M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z",
     "M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1",
   ],
@@ -243,10 +225,6 @@ const USE_CASE_ICONS: Record<CollectionUseCase, readonly string[]> = {
     "M20.97 5c0 2.1-1.6 3.8-3.5 4",
     "M22 13h-4",
     "M17.2 17c2.1.1 3.8 1.9 3.8 4",
-  ],
-  Meetings: [
-    "m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5",
-    "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
   ],
   "Docs and notes": [
     "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
