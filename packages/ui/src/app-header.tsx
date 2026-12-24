@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { classes } from "./classes.js";
 
 export interface AppHeaderProps {
   home: ReactNode;
@@ -8,6 +9,11 @@ export interface AppHeaderProps {
   utilities?: ReactNode;
   menuLabel: string;
   navigationLabel: string;
+  /**
+   * Keeps the bar's contents as wide as a wide page, so they line up with the
+   * page below. Leave it off where a rail beside the page moves the page over.
+   */
+  contained?: boolean;
 }
 
 export function AppHeaderMobilePanel({
@@ -36,6 +42,7 @@ export function AppHeader({
   utilities,
   menuLabel,
   navigationLabel,
+  contained = false,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -58,7 +65,12 @@ export function AppHeader({
 
   return (
     <header className="h-14 border-b border-border bg-card">
-      <div className="flex h-full w-full items-center gap-6 px-6">
+      <div
+        className={classes(
+          "flex h-full w-full items-center gap-6 px-6",
+          contained && "mx-auto max-w-6xl",
+        )}
+      >
         <div className="m-0 flex min-w-0 items-center gap-3 leading-none">
           {home}
           {badges}

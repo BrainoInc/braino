@@ -41,6 +41,21 @@ describe("the shared Braino UI", () => {
     expect(markup).toContain('aria-expanded="false"');
   });
 
+  it("keeps the bar's contents as wide as a wide page only when asked", () => {
+    const bar = (contained: boolean) =>
+      renderToStaticMarkup(
+        <AppHeader
+          home={<a href="/">Home</a>}
+          menuLabel="Open navigation menu"
+          navigationLabel="Navigation"
+          contained={contained}
+        />,
+      );
+
+    expect(bar(true)).toContain("mx-auto max-w-6xl");
+    expect(bar(false)).not.toContain("max-w-6xl");
+  });
+
   it("owns the common brand, card, and page-width primitives", () => {
     const markup = renderToStaticMarkup(
       <PageMain>

@@ -18,6 +18,8 @@ interface SiteHeaderProps {
   origin?: string | undefined;
   initialized?: boolean;
   theme?: Theme;
+  /** Whether the agent rail sits beside the page, which moves the page over. */
+  rail?: boolean;
 }
 
 const navButtonClass =
@@ -33,11 +35,13 @@ export function SiteHeader({
   origin,
   initialized = true,
   theme = "auto",
+  rail = false,
 }: SiteHeaderProps) {
   const t = useT();
   const location = useLocation();
   return (
     <AppHeader
+      contained={!rail}
       home={
         <h1 className="m-0 leading-none">
           <NavLink
