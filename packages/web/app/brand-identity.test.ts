@@ -49,7 +49,7 @@ describe("Braino's public identity", () => {
     expect(read("packages/web/public/favicon.svg")).toContain('aria-label="Braino"');
     expect(read("packages/web/public/logotype.svg")).toContain('aria-label="Braino"');
     expect(read(".github/workflows/release.yml")).toContain(
-      'IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/braino"',
+      'scripts/release-images.sh "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"',
     );
     expect(read(".env.example")).toContain("ghcr.io/brainoinc/braino:latest");
     expect(read("docs/operations.md")).toContain("ghcr.io/brainoinc/braino");

@@ -599,7 +599,10 @@ describe("the supported self-hosted stack", () => {
     const workflow = readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8");
     const job = workflow.slice(workflow.indexOf("\n  npm:\n"));
 
-    expect(job).toContain("needs: [version, verify-and-publish]");
+    expect(job).toContain("needs: [version, publish]");
+    expect(job).toContain("github.event_name == 'push'");
+    expect(job).toContain("needs.publish.result == 'success'");
+    expect(job).toContain("needs.version.outputs.unreleased == 'false'");
     expect(job).toContain("id-token: write");
     expect(job).toContain('npm view "braino@$VERSION" version');
     expect(job).toContain('gh release download "$TAG"');
@@ -608,23 +611,92 @@ describe("the supported self-hosted stack", () => {
     expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
   });
 
-  it("publishes signed AMD64 and ARM64 images tagged with the release's version", () => {
+  it("builds six native images with isolated layer caches alongside verification", () => {
     const workflow = readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8");
-
-    expect(workflow).toContain("linux/amd64,linux/arm64");
-    expect(workflow).toContain(
-      "type=semver,pattern={{version}},value=${{ needs.version.outputs.tag }}",
-    );
-    expect(workflow).toContain("type=raw,value=latest");
+    const { jobs } = parse(workflow);
+    const build = jobs.build;
+    expect(build.needs).toBe("version");
+    expect(jobs.verify.needs).toBe("version");
+    expect(build.if).toBe(jobs.verify.if);
+    expect(jobs.conformance.needs).toBe("version");
+    expect(jobs.conformance.if).toBe(build.if);
+    expect(build.strategy.matrix.image).toEqual([
+      "braino",
+      "braino-codelinker",
+      "braino-plugin-host",
+    ]);
+    expect(build.strategy.matrix.arch).toEqual(["amd64", "arm64"]);
+    expect(build["runs-on"]).toContain("matrix.arch == 'arm64' && 'ubuntu-24.04-arm'");
+    expect(workflow).not.toContain("setup-qemu");
+    const step = build.steps.find((s: { uses?: string }) =>
+      s.uses?.startsWith("docker/build-push-action@"),
+    ).with;
+    expect(step.platforms).toBe("linux/${{ matrix.arch }}");
+    expect(step.provenance).toBe("mode=max");
+    expect(step.sbom).toBe(true);
+    expect(step.push).toBeFalsy();
+    expect(step.outputs).toMatch(/^type=oci,/);
+    expect(step["cache-to"]).toContain("mode=max");
+    for (const key of ["cache-from", "cache-to"]) {
+      expect(step[key]).toContain("scope=${{ matrix.image }}-${{ matrix.arch }}");
+    }
     expect(workflow).toContain("BRAINO_VERSION=${{ needs.version.outputs.tag }}");
-    expect(workflow).toContain("provenance: mode=max");
-    expect(workflow).toContain("sbom: true");
-    expect(workflow).toContain("cosign sign --yes");
-    expect(workflow).toContain("ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/braino-codelinker");
-    expect(workflow).toContain("ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/braino-plugin-host");
     expect(workflow).toContain("services/codelinker/Dockerfile");
     expect(workflow).toContain("services/plugin-host/Dockerfile");
-    expect(workflow.match(/cosign sign --yes/g)).toHaveLength(3);
+  });
+
+  it("gates publication on every build and check and rehearses the same images without write permissions", () => {
+    const workflow = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"));
+    const { publish, benchmark, verify, conformance, build } = workflow.jobs;
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(workflow.on).toHaveProperty("workflow_dispatch");
+    for (const job of [verify, conformance, build, benchmark]) {
+      expect(job.permissions).toBeUndefined();
+    }
+    expect(publish.needs).toEqual(["version", "verify", "conformance", "build"]);
+    expect(publish.if).toContain("github.event_name == 'push'");
+    expect(publish.if).toContain("github.ref == 'refs/heads/main'");
+    expect(benchmark.needs).toEqual(publish.needs);
+    expect(benchmark.if).toContain("github.event_name != 'push'");
+    expect(verify.steps).toContainEqual({ run: "pnpm run audit" });
+    expect(verify.steps).toContainEqual({ run: "pnpm verify" });
+    expect(JSON.stringify(benchmark.steps)).not.toMatch(/ghcr.io|cosign sign|gh release create/);
+    expect(JSON.stringify(benchmark.steps)).toContain("localhost:5000");
+    for (const job of [benchmark, publish]) {
+      expect(JSON.stringify(job.steps)).toContain("scripts/release-images.sh");
+    }
+    const steps = JSON.stringify(publish.steps);
+    expect(steps).toContain("cosign sign --yes");
+    expect(steps.indexOf("cosign sign")).toBeGreaterThan(
+      steps.indexOf("scripts/release-images.sh"),
+    );
+    expect(steps.indexOf("gh release create")).toBeGreaterThan(steps.indexOf("cosign sign"));
+  });
+
+  it("rejects incomplete image indexes before signing and preserves the four supported tags", () => {
+    const script = readFileSync(resolve(root, "scripts/release-images.sh"), "utf8");
+    expect(script).toContain("braino braino-codelinker braino-plugin-host");
+    expect(script).toContain("amd64 arm64");
+    expect(script).toContain("--all --preserve-digests");
+    expect(script).toContain("vnd.docker.reference.digest");
+    expect(script).toContain("vnd.docker.reference.type");
+    for (const tag of ["$TAG", "$version", "${version%.*}", "latest"]) {
+      expect(script).toContain(`"$image:${tag}"`);
+    }
+  });
+
+  it("reuses dependencies across version bumps without changing the shipped version", () => {
+    const app = readFileSync(resolve(root, "Dockerfile"), "utf8");
+    expect(app).toContain("pnpm fetch");
+    expect(app.indexOf("pnpm fetch")).toBeLessThan(app.indexOf("COPY package.json"));
+    expect(app).toContain("CARGO_TARGET_DIR=");
+    for (const service of ["codelinker", "plugin-host"]) {
+      const dockerfile = readFileSync(resolve(root, `services/${service}/Dockerfile`), "utf8");
+      expect(dockerfile).toContain("COPY --from=recipe");
+      expect(dockerfile.lastIndexOf("cargo build --locked --release")).toBeGreaterThan(
+        dockerfile.indexOf(`COPY services/${service}/src`),
+      );
+    }
   });
 
   it("tests the separately versioned Rust services in the required CI gate", () => {
@@ -753,9 +825,8 @@ describe("the supported self-hosted stack", () => {
     expect(script).toContain("./braino backup");
     expect(script).toContain("./braino restore");
     expect(script).toContain("600");
-    expect(workflow.indexOf("pnpm conformance")).toBeGreaterThan(0);
-    expect(workflow.indexOf("pnpm conformance")).toBeLessThan(
-      workflow.indexOf("docker/build-push-action"),
-    );
+    const { conformance, publish } = parse(workflow).jobs;
+    expect(conformance.steps).toContainEqual({ run: "pnpm conformance" });
+    expect(publish.needs).toContain("conformance");
   });
 });

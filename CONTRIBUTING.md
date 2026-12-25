@@ -10,6 +10,16 @@ to `main` publishes `v<version>`: the release workflow verifies that commit,
 publishes its packages and signed images, and creates the tag. Don't push tags
 by hand.
 
+To benchmark the release without changing any public tag, run
+`gh workflow run release.yml --ref main`. Pull requests that change the release
+workflow or image assembly script run the same rehearsal. The six native Linux
+builds run alongside verification. After both pass, the rehearsal assembles
+the images in a temporary registry and checks both architectures and their
+attestations. Only a version bump on main can publish the images and release.
+Compare elapsed times on the same ref to measure the effect of warm caches.
+The rehearsal excludes signing, public registry transfers, GitHub and npm
+publication.
+
 Run the focused tests for the code you change during development. The canonical
 repository gate is:
 

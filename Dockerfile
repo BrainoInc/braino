@@ -16,28 +16,11 @@ COPY plugins/github plugins/github
 COPY plugins/resend plugins/resend
 COPY plugins/smtp plugins/smtp
 COPY plugins/voyage-embedding plugins/voyage-embedding
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/anthropic-chat/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/ollama-chat/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/ollama-embedding/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/openai-chat/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/openai-embedding/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/slack/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/whatsapp/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/github/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/resend/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/smtp/Cargo.toml
-RUN cargo build --locked --release --target wasm32-wasip2 \
-  --manifest-path plugins/voyage-embedding/Cargo.toml
+# One target directory lets the plugins share their compiled Rust dependencies.
+ENV CARGO_TARGET_DIR=/target
+RUN set -eu; for manifest in plugins/*/Cargo.toml; do \
+    cargo build --locked --release --target wasm32-wasip2 --manifest-path "$manifest"; \
+  done
 
 FROM node:22-bookworm-slim AS build
 
@@ -46,7 +29,10 @@ ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable && corepack prepare pnpm@10.33.2 --activate
 
 WORKDIR /source
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+# A version bump changes every package manifest but leaves the lockfile intact.
+COPY pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN pnpm fetch
+COPY package.json ./
 COPY packages/cli/package.json packages/cli/package.json
 COPY packages/connector-plugins/package.json packages/connector-plugins/package.json
 COPY packages/db/package.json packages/db/package.json
@@ -56,7 +42,7 @@ COPY packages/plugin-runtime/package.json packages/plugin-runtime/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY packages/web/package.json packages/web/package.json
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --offline --frozen-lockfile
 
 COPY . .
 ARG BRAINO_VERSION=local
@@ -75,67 +61,67 @@ WORKDIR /app
 COPY --from=build --chown=node:node /opt/braino ./
 COPY --from=build --chown=node:node /source/runtime ./runtime
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/anthropic-chat/target/wasm32-wasip2/release/braino_anthropic_chat.wasm \
+  /target/wasm32-wasip2/release/braino_anthropic_chat.wasm \
   /app/plugins/braino_anthropic_chat.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/anthropic-chat/manifest.json \
   /app/plugins/braino_anthropic_chat.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/ollama-chat/target/wasm32-wasip2/release/braino_ollama_chat.wasm \
+  /target/wasm32-wasip2/release/braino_ollama_chat.wasm \
   /app/plugins/braino_ollama_chat.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/ollama-chat/manifest.json \
   /app/plugins/braino_ollama_chat.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/ollama-embedding/target/wasm32-wasip2/release/braino_ollama_embedding.wasm \
+  /target/wasm32-wasip2/release/braino_ollama_embedding.wasm \
   /app/plugins/braino_ollama_embedding.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/ollama-embedding/manifest.json \
   /app/plugins/braino_ollama_embedding.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/openai-chat/target/wasm32-wasip2/release/braino_openai_chat.wasm \
+  /target/wasm32-wasip2/release/braino_openai_chat.wasm \
   /app/plugins/braino_openai_chat.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/openai-chat/manifest.json \
   /app/plugins/braino_openai_chat.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/openai-embedding/target/wasm32-wasip2/release/braino_openai_embedding.wasm \
+  /target/wasm32-wasip2/release/braino_openai_embedding.wasm \
   /app/plugins/braino_openai_embedding.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/openai-embedding/manifest.json \
   /app/plugins/braino_openai_embedding.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/slack/target/wasm32-wasip2/release/braino_slack.wasm \
+  /target/wasm32-wasip2/release/braino_slack.wasm \
   /app/plugins/braino_slack.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/slack/manifest.json \
   /app/plugins/braino_slack.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/whatsapp/target/wasm32-wasip2/release/braino_whatsapp.wasm \
+  /target/wasm32-wasip2/release/braino_whatsapp.wasm \
   /app/plugins/braino_whatsapp.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/whatsapp/manifest.json \
   /app/plugins/braino_whatsapp.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/github/target/wasm32-wasip2/release/braino_github.wasm \
+  /target/wasm32-wasip2/release/braino_github.wasm \
   /app/plugins/braino_github.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/github/manifest.json \
   /app/plugins/braino_github.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/resend/target/wasm32-wasip2/release/braino_resend.wasm \
+  /target/wasm32-wasip2/release/braino_resend.wasm \
   /app/plugins/braino_resend.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/resend/manifest.json \
   /app/plugins/braino_resend.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/smtp/target/wasm32-wasip2/release/braino_smtp.wasm \
+  /target/wasm32-wasip2/release/braino_smtp.wasm \
   /app/plugins/braino_smtp.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/smtp/manifest.json \
   /app/plugins/braino_smtp.manifest.json
 COPY --from=plugin-build --chown=node:node \
-  /source/plugins/voyage-embedding/target/wasm32-wasip2/release/braino_voyage_embedding.wasm \
+  /target/wasm32-wasip2/release/braino_voyage_embedding.wasm \
   /app/plugins/braino_voyage_embedding.wasm
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/voyage-embedding/manifest.json \
