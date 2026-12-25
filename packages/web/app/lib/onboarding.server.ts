@@ -263,6 +263,7 @@ export async function choices(owner: Owner) {
   const open = await withClient((c) => available(c, owner.workspace.id, releases));
   return {
     marketplaceUnavailable,
+    included: releases.filter((r) => !open.includes(r)).map((r) => r.collection.name),
     collections: open.map((r) => catalogCollection(r.collection, r.listing)),
   };
 }

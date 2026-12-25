@@ -285,8 +285,6 @@ function Strokes({ paths, className }: { paths: readonly string[]; className: st
   );
 }
 
-const SEARCH_ICON = ["M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0", "m21 21-4.3-4.3"];
-
 /** A use case's icon, name and what it keeps; `children` sit at its end. */
 export function UseCaseHeading({
   useCase,
@@ -340,79 +338,26 @@ export function byUseCase<C extends { useCase: CollectionUseCase }>(
   })).filter((group) => group.collections.length > 0);
 }
 
-/** How many of a use case's collections show before someone searches it. */
-const FIRST = 3;
-
-/**
- * One use case: its heading, its first collections, and Search more, which
- * finds the rest of its collections in place. `keep` are ids that stay shown
- * however the search goes, such as those someone has checked.
- */
+/** Every row in a use case is visible without opening a second search. */
 export function UseCaseSection({
   useCase,
   collections,
-  keep = [],
   aside,
   row,
 }: {
   useCase: CollectionUseCase;
   collections: readonly CatalogCollection[];
-  keep?: readonly string[];
   aside?: ReactNode;
   row: (collection: CatalogCollection) => ReactNode;
 }) {
-  const t = useT();
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const words = query.trim();
-  const first = collections.slice(0, FIRST).map((c) => c.id);
-  const found = (c: CatalogCollection) => searching && words !== "" && matches(c, words, t);
-  const shown = collections.filter((c) => first.includes(c.id) || keep.includes(c.id) || found(c));
-  const hidden = collections.length - shown.length;
-  const { name } = useCaseCopy(t, useCase);
   return (
     <div className="space-y-1">
       <UseCaseHeading useCase={useCase}>{aside}</UseCaseHeading>
-      <ul className="divide-y divide-border ps-12">
-        {shown.map((collection) => (
+      <ul className="divide-y divide-border sm:ps-12">
+        {collections.map((collection) => (
           <li key={collection.id}>{row(collection)}</li>
         ))}
       </ul>
-      <div className="ps-12 py-1">
-        {searching ? (
-          <label className="neu-well flex items-center gap-2 rounded-md px-2.5 py-1.5">
-            <Strokes paths={SEARCH_ICON} className="size-3.5 text-muted-foreground" />
-            <span className="sr-only">{t("Search {useCase}", { useCase: name })}</span>
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.preventDefault();
-                if (event.key === "Escape") setSearching(false);
-              }}
-              placeholder={t("Another app for {useCase}", { useCase: name })}
-              // biome-ignore lint/a11y/noAutofocus: it opens because Search more was pressed
-              autoFocus
-              className="flex-1 border-0 bg-transparent text-xs text-foreground shadow-none outline-none"
-            />
-            {words && !collections.some((c) => !first.includes(c.id) && found(c)) ? (
-              <span className="text-[11px] text-muted-foreground">{t("Nothing else yet")}</span>
-            ) : null}
-          </label>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setSearching(true)}
-            className="inline-flex items-center gap-1.5 rounded-md py-1 text-xs text-primary"
-          >
-            <Strokes paths={SEARCH_ICON} className="size-3.5" />
-            {hidden > 0
-              ? t("{count, plural, other {Search # more}}", { count: hidden })
-              : t("Search more")}
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -431,13 +376,13 @@ export function CollectionRow({
   collection: CatalogCollection;
   href?: string;
   LinkComponent?: LinkComponent;
-  choose?: { checked: boolean; onChange: () => void };
+  choose?: { checked: boolean; recommended?: boolean; onChange: () => void };
 }) {
   const t = useT();
   const name = <span className="text-sm font-semibold">{collection.name}</span>;
   const about = (
     <>
-      <span className="block truncate text-xs text-foreground/80">{collection.description}</span>
+      <span className="line-clamp-2 text-xs text-foreground/80">{collection.description}</span>
       <SourceLine collection={collection} />
     </>
   );
@@ -471,6 +416,9 @@ export function CollectionRow({
             name
           )}
           <SupportBadge support={collection.support} />
+          {choose.recommended ? (
+            <span className="text-[11px] font-medium text-primary">{t("Recommended")}</span>
+          ) : null}
         </span>
         {about}
       </span>
@@ -480,7 +428,7 @@ export function CollectionRow({
         value={collection.id}
         checked={choose.checked}
         onChange={choose.onChange}
-        className="size-4 accent-[var(--primary)]"
+        className="size-4 shrink-0 accent-[var(--primary)]"
         aria-label={t("Select {collection}", { collection: collection.name })}
       />
     </label>
@@ -489,8 +437,7 @@ export function CollectionRow({
 
 /**
  * Every collection a workspace can add, Braino's own and the marketplace's,
- * under what it's for. The search finds one across every use case; each use
- * case's Search more finds the rest of its own. With `onSelectedChange`,
+ * under what it's for. Search spans all use cases. With `onSelectedChange`,
  * people pick several and the host's form adds them; without, each row opens
  * its collection's page.
  */
@@ -535,9 +482,6 @@ export function CollectionCatalog({
               <UseCaseSection
                 useCase={useCase}
                 collections={inUseCase}
-                // A search across every use case shows every match; what's
-                // picked stays in view.
-                keep={words ? inUseCase.map((c) => c.id) : selected}
                 row={(collection) => (
                   <CollectionRow
                     collection={collection}
