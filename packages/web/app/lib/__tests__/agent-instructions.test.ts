@@ -21,6 +21,22 @@ function position(needle: string): number {
   return at;
 }
 
+it("elicits a personal workflow without seeding a particular job or tool", () => {
+  const message = setupSummaryMessage("acme");
+  expect(message).toContain("what you already know about this person");
+  expect(message).toContain("Name the tools they actually use");
+  expect(message).toContain("what they do with each");
+  expect(message).toContain("what they want to remember");
+  expect(message).toContain("ask one focused question");
+  expect(message).toContain("If a tool or its use is unknown");
+  expect(message).toContain("Use the person’s language throughout");
+  expect(message).toContain("If they use no tools");
+  expect(message).toContain("Never guess");
+  expect(message).toContain("500 characters");
+  expect(message).toContain("Never put the draft in a brief or log");
+  expect(message).not.toMatch(/Slack|GitHub|Codex|Notion|pull requests/i);
+});
+
 it("asks for explicit approval of the exact setup text and provides a paste fallback", () => {
   const message = setupSummaryMessage("acme");
   expect(message).toContain("Leave out people’s names, secrets, private details and excerpts");

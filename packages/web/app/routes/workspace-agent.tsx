@@ -75,6 +75,7 @@ import {
 import { CopyButton } from "~/components/agent-instructions-block";
 import {
   MCP_PATH,
+  PRIVATE_SUMMARY_MESSAGE,
   customInstructions,
   setupMessage,
   setupSummaryMessage,
@@ -130,24 +131,29 @@ export async function loader({
       ] as const,
   );
   const settingUp = progress?.step === "connect";
-  const setup = setupMessage(workspace.handle, chats);
+  const summary = settingUp
+    ? setupSummaryMessage(workspace.handle)
+    : progress?.agent?.joinedAs === "invitee"
+      ? PRIVATE_SUMMARY_MESSAGE
+      : null;
+  const setup = progress?.reader ? null : setupMessage(workspace.handle, chats);
   return {
     handle: workspace.handle,
     team: !personal,
     view: progress?.agent,
     settingUp,
+    summary,
     run: (RUNS.find((r) => r === run) ?? null) as Run | null,
     host,
     mcp: `${host}${MCP_PATH}`,
     // What an app, which runs no hook, keeps in its custom instructions.
     instructions: customInstructions(host, workspace.handle),
     // What a personal assistant is sent to set itself up.
-    setup:
-      settingUp && run === "personal"
-        ? `${setup}\n\n${setupSummaryMessage(workspace.handle)}`
-        : setup,
+    setup: [setup, run === "personal" ? summary : null].filter(Boolean).join("\n\n"),
     // The same message for a local or cloud agent, which has Braino as tools.
-    agentSetup: setupMessage(workspace.handle, chats, "tools"),
+    // A reader's agent can't write the Log it asks for, so a reader gets none.
+    agentSetup: progress?.reader ? null : setupMessage(workspace.handle, chats, "tools"),
+    reader: progress?.reader,
     agents: connected.agents,
     computers: connected.computers,
     hooks: connected.hooks.map((hook) => ({
@@ -201,7 +207,7 @@ export function meta({
 }
 
 export default function ConnectAgents() {
-  const { handle, run, view, settingUp, team } = useLoaderData<typeof loader>();
+  const { handle, run, view, settingUp, team, summary } = useLoaderData<typeof loader>();
   const t = useT();
   const hrefFor = useRunHref();
   const title: Record<Run, string> = {
@@ -277,12 +283,12 @@ export default function ConnectAgents() {
               {run === "local" ? <Local /> : run === "cloud" ? <CloudSetup /> : <Personal />}
             </CardContent>
           </Card>
-          {settingUp && run !== "personal" ? (
+          {summary && run !== "personal" ? (
             <Card>
               <CardContent className="space-y-3 pt-5">
                 <h2 className="text-base font-semibold">{t("Ask your agent for a summary")}</h2>
                 <SummaryNotice />
-                <Code text={setupSummaryMessage(handle)} prose />
+                <Code text={summary} prose />
               </CardContent>
             </Card>
           ) : null}
@@ -320,12 +326,17 @@ function useRunHref() {
 }
 
 function SummaryNotice() {
+  const { settingUp } = useLoaderData<typeof loader>();
   const t = useT();
   return (
     <p className="text-sm">
-      {t(
-        "Send this message once connected. Review the summary before your agent shares it with Braino.",
-      )}
+      {settingUp
+        ? t(
+            "Send this message if your agent hasn’t offered a summary yet. Review the draft before sharing it with Braino.",
+          )
+        : t(
+            "Ask your agent for a private summary of how you use your tools. Keep it in your chat.",
+          )}
     </p>
   );
 }
@@ -392,6 +403,7 @@ function Local() {
 function SetupMessage({ title }: { title?: string }) {
   const { agentSetup } = useLoaderData<typeof loader>();
   const t = useT();
+  if (!agentSetup) return null;
   return (
     <div className="space-y-2">
       {title ? <h3 className="text-sm font-semibold">{title}</h3> : null}
@@ -584,7 +596,7 @@ function InYourAgent() {
  * rules to brief first and record each chat. The message is the same for every assistant.
  */
 function Personal() {
-  const { mcp, instructions, setup, settingUp } = useLoaderData<typeof loader>();
+  const { mcp, instructions, setup, summary, reader } = useLoaderData<typeof loader>();
   const t = useT();
   const assistants: {
     id: string;
@@ -687,32 +699,38 @@ function Personal() {
               </>
             )}
             <p className="text-[11px] text-muted-foreground">{assistant.how}</p>
-            {assistant.keep ? (
+            {assistant.keep && !reader ? (
               <>
                 <p className="text-[11px] text-muted-foreground">{assistant.keep}</p>
                 <Code text={instructions} prose />
               </>
             ) : null}
-            <p className="text-[11px] text-muted-foreground">
-              {t(
-                "Let Braino's tools run without asking, in {agent}'s settings for Braino, or it stops to ask each time it writes.",
-                { agent: assistant.name },
-              )}
-            </p>
+            {!reader ? (
+              <p className="text-[11px] text-muted-foreground">
+                {t(
+                  "Let Braino's tools run without asking, in {agent}'s settings for Braino, or it stops to ask each time it writes.",
+                  { agent: assistant.name },
+                )}
+              </p>
+            ) : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">{t("Pick the assistant you use.")}</p>
         )}
       </Step>
-      <Step n={2} title={t("Send it this message")}>
-        {settingUp ? <SummaryNotice /> : null}
-        <Code text={setup} prose />
-        <p className="text-[11px] text-muted-foreground">
-          {t(
-            "It writes a test Log now, checks Braino before replying about your work, and records each chat's outcome and decisions, in its own words. Your conversations stay with your assistant.",
-          )}
-        </p>
-      </Step>
+      {setup ? (
+        <Step n={2} title={t("Send it this message")}>
+          {summary ? <SummaryNotice /> : null}
+          <Code text={setup} prose />
+          {!reader ? (
+            <p className="text-[11px] text-muted-foreground">
+              {t(
+                "It writes a test Log now, checks Braino before replying about your work, and records each chat's outcome and decisions, in its own words. Your conversations stay with your assistant.",
+              )}
+            </p>
+          ) : null}
+        </Step>
+      ) : null}
     </ol>
   );
 }
@@ -746,7 +764,7 @@ type CloudAgent = "Copilot" | "Codex" | "Cursor";
  * can't sign in in a browser gets a key, which acts as the person who made it.
  */
 function CloudSetup() {
-  const { handle } = useLoaderData<typeof loader>();
+  const { handle, agentSetup } = useLoaderData<typeof loader>();
   const t = useT();
   const agents: { logo: LogoId; name: string; how: string; key?: CloudAgent }[] = [
     {
@@ -810,9 +828,11 @@ function CloudSetup() {
           ))}
         </ul>
       </Step>
-      <Step n={3} title={t("Send each agent this message")}>
-        <SetupMessage />
-      </Step>
+      {agentSetup ? (
+        <Step n={3} title={t("Send each agent this message")}>
+          <SetupMessage />
+        </Step>
+      ) : null}
     </ol>
   );
 }

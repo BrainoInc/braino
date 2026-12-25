@@ -34,6 +34,17 @@ describe("stateless MCP protocol", () => {
       }
     ).result.tools;
     expect(tools.map((tool) => tool.name)).toEqual(MCP_TOOL_NAMES);
+    expect(tools.find((tool) => tool.name === "braino_propose_setup")).toMatchObject({
+      description: expect.stringContaining("Send only the exact text they approve"),
+      inputSchema: {
+        properties: {
+          summary: {
+            maxLength: 500,
+            description: expect.stringContaining("what they do with each"),
+          },
+        },
+      },
+    });
     for (const name of ["braino_capture", "braino_changeset"]) {
       expect(tools.find((tool) => tool.name === name)).toMatchObject({
         description: expect.stringContaining("categories"),
