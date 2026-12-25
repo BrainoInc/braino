@@ -618,6 +618,8 @@ describe("the supported self-hosted stack", () => {
     expect(build.needs).toBe("version");
     expect(jobs.verify.needs).toBe("version");
     expect(build.if).toBe(jobs.verify.if);
+    expect(jobs.conformance.needs).toBe("version");
+    expect(jobs.conformance.if).toBe(build.if);
     expect(build.strategy.matrix.image).toEqual([
       "braino",
       "braino-codelinker",
@@ -645,18 +647,19 @@ describe("the supported self-hosted stack", () => {
 
   it("gates publication on every build and check and rehearses the same images without write permissions", () => {
     const workflow = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"));
-    const { publish, benchmark, verify, build } = workflow.jobs;
+    const { publish, benchmark, verify, conformance, build } = workflow.jobs;
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.on).toHaveProperty("workflow_dispatch");
-    for (const job of [verify, build, benchmark]) {
+    for (const job of [verify, conformance, build, benchmark]) {
       expect(job.permissions).toBeUndefined();
     }
-    expect(publish.needs).toEqual(["version", "verify", "build"]);
+    expect(publish.needs).toEqual(["version", "verify", "conformance", "build"]);
     expect(publish.if).toContain("github.event_name == 'push'");
     expect(publish.if).toContain("github.ref == 'refs/heads/main'");
     expect(benchmark.needs).toEqual(publish.needs);
     expect(benchmark.if).toContain("github.event_name != 'push'");
-    expect(JSON.stringify(verify.steps)).toContain("pnpm conformance");
+    expect(verify.steps).toContainEqual({ run: "pnpm run audit" });
+    expect(verify.steps).toContainEqual({ run: "pnpm verify" });
     expect(JSON.stringify(benchmark.steps)).not.toMatch(/ghcr.io|cosign sign|gh release create/);
     expect(JSON.stringify(benchmark.steps)).toContain("localhost:5000");
     for (const job of [benchmark, publish]) {
@@ -822,8 +825,8 @@ describe("the supported self-hosted stack", () => {
     expect(script).toContain("./braino backup");
     expect(script).toContain("./braino restore");
     expect(script).toContain("600");
-    const { verify, publish } = parse(workflow).jobs;
-    expect(verify.steps).toContainEqual({ run: "pnpm conformance" });
-    expect(publish.needs).toContain("verify");
+    const { conformance, publish } = parse(workflow).jobs;
+    expect(conformance.steps).toContainEqual({ run: "pnpm conformance" });
+    expect(publish.needs).toContain("conformance");
   });
 });
