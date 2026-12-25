@@ -1,4 +1,4 @@
-import { recordQueryEvent, withClient, withTransaction } from "@braino/db";
+import { type PoolClient, recordQueryEvent, withClient, withTransaction } from "@braino/db";
 import {
   DEFAULT_COLLECTION_TEMPLATES,
   MCP_OAUTH_SCOPE,
@@ -14,8 +14,13 @@ import {
 } from "@braino/host";
 import { DECISION_CATEGORY_GUIDANCE, NODE_CATALOG } from "@braino/shared";
 
-import { SETUP_SUMMARY_LIMIT } from "./agent-runs";
-import { proposeSetup } from "./onboarding.server";
+import {
+  PRIVATE_SUMMARY_MESSAGE,
+  SETUP_SUMMARY_GUIDANCE,
+  SETUP_SUMMARY_LIMIT,
+  setupSummaryMessage,
+} from "./agent-instructions";
+import { pendingSetup, proposeSetup } from "./onboarding.server";
 
 type RpcId = string | number | null;
 
@@ -67,12 +72,17 @@ const TOOLS = [
     name: "braino_propose_setup",
     ...additive("Suggest a workspace setup"),
     description:
-      "Only during the owner's requested setup. First show them a short, non-sensitive summary of their usual work and tools. Send only the exact text they approve. They review it in Braino before choosing collections. Never send chat history, credentials or private examples.",
+      "Only during the owner's requested setup. First show them how they use their tools in everyday tasks. Wait for explicit approval. Send only the exact text they approve. They review it in Braino before choosing collections. Never send chat history, credentials or private examples.",
     inputSchema: {
       type: "object",
       properties: {
         workspace: { type: "string" },
-        summary: { type: "string", minLength: 1, maxLength: SETUP_SUMMARY_LIMIT },
+        summary: {
+          type: "string",
+          description: SETUP_SUMMARY_GUIDANCE,
+          minLength: 1,
+          maxLength: SETUP_SUMMARY_LIMIT,
+        },
       },
       required: ["workspace", "summary"],
       additionalProperties: false,
@@ -678,6 +688,22 @@ async function callTool(requested: string, rawArguments: unknown, principal: Mcp
   throw new Error(`Unknown tool: ${requested}`);
 }
 
+async function connectionSummary(client: PoolClient, principal: McpPrincipal) {
+  const { workspaceId, userId } = principal;
+  if (principal.role === "owner") {
+    const pending = await pendingSetup(client, workspaceId, userId);
+    if (pending) return setupSummaryMessage(pending.handle);
+  }
+  // Readers finish onboarding when they sign in. Offer the private request
+  // on that first connection, before the setup page disappears.
+  if (!principal.firstConnection) return null;
+  const invited = await client.query(
+    `SELECT 1 FROM workspace_onboarding WHERE workspace_id=$1 AND user_id=$2 AND joined_as='invitee'`,
+    [workspaceId, userId],
+  );
+  return invited.rows.length ? PRIVATE_SUMMARY_MESSAGE : null;
+}
+
 /** What the request around a message says: how to ask for sign-in, this instance's origin, and the hook's agent. */
 export interface McpRequestContext {
   challenge?: string;
@@ -704,16 +730,25 @@ export async function handleMcpMessage(
   if (message.id === undefined) return null;
   if (message.method === "initialize") {
     const params = object(message.params ?? {});
-    // An agent the Braino hook hasn't briefed lately is asked to tell its person.
-    const note =
+    // Clients that honor server instructions can offer the draft as soon as
+    // the person connects. The copyable message also works in other clients.
+    const instructions =
       principal && origin
-        ? await withClient((client) =>
-            unbriefedHookNote(client, {
+        ? await withClient(async (client) => {
+            const note = await unbriefedHookNote(client, {
               userId: principal.userId,
               clientName: principal.label ?? "",
               origin,
-            }),
-          ).catch(() => null)
+            });
+            const summary = await connectionSummary(client, principal);
+            if (!summary) return note;
+            return [
+              `Only in the user's interactive Braino setup conversation, start by drafting the summary or asking for missing context. Skip it for unrelated work, unattended tasks or a request already handled.\n${summary}`,
+              note,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+          }).catch(() => null)
         : null;
     return {
       jsonrpc: "2.0",
@@ -723,7 +758,7 @@ export async function handleMcpMessage(
           typeof params.protocolVersion === "string" ? params.protocolVersion : "2025-03-26",
         capabilities: { tools: {} },
         serverInfo: { name: "Braino", version: process.env.BRAINO_VERSION ?? "local" },
-        ...(note ? { instructions: note } : {}),
+        ...(instructions ? { instructions } : {}),
       },
     };
   }

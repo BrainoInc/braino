@@ -89,6 +89,54 @@ describe("Connect your agents", () => {
     expect(page.setup).toContain('braino_propose_setup with workspace "acme"');
   });
 
+  it.each(["local", "cloud", "personal"])(
+    "asks for the same tool details with %s agents",
+    async (run) => {
+      await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
+        ownerId,
+      ]);
+      await db.query("UPDATE users SET data=$1", [
+        JSON.stringify({ collectionSetup: { step: "connect", personal: false, run } }),
+      ]);
+      const page = await loader({
+        request: request(`/workspaces/acme/agent?run=${run}`),
+        params: { workspaceHandle: "acme" },
+      });
+      const prompt = run === "personal" ? page.setup : page.summary;
+      expect(prompt).toContain("what they do with each");
+      expect(prompt).toContain("wait for my explicit approval");
+      expect(prompt).toContain("braino_propose_setup");
+    },
+  );
+
+  it.each(["reader", "writer"])(
+    "keeps an invited %s's workflow in their own chat",
+    async (role) => {
+      await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
+        ownerId,
+      ]);
+      await db.query("UPDATE workspace_users SET role=$1", [role]);
+      await db.exec(`INSERT INTO workspace_onboarding(workspace_id,user_id,joined_as)
+      SELECT workspace_id,user_id,'invitee' FROM workspace_users`);
+      const connect = (run: string) =>
+        loader({
+          request: request(`/workspaces/acme/agent?run=${run}`),
+          params: { workspaceHandle: "acme" },
+        });
+      for (const run of ["local", "cloud", "personal"]) {
+        const page = await connect(run);
+        expect(page.settingUp).toBe(false);
+        const prompt = run === "personal" ? page.setup : page.summary;
+        expect(prompt).toContain("what they do with each");
+        expect(prompt).toContain("Keep the summary in this chat");
+        if (role === "reader") expect(prompt).not.toContain("write a Log");
+        expect(prompt).not.toContain("braino_propose_setup");
+      }
+      await db.query("DELETE FROM workspace_onboarding");
+      expect((await connect("local")).summary).toBeNull();
+    },
+  );
+
   it("shows the agents the hook briefs, and makes a cloud agent's key", async () => {
     await recordHookBriefing(db as unknown as PoolClient, { userId: ownerId, agent: "codex" });
     const page = await loader({

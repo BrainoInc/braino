@@ -27,6 +27,7 @@ it("keeps setup aligned with the wide page on each step", () => {
       if (step === "agent") {
         expect(html).toContain("Connect your agent");
         expect(html).toContain("Set up manually");
+        expect(html).toContain("which tools you use and how you use them");
         for (const run of ["local", "cloud", "personal", "manual"])
           expect(html).toContain(`value="${run}"`);
       }

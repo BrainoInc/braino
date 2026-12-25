@@ -1,7 +1,7 @@
 // Exercise first run against Postgres, with only the remote catalog, mail and models offline.
 import type { PoolClient } from "@braino/db";
 import { installTestDatabaseClient } from "@braino/db/test-support";
-import { initializeSingleWorkspace, isPersonalWorkspace } from "@braino/host";
+import { createMcpToken, initializeSingleWorkspace, isPersonalWorkspace } from "@braino/host";
 import type { PGlite } from "@electric-sql/pglite";
 import { RouterContextProvider, createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { loader as home } from "./_index";
 import { loader as addCollection } from "./collections.add";
 import { action as sourceAction } from "./integrations";
 import { loader as finishOAuth } from "./integrations.oauth";
+import { action as mcp } from "./mcp";
 import { action, loader } from "./onboarding";
 import { middleware } from "./workspace-pages";
 const mocks = vi.hoisted(() => ({ ready: true, complete: vi.fn(), email: vi.fn(), send: vi.fn() }));
@@ -145,6 +146,34 @@ async function propose(summary: unknown, workspace = "acme", userId = ownerId) {
   return (response as { result: { isError?: boolean; structuredContent?: unknown } }).result;
 }
 describe("collection onboarding", () => {
+  it("offers the draft at agent connection only while this owner is waiting for one", async () => {
+    const workspace = await workspaceId();
+    const instructions = async (userId = ownerId) => {
+      const response = await handleMcpMessage(
+        { jsonrpc: "2.0", id: 1, method: "initialize" },
+        { userId, workspaceId: workspace, role: "owner", label: "Codex" },
+        { origin },
+      );
+      return (response as { result: { instructions?: string } }).result.instructions ?? "";
+    };
+    expect(await instructions()).not.toContain("braino_propose_setup");
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    const pending = await instructions();
+    expect(pending).toContain("start by drafting the summary");
+    expect(pending).toContain("Skip it for unrelated work");
+    expect(pending).toContain("what they do with each");
+    expect(pending).toContain('braino_propose_setup with workspace "acme"');
+    expect(pending).toContain("explicit approval");
+    expect(pending).toContain("hook hasn't briefed");
+    expect(await instructions("someone-else")).not.toContain("braino_propose_setup");
+    expect((await propose("I plan lessons in Notion.")).isError).toBeUndefined();
+    const done = await instructions();
+    expect(done).not.toContain("braino_propose_setup");
+    expect(done).not.toContain("Notion");
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
   it("lets the original owner review an agent draft before a single recommendation and explicit selection", async () => {
     expect(await visit()).toMatchObject({ step: "agent", personal: null });
     expect((await propose("Before opting in")).isError).toBe(true);
@@ -376,6 +405,43 @@ describe("collection onboarding", () => {
     expect(await enter()).toMatchObject({ screen: "dashboard" });
     expect(await navigate("/search")).toMatchObject({ onboarding: false });
   });
+  it.each(["reader", "writer"])(
+    "offers an invited %s a private draft on first MCP sign-in only",
+    async (role) => {
+      await db.query("UPDATE workspace_users SET role=$1", [role]);
+      await db.query(`INSERT INTO workspace_onboarding (workspace_id,user_id,joined_as)
+       SELECT workspace_id,user_id,'invitee' FROM workspace_users`);
+      const workspace = await workspaceId();
+      const token = () =>
+        createMcpToken(db as unknown as PoolClient, {
+          workspaceId: workspace,
+          userId: ownerId,
+          label: "Assistant",
+        });
+      const initialize = async ({ accessToken }: { accessToken: string }) => {
+        const response = await mcp({
+          request: new Request(`${origin}/mcp`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+          }),
+        });
+        return (await response.json()).result.instructions ?? "";
+      };
+      const connection = await token();
+      const first = await initialize(connection);
+      expect(first).toContain("what they do with each");
+      expect(first).toContain("Keep the summary in this chat");
+      expect(first).not.toContain("braino_propose_setup");
+      expect(await initialize(connection)).not.toContain("Keep the summary in this chat");
+      expect(await initialize(await token())).not.toContain("Keep the summary in this chat");
+      expect(mocks.complete).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps a reader on agent setup until connected without requiring a write", async () => {
     await db.query("UPDATE workspace_users SET role='reader'");
     await db.query(`INSERT INTO workspace_onboarding (workspace_id,user_id,joined_as)

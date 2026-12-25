@@ -1,4 +1,3 @@
-import { SETUP_SUMMARY_LIMIT } from "./agent-runs";
 // The instructions a person gives their agent to use Braino. The person
 // connects Braino to the agent first (Alexander, 2026-10-09; Mutay,
 // 2026-12-03: on the workspace's agents page, which /agents/connect leads
@@ -253,7 +252,18 @@ export function customInstructions(baseUrl: string, workspaceHandle?: string): s
 - If Braino doesn't answer, say so instead of guessing.`;
 }
 
+export const SETUP_SUMMARY_LIMIT = 500;
+
+// Keep the request neutral across professions. Example apps can bias the agent
+// toward tools the person has never used.
+export const SETUP_SUMMARY_GUIDANCE = `Use what you already know about this person from their conversations, preferences and recent tasks. Name the tools they actually use and explain what they do with each. Connect recurring tasks to outcomes and what they want to remember. Never guess based on a job title or a connected app. If a tool or its use is unknown, or there is too little context, ask one focused question before drafting. If they use no tools, describe the work itself.
+Use the person’s language throughout, including questions and approval. Write one short paragraph of up to ${SETUP_SUMMARY_LIMIT} characters. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log.`;
+
 export function setupSummaryMessage(workspace: string) {
-  return `For this setup only, draft a short summary of how I work, which apps I use and what I want to remember in ${workspace}. Use what you already know. Ask if you need context. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log. Keep it to ${SETUP_SUMMARY_LIMIT} characters.
-Show me the exact draft first and wait for my explicit approval. Once approved, call braino_propose_setup with workspace "${workspace}" and the approved text as summary. If the tool is unavailable, give me the text to paste into Braino. Do not install anything.`;
+  return `For this setup only, summarize how I work. ${SETUP_SUMMARY_GUIDANCE}
+Show me the exact draft first and wait for my explicit approval. If I edit it, show it again for approval. Once approved, call braino_propose_setup with workspace "${workspace}" and the approved text as summary. If the tool is unavailable, give me the text to paste into Braino. Do not install anything.`;
 }
+
+// A teammate can use a private draft without changing the owner's selections.
+export const PRIVATE_SUMMARY_MESSAGE = `For this setup only, summarize how I work. ${SETUP_SUMMARY_GUIDANCE}
+Keep the summary in this chat for me to review. Do not send it to Braino or change any collections.`;
