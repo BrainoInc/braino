@@ -124,10 +124,7 @@ export async function findAvailableCollectionHandle(requestedHandle: string): Pr
 export const DEFAULT_WORKSPACE_COLLECTION_TEMPLATES = [
   "glossary",
   "ideas",
-  "product-decisions",
-  "design-decisions",
-  "architectural-decisions",
-  "security-decisions",
+  "decisions",
   "process",
   "bugs",
   "agents-chats",

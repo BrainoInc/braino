@@ -30,7 +30,7 @@ async function fixture() {
     ownerPasswordHash: "scrypt$salt$key",
   });
   const written = await applyChangeset(client(), {
-    collectionHandle: "acme-product-decisions",
+    collectionHandle: "acme-decisions",
     actorId: setup.owner.id,
     source: "mcp",
     operations: [
@@ -39,6 +39,7 @@ async function fixture() {
         node_type: "decision",
         body: {
           lifecycle: "drafting",
+          categories: ["Architecture", "Security"],
           prose:
             "Keep recoverable PostgreSQL backups\nCreate a daily custom-format dump before upgrades.",
         },

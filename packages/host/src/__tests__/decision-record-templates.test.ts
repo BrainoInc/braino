@@ -56,9 +56,11 @@ function runNode(
   });
 }
 
-describe("the four decision-record templates are registered", () => {
-  it("ships exactly the four flavors from the shared core", () => {
-    expect(DECISION_RECORD_TEMPLATES.map((t) => t.name).sort()).toEqual([...FLAVOR_HANDLES].sort());
+describe("decision-record templates", () => {
+  it("offers one shared log alongside the specialized templates", () => {
+    expect(DECISION_RECORD_TEMPLATES.map((t) => t.name).sort()).toEqual(
+      ["decisions", ...FLAVOR_HANDLES].sort(),
+    );
   });
 
   for (const handle of FLAVOR_HANDLES) {

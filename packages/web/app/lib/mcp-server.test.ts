@@ -34,6 +34,11 @@ describe("stateless MCP protocol", () => {
       }
     ).result.tools;
     expect(tools.map((tool) => tool.name)).toEqual(MCP_TOOL_NAMES);
+    for (const name of ["braino_capture", "braino_changeset"]) {
+      expect(tools.find((tool) => tool.name === name)).toMatchObject({
+        description: expect.stringContaining("categories"),
+      });
+    }
     expect(tools).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

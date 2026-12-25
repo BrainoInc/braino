@@ -59,6 +59,7 @@ describe("removed templates are gone", () => {
       "architectural-decisions",
       "bugs",
       "codebase",
+      "decisions",
       "design-decisions",
       "documents",
       "evals",
@@ -2124,7 +2125,7 @@ describe("agents chats template", () => {
 
   it("sends what a chat produced to the collections it belongs in", () => {
     const prose = template.policies.map((p) => p.policy ?? "").join("\n");
-    for (const collection of ["Product decisions", "Design decisions", "Architectural decisions"]) {
+    for (const collection of ["Decisions", "Ideas", "Processes"]) {
       expect(prose).toContain(collection);
     }
   });

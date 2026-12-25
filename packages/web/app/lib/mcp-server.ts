@@ -12,7 +12,7 @@ import {
   searchWorkspaceRecords,
   unbriefedHookNote,
 } from "@braino/host";
-import { NODE_CATALOG } from "@braino/shared";
+import { DECISION_CATEGORY_GUIDANCE, NODE_CATALOG } from "@braino/shared";
 
 type RpcId = string | number | null;
 
@@ -181,6 +181,7 @@ const TOOLS = [
       "collection's api/authoring-contract.json defines every type. To replace a",
       "node, use braino_changeset's supersede op. Superseding the chat's one-line",
       "Log, once what came of it changes, revises that Log in place: a Log is never retired.",
+      DECISION_CATEGORY_GUIDANCE,
     ].join("\n"),
     inputSchema: {
       type: "object",
@@ -239,7 +240,7 @@ const TOOLS = [
   {
     name: "braino_changeset",
     ...destructive("Apply a changeset"),
-    description: "Apply one atomic, policy-checked changeset to a collection.",
+    description: `Apply one atomic, policy-checked changeset to a collection. ${DECISION_CATEGORY_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {

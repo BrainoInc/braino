@@ -66,6 +66,26 @@ describe("hosted Braino's MCP tools on core", () => {
     expect(profile.structuredContent).toMatchObject({ name: "Acme Owner" });
   });
 
+  it("saves one categorized decision through the same tool the agent sees", async () => {
+    const result = await call("braino_capture", {
+      collection: "acme-decisions",
+      type: "decisions",
+      body: {
+        prose: "Offer an agent connection during setup.",
+        question: "How should setup start?",
+        categories: ["Product", "Design"],
+      },
+    });
+    expect(result.isError).toBeUndefined();
+    expect(
+      (
+        await db.query(
+          "SELECT extra->'categories' AS categories FROM nodes WHERE node_type='decision'",
+        )
+      ).rows,
+    ).toEqual([{ categories: ["Product", "Design"] }]);
+  });
+
   it("captures a Log, relates it, and shows it in whoami's reach", async () => {
     const captured = await call("braino_capture", {
       collection: "acme-agents-chats",

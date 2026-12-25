@@ -11,11 +11,13 @@ import {
   NotebookPen,
   Package,
   Palette,
+  Scale,
   ShieldCheck,
   Workflow,
 } from "lucide-react";
 
 const icons: Record<string, LucideIcon> = {
+  decisions: Scale,
   process: Workflow,
   "architectural-decisions": Landmark,
   "product-decisions": Package,

@@ -5,6 +5,7 @@ import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
 import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
+import { useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { getCollectionForOwner, getCollectionForUser } from "~/lib/collection-access.server.js";
 import { getCurrentUser } from "~/lib/current-user.server.js";
@@ -14,6 +15,7 @@ interface CollectionNode {
   id: string;
   node_type: string;
   title: string;
+  categories: string[] | null;
   lifecycle: string;
   updated_at: string;
 }
@@ -30,21 +32,39 @@ export async function loader({
     throw redirect(`/${collection.handle}/code`);
   }
   const canManage = Boolean(await getCollectionForOwner(collection.handle, user.id));
+  const decisions = collection.template_handle === "decisions";
+  const category = decisions ? new URL(request.url).searchParams.get("category") || null : null;
   const data = await withClient(async (client) => {
+    // List the categories across the whole log before taking its 100 most recent records.
+    const categories = decisions
+      ? (
+          await client.query<{ label: string }>(
+            `SELECT DISTINCT jsonb_array_elements_text(extra->'categories') AS label FROM nodes
+       WHERE collection_id=$1 AND node_type='decision' AND jsonb_typeof(extra->'categories')='array'
+       ORDER BY label`,
+            [collection.id],
+          )
+        ).rows.map((r) => r.label)
+      : [];
     const nodes = await client.query<CollectionNode>(
       `SELECT id, node_type,
               coalesce(nullif(extra->>'title', ''), nullif(extra->>'name', ''),
                        nullif(split_part(prose, E'\n', 1), ''), id) AS title,
+              CASE WHEN node_type='decision' AND jsonb_typeof(extra->'categories')='array'
+                THEN extra->'categories' END AS categories,
               lifecycle, updated_at::text
          FROM nodes
         WHERE collection_id = $1
+          AND ($2::text IS NULL OR (node_type='decision' AND extra->'categories' ? $2))
         ORDER BY updated_at DESC
         LIMIT 100`,
-      [collection.id],
+      [collection.id, category],
     );
     return {
       collection,
       canManage,
+      categories,
+      category,
       nodes: nodes.rows,
       nodeTypes: Object.values(CAPTURE_SCHEMAS).map((schema) => ({
         value: schema.nodeType,
@@ -87,6 +107,13 @@ export async function action({
       return Response.json({ error: t("Details must be valid JSON.") }, { status: 400 });
     }
   }
+  const labels = formText(form, "categories");
+  if (formText(form, "node_type") === "decision" && labels) {
+    extra.categories = labels
+      .split(/[,،，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
   try {
     const result = await withClient((client) =>
       applyChangeset(client, {
@@ -121,6 +148,8 @@ export default function CollectionPage() {
   const data = useLoaderData() as Awaited<ReturnType<typeof loader>>;
   const actionData = useActionData() as { error?: string } | undefined;
   const t = useT();
+  const decisions = data.collection.template_handle === "decisions";
+  const [type, setType] = useState(decisions ? "decision" : data.nodeTypes[0]?.value);
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
@@ -162,7 +191,12 @@ export default function CollectionPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs">
                 <span className="mb-1 block text-muted-foreground">{t("Record type")}</span>
-                <select name="node_type" className="w-full rounded-md px-3 py-2 text-sm">
+                <select
+                  name="node_type"
+                  value={type}
+                  onChange={(e) => setType(e.target.value)}
+                  className="w-full rounded-md px-3 py-2 text-sm"
+                >
                   {data.nodeTypes.map((nodeType) => (
                     <option key={nodeType.value} value={nodeType.value}>
                       {t(nodeType.label)}
@@ -181,6 +215,19 @@ export default function CollectionPage() {
                 </select>
               </label>
             </div>
+            {decisions && type === "decision" ? (
+              <label className="block text-xs">
+                <span className="mb-1 block text-muted-foreground">
+                  {t("Categories (separate with commas)")}
+                </span>
+                <input
+                  className="w-full rounded-md px-3 py-2 text-sm"
+                  name="categories"
+                  required
+                  defaultValue={data.category ?? ""}
+                />
+              </label>
+            ) : null}
             <label className="block text-xs">
               <span className="mb-1 block text-muted-foreground">{t("Prose")}</span>
               <textarea
@@ -227,11 +274,33 @@ export default function CollectionPage() {
       <Card>
         <CardContent className="pt-4">
           <h2 className="text-sm font-semibold">{t("Recent records")}</h2>
+          {data.categories.length || data.category ? (
+            <nav aria-label={t("Category")} className="mt-3 flex flex-wrap gap-2">
+              {[null, ...data.categories].map((label) => (
+                <Link
+                  key={label ?? ""}
+                  to={label ? `?category=${encodeURIComponent(label)}` : "?"}
+                  aria-current={label === data.category ? "page" : undefined}
+                  className="neu-button rounded-md px-3 py-1.5 text-xs aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+                >
+                  {label ?? t("All")}
+                </Link>
+              ))}
+            </nav>
+          ) : null}
           {data.nodes.length ? (
             <ul className="mt-3 divide-y divide-border">
               {data.nodes.map((node) => (
                 <li className="py-3 first:pt-0 last:pb-0" key={node.id}>
-                  <strong className="text-sm">{node.title}</strong>
+                  <Link
+                    to={`/${data.collection.handle}/${node.id}`}
+                    className="text-sm font-semibold"
+                  >
+                    {node.title}
+                  </Link>
+                  {decisions && node.categories?.length ? (
+                    <p className="mt-1 text-xs text-primary">{node.categories.join(" · ")}</p>
+                  ) : null}
                   <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
                     {node.node_type} · {node.lifecycle}
                   </p>
@@ -240,7 +309,9 @@ export default function CollectionPage() {
             </ul>
           ) : (
             <p className="mt-3 text-xs italic text-muted-foreground">
-              {t("This collection has no records yet.")}
+              {data.category
+                ? t("No matching decisions.")
+                : t("This collection has no records yet.")}
             </p>
           )}
         </CardContent>
