@@ -14,6 +14,9 @@ import {
 } from "@braino/host";
 import { DECISION_CATEGORY_GUIDANCE, NODE_CATALOG } from "@braino/shared";
 
+import { SETUP_SUMMARY_LIMIT } from "./agent-runs";
+import { proposeSetup } from "./onboarding.server";
+
 type RpcId = string | number | null;
 
 interface RpcMessage {
@@ -60,6 +63,22 @@ const NODE_TYPE_BY_SEGMENT = new Map<string, string>(
 const TEMPLATE_NAMES = DEFAULT_COLLECTION_TEMPLATES.map((template) => template.name);
 
 const TOOLS = [
+  {
+    name: "braino_propose_setup",
+    ...additive("Suggest a workspace setup"),
+    description:
+      "Only during the owner's requested setup. First show them a short, non-sensitive summary of their usual work and tools. Send only the exact text they approve. They review it in Braino before choosing collections. Never send chat history, credentials or private examples.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspace: { type: "string" },
+        summary: { type: "string", minLength: 1, maxLength: SETUP_SUMMARY_LIMIT },
+      },
+      required: ["workspace", "summary"],
+      additionalProperties: false,
+    },
+    _meta: AUTH_META,
+  },
   {
     name: "braino_profile",
     ...readOnly("Show connected profile"),
@@ -369,6 +388,23 @@ async function changeset(
 async function callTool(requested: string, rawArguments: unknown, principal: McpPrincipal) {
   const name = TOOL_ALIASES[requested] ?? requested;
   const args = object(rawArguments ?? {});
+  if (name === "braino_propose_setup") {
+    const workspace = await requireOwnWorkspace(principal, string(args.workspace, "workspace"));
+    const summary = string(args.summary, "summary");
+    if (summary.length > SETUP_SUMMARY_LIMIT)
+      throw new Error(`Keep the summary to ${SETUP_SUMMARY_LIMIT} characters or fewer.`);
+    if (
+      principal.role !== "owner" ||
+      !(await proposeSetup(principal.workspaceId, principal.userId, summary))
+    )
+      throw new Error("No pending setup request for this owner.");
+    return toolResult({
+      workspace,
+      review: "/onboarding",
+      message:
+        "Ask the owner to continue setup and review the draft in Braino. No collections were added.",
+    });
+  }
   if (name === "braino_profile") {
     const profile = await withClient(async (client) => {
       const found = await client.query<{

@@ -1,3 +1,4 @@
+import { SETUP_SUMMARY_LIMIT } from "./agent-runs";
 // The instructions a person gives their agent to use Braino. The person
 // connects Braino to the agent first (Alexander, 2026-10-09; Mutay,
 // 2026-12-03: on the workspace's agents page, which /agents/connect leads
@@ -261,4 +262,9 @@ export function customInstructions(baseUrl: string, workspaceHandle?: string): s
 - At the start of each new chat, before anything else, ask the user "${USE_BRAINO_QUESTION}" as a multiple-choice question: "Yes, <workspace>" for each workspace braino_list_workspaces gives you, the recommended one first as "Yes, <workspace> (recommended)", then "No". Recommend ${recommended}. Don't ask if the user's message already names the workspace. On No, leave Braino out of the chat.
 - Before answering anything about the user's work, call braino_brief with what they ask and the workspace they picked. Follow what it says to obey, starting with the workspace's constitution: it says what to record and where, and you record it with braino_capture. Mention the ids it gives you.
 - If Braino doesn't answer, say so instead of guessing.`;
+}
+
+export function setupSummaryMessage(workspace: string) {
+  return `For this setup only, draft a short summary of how I work, which apps I use and what I want to remember in ${workspace}. Use what you already know. Ask if you need context. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log. Keep it to ${SETUP_SUMMARY_LIMIT} characters.
+Show me the exact draft first and wait for my explicit approval. Once approved, call braino_propose_setup with workspace "${workspace}" and the approved text as summary. If the tool is unavailable, give me the text to paste into Braino. Do not install anything.`;
 }

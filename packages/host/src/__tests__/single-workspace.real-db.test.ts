@@ -88,9 +88,9 @@ describe("single-workspace host", () => {
       );
       return rows[0]?.setup;
     };
-    expect(await step()).toEqual({ step: "audience" });
-    expect(await step("personal")).toEqual({ step: "uses", personal: true });
-    expect(await step("team")).toEqual({ step: "communication", personal: false });
+    expect(await step()).toEqual({ step: "agent", personal: null });
+    expect(await step("personal")).toEqual({ step: "agent", personal: true });
+    expect(await step("team")).toEqual({ step: "agent", personal: false });
   });
 
   it("refuses a second workspace without changing the existing installation", async () => {
