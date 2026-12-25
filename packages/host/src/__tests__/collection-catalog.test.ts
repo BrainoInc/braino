@@ -98,7 +98,7 @@ describe("BUILT_IN_COLLECTIONS", () => {
   it("lists a collection for each of Braino's own templates people add", () => {
     const ids = BUILT_IN_COLLECTIONS.map((release) => release.collection.id);
     expect(ids).toEqual(expect.arrayContaining(["braino.slack", "braino.github-pull-requests"]));
-    expect(ids).toContain("braino.decisions");
+    expect(ids.filter((id) => id.endsWith("decisions"))).toEqual(["braino.decisions"]);
     expect(new Set(ids).size).toBe(ids.length);
     for (const release of BUILT_IN_COLLECTIONS) {
       expect(release.collection.template).toBeTruthy();

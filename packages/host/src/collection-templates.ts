@@ -25,7 +25,7 @@
  * (decision_01KRRR5BQ16ASY8HQEE0V499YG).
  */
 import type { AuthoringPredicate, Lifecycle } from "@braino/shared";
-import { DECISION_RECORD_TEMPLATES } from "./decision-record-templates.js";
+import { DECISIONS_TEMPLATE } from "./decision-record-templates.js";
 
 export interface TemplatePolicy {
   /** The one-line statement of the policy. REQUIRED for a prose-only
@@ -1464,8 +1464,8 @@ export const DEFAULT_COLLECTION_TEMPLATES: CollectionTemplate[] = [
       {
         // Warn, not block: the author opted into the bug tracker, so this only
         // surfaces "this isn't really a defect" for reconsideration. It steers
-        // feature requests and how-to questions toward a product-decisions or
-        // process collection. Scoped to the Eval (the bug record); the supporting
+        // feature requests and how-to questions toward Decisions or
+        // Processes. Scoped to the Eval (the bug record); the supporting
         // cast — Principals (owners), References (evidence / fix), Logs
         // (occurrences), Rules (violated contracts) — is exempt by omission.
         on_violation: "warn",
@@ -1899,7 +1899,7 @@ export const DEFAULT_COLLECTION_TEMPLATES: CollectionTemplate[] = [
     // the team's choice, not the template's) linked via `constrained_by`.
     //
     // Out of scope, kept in sibling collections: the decision record behind a
-    // big call (product-decisions) and delivery work (process). `promoted_to` is a
+    // big call (decisions) and delivery work (process). `promoted_to` is a
     // soft cross-collection pointer, so promotion links the sibling without
     // absorbing it.
     name: "ideas",
@@ -2182,8 +2182,7 @@ export const DEFAULT_COLLECTION_TEMPLATES: CollectionTemplate[] = [
       },
     ],
   },
-  // The shared decision log and optional domain-specific logs.
-  ...DECISION_RECORD_TEMPLATES,
+  DECISIONS_TEMPLATE,
 ];
 
 /**

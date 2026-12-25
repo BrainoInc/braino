@@ -167,3 +167,66 @@ describe("hosted Braino's MCP tools on core", () => {
     expect(refused.isError).toBe(true);
   });
 });
+
+// Gold IDs are independent of the search implementation. Include secondary labels,
+// misleading prose and records that must stay out of the default result set.
+it("benchmarks Design decision retrieval through braino_search", async () => {
+  const design = [
+    ["Use a sticky header", ["Design"]],
+    ["Make links underlined", ["Design"]],
+    ["Remove the extra divider", ["Design"]],
+    ["Keep captions below the video", ["Design"]],
+    ["Give every icon a label", ["Design"]],
+    ["Use a single column on phones", ["Design"]],
+    ["Let the list scroll", ["design"]],
+    ["Use a visible focus ring", ["DESIGN"]],
+    ["Show the free plan first", ["Product", "Design"]],
+    ["Offer a passkey button", ["Security", "Design"]],
+    ["Show the agent first", ["Product", "Design"]],
+    ["Mask personal fields on screen", ["Security", "Design"]],
+  ] as const;
+  const distractors = [
+    ["Design decisions for the database", ["Architecture"]],
+    ["Fund the design team", ["Product"]],
+    ["Limit access to design files", ["Security"]],
+    ["Shard by workspace", ["System Design"]],
+    ["Design review", []],
+    ["Price the add-on separately", ["Product"]],
+    ["Previous palette", ["Design"], "retired"],
+    ["Design decisions require approval", ["Design"], "active", "rule"],
+  ] as const;
+  for (const [index, row] of [...design, ...distractors].entries()) {
+    const [prose, categories, lifecycle = "active", type = "decision"] = row;
+    await db.query(
+      `INSERT INTO nodes(id, collection_id, node_type, prose, extra, lifecycle)
+       SELECT $1, id, $2, $3, $4::jsonb, $5 FROM collections WHERE handle='acme-decisions'`,
+      [`${type}_${index}`, type, prose, JSON.stringify({ categories }), lifecycle],
+    );
+  }
+  const search = async (query: string, limit = 50, as = principal) => {
+    const response = await call("braino_search", { query, limit }, as);
+    expect(response.isError).toBeUndefined();
+    return (response.structuredContent?.results as { id: string }[]).map((row) => row.id);
+  };
+  const gold = design.map((_, i) => `decision_${i}`).sort();
+  for (const query of [
+    "Design decisions",
+    "Show me the design decisions",
+    "What are our design decisions?",
+    "category:Design",
+  ]) {
+    const ids = await search(query);
+    const correct = gold.filter((id) => ids.includes(id)).length;
+    console.info("Decision retrieval", query, {
+      correct,
+      returned: ids.length,
+      expected: gold.length,
+    });
+    expect.soft(ids.sort(), query).toEqual(gold);
+  }
+  expect(await search("category:system design")).toEqual(["decision_15"]);
+  expect(await search("category:Missing")).toEqual([]);
+  expect(await search("category:Design", 3)).toHaveLength(3);
+  expect(await search("category:Design", 50, { ...principal, userId: "other" })).toEqual([]);
+  expect(await search("database")).toContain("decision_12");
+});

@@ -129,7 +129,7 @@ const TOOLS = [
     name: "braino_search",
     ...readOnly("Search records"),
     description:
-      "Search workspace records deterministically without a model or embedding provider.",
+      "Search workspace records. Use category:Design (or another exact category) for current decisions, including those with multiple categories.",
     inputSchema: {
       type: "object",
       properties: {

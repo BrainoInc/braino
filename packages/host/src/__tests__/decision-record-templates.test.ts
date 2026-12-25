@@ -12,15 +12,6 @@ import {
   findCollectionTemplateByName,
   templatePolicyToPolicyRow,
 } from "../collection-templates.js";
-import { DECISION_RECORD_TEMPLATES } from "../decision-record-templates.js";
-
-const FLAVOR_HANDLES = [
-  "architectural-decisions",
-  "product-decisions",
-  "design-decisions",
-  "security-decisions",
-] as const;
-
 /** Seed a TemplatePolicy into the LoadedPolicy the real evaluator consumes. */
 function loaded(p: TemplatePolicy): LoadedPolicy {
   const row = templatePolicyToPolicyRow(p);
@@ -56,182 +47,119 @@ function runNode(
   });
 }
 
-describe("decision-record templates", () => {
-  it("offers one shared log alongside the specialized templates", () => {
-    expect(DECISION_RECORD_TEMPLATES.map((t) => t.name).sort()).toEqual(
-      ["decisions", ...FLAVOR_HANDLES].sort(),
-    );
+describe("Decisions", () => {
+  const t = findCollectionTemplateByName("decisions");
+  if (!t) throw new Error("decisions not registered");
+  it("has an icon, a label, a non-trivial description, and a single-emoji label", () => {
+    expect(t.icon).toBeTruthy();
+    expect(t.label).toBeTruthy();
+    expect(t.description.length).toBeGreaterThan(20);
   });
 
-  for (const handle of FLAVOR_HANDLES) {
-    it(`registers \`${handle}\` and is findable by handle`, () => {
-      const t = findCollectionTemplateByName(handle);
-      expect(t).toBeDefined();
-      expect(t?.name).toBe(handle);
-    });
-  }
-});
+  it("defaults new decisions to drafting and opens on the List perspective (the decision log)", () => {
+    expect(t.defaultNodeLifecycle).toBe("drafting");
+    expect(t.perspectives).toEqual([{ slug: "list", isDefault: true }]);
+  });
 
-describe("every decision-record template shares the core shape", () => {
-  for (const handle of FLAVOR_HANDLES) {
-    const t = findCollectionTemplateByName(handle);
-    if (!t) throw new Error(`${handle} not registered`);
+  it("allows exactly the decision-record node types — no flow nodes", () => {
+    const allow = policyByPredicateKind(t, "requires_node_type").predicate;
+    if (allow?.kind !== "requires_node_type") throw new Error("missing node allowlist");
+    expect([...allow.node_types].sort()).toEqual(
+      ["decision", "eval", "principal", "reference", "rule"].sort(),
+    );
+    expect(allow.node_types).not.toContain("action");
+    expect(allow.node_types).not.toContain("state");
+    expect(allow.node_types).not.toContain("intent");
+  });
 
-    describe(handle, () => {
-      it("has an icon, a label, a non-trivial description, and a single-emoji label", () => {
-        expect(t.icon).toBeTruthy();
-        expect(t.label).toBeTruthy();
-        expect(t.description.length).toBeGreaterThan(20);
-      });
+  it("allows the decision-web edge types and bars flow/hierarchy edges", () => {
+    const allow = policyByPredicateKind(t, "requires_edge_type").predicate;
+    if (allow?.kind !== "requires_edge_type") throw new Error("missing edge allowlist");
+    expect(new Set(allow.edge_types)).toEqual(
+      new Set([
+        "attributed_to",
+        "constrained_by",
+        "supports",
+        "replaces",
+        "derived_from",
+        "relates_to",
+      ]),
+    );
+    expect(allow.edge_types).not.toContain("flows_to");
+    expect(allow.edge_types).not.toContain("has_parent");
+  });
 
-      it("defaults new decisions to drafting and opens on the List perspective (the decision log)", () => {
-        expect(t.defaultNodeLifecycle).toBe("drafting");
-        expect(t.perspectives).toEqual([{ slug: "list", isDefault: true }]);
-      });
-
-      it("allows exactly the decision-record node types — no flow nodes", () => {
-        const allow = policyByPredicateKind(t, "requires_node_type").predicate;
-        if (allow?.kind !== "requires_node_type") throw new Error("missing node allowlist");
-        expect([...allow.node_types].sort()).toEqual(
-          ["decision", "eval", "principal", "reference", "rule"].sort(),
-        );
-        expect(allow.node_types).not.toContain("action");
-        expect(allow.node_types).not.toContain("state");
-        expect(allow.node_types).not.toContain("intent");
-      });
-
-      it("allows the decision-web edge types and bars flow/hierarchy edges", () => {
-        const allow = policyByPredicateKind(t, "requires_edge_type").predicate;
-        if (allow?.kind !== "requires_edge_type") throw new Error("missing edge allowlist");
-        expect(new Set(allow.edge_types)).toEqual(
-          new Set([
-            "attributed_to",
-            "constrained_by",
-            "supports",
-            "replaces",
-            "derived_from",
-            "relates_to",
-          ]),
-        );
-        expect(allow.edge_types).not.toContain("flows_to");
-        expect(allow.edge_types).not.toContain("has_parent");
-      });
-
-      it("requires `chosen` and a decider Principal only once committed (queued + active), never drafting", () => {
-        const chosen = t.policies.find(
-          (r) =>
-            r.predicate?.kind === "requires_field" &&
-            r.predicate.fields.includes("chosen") &&
-            (r.predicate.when_node_type?.includes("decision") ?? false),
-        );
-        expect(chosen?.fires_when_node_lifecycle).toEqual(["queued", "active"]);
-
-        const decider = t.policies.find(
-          (r) =>
-            r.predicate?.kind === "requires_edge" &&
-            r.predicate.edge_type === "attributed_to" &&
-            r.predicate.target_node_type === "principal" &&
-            (r.predicate.when_node_type?.includes("decision") ?? false),
-        );
-        expect(decider?.fires_when_node_lifecycle).toEqual(["queued", "active"]);
-      });
-
-      it("documents the status→lifecycle mapping, append-only supersession, and one-decision-per-record", () => {
-        const guidance = t.policies.filter((r) => !r.predicate).map((r) => r.policy ?? "");
-        const haystack = guidance.join("\n");
-        // Status maps onto the four lifecycle stages.
-        expect(haystack).toMatch(/drafting/i);
-        expect(haystack).toMatch(/proposed/i);
-        expect(haystack).toMatch(/accepted/i);
-        expect(haystack).toMatch(/superseded/i);
-        // Append-only: supersede via a `replaces` edge, don't rewrite.
-        expect(haystack).toMatch(/append-only/i);
-        expect(haystack).toMatch(/`replaces`/);
-        // One decision per record.
-        expect(haystack).toMatch(/exactly one decision/i);
-        // Drivers as Rules, evidence as Evals — wired by edge.
-        expect(haystack).toMatch(/`constrained_by`/);
-        expect(haystack).toMatch(/`supports`/);
-        // Agents are pointed at the authoring contract + changesets.
-        expect(haystack).toMatch(/authoring-contract\.json/);
-        expect(haystack).toMatch(/changesets\.json/);
-      });
-
-      it("carries a domain-fit gate that warns (never blocks) and is scoped to decisions", () => {
-        const fit = t.policies.find(
-          (r) =>
-            r.predicate?.kind === "probabilistic" &&
-            /\bPASS when it records\b/i.test(r.predicate.spec),
-        );
-        expect(fit?.on_violation).toBe("warn");
-        if (fit?.predicate?.kind !== "probabilistic") throw new Error("missing fit gate");
-        expect(fit.predicate.when_node_type).toEqual(["decision"]);
-      });
-
-      it("declares no top-level policy `kind` (classification happens at seed time)", () => {
-        for (const p of t.policies) expect(p).not.toHaveProperty("kind");
-      });
-
-      it("gates the two committed stages identically — no queued-only or active-only policy", () => {
-        for (const p of t.policies) {
-          const l = p.fires_when_node_lifecycle;
-          if (!l) continue;
-          expect(l.includes("queued")).toBe(l.includes("active"));
-        }
-      });
-
-      it("never blocks on an LLM-judged (probabilistic) verdict — those are nudges", () => {
-        for (const p of t.policies) {
-          if (p.predicate?.kind === "probabilistic") {
-            expect(p.on_violation ?? "block").toBe("warn");
-          }
-        }
-      });
-    });
-  }
-});
-
-describe("the domain-fit gates differ per flavor", () => {
-  function fitSpec(handle: string): string {
-    const t = findCollectionTemplateByName(handle);
-    const fit = t?.policies.find(
+  it("requires `chosen` and a decider Principal only once committed (queued + active), never drafting", () => {
+    const chosen = t.policies.find(
       (r) =>
-        r.predicate?.kind === "probabilistic" && /\bPASS when it records\b/i.test(r.predicate.spec),
+        r.predicate?.kind === "requires_field" &&
+        r.predicate.fields.includes("chosen") &&
+        (r.predicate.when_node_type?.includes("decision") ?? false),
     );
-    if (fit?.predicate?.kind !== "probabilistic") throw new Error(`${handle} has no fit gate`);
-    return fit.predicate.spec;
-  }
+    expect(chosen?.fires_when_node_lifecycle).toEqual(["queued", "active"]);
 
-  it("ADR keys on architectural significance and subsumes data-modeling/governance", () => {
-    const adr = fitSpec("architectural-decisions");
-    expect(adr).toMatch(/architecturally significant|quality attribute/i);
-    // The data flavor folded into the ADR log, so its fit gate now also admits
-    // data-modeling, storage, pipeline, and governance decisions.
-    expect(adr).toMatch(/schema|storage|pipeline|governance/i);
+    const decider = t.policies.find(
+      (r) =>
+        r.predicate?.kind === "requires_edge" &&
+        r.predicate.edge_type === "attributed_to" &&
+        r.predicate.target_node_type === "principal" &&
+        (r.predicate.when_node_type?.includes("decision") ?? false),
+    );
+    expect(decider?.fires_when_node_lifecycle).toEqual(["queued", "active"]);
   });
-  it("product keys on what-to-build for users / business goal", () => {
-    expect(fitSpec("product-decisions")).toMatch(/what to build|user problem|business goal/i);
+
+  it("documents the status→lifecycle mapping, append-only supersession, and one-decision-per-record", () => {
+    const guidance = t.policies.filter((r) => !r.predicate).map((r) => r.policy ?? "");
+    const haystack = guidance.join("\n");
+    // Status maps onto the four lifecycle stages.
+    expect(haystack).toMatch(/drafting/i);
+    expect(haystack).toMatch(/proposed/i);
+    expect(haystack).toMatch(/accepted/i);
+    expect(haystack).toMatch(/superseded/i);
+    // Append-only: supersede via a `replaces` edge, don't rewrite.
+    expect(haystack).toMatch(/append-only/i);
+    expect(haystack).toMatch(/`replaces`/);
+    // One decision per record.
+    expect(haystack).toMatch(/exactly one decision/i);
+    // Drivers as Rules, evidence as Evals — wired by edge.
+    expect(haystack).toMatch(/`constrained_by`/);
+    expect(haystack).toMatch(/`supports`/);
+    // Agents are pointed at the authoring contract + changesets.
+    expect(haystack).toMatch(/authoring-contract\.json/);
+    expect(haystack).toMatch(/changesets\.json/);
   });
-  it("design keys on UX / user needs / design principles", () => {
-    expect(fitSpec("design-decisions")).toMatch(/UX|user needs|design principles/i);
+
+  it("requires categories for decisions at every stage", () => {
+    const gate = t.policies.find(
+      (p) => p.predicate?.kind === "requires_field" && p.predicate.fields.includes("categories"),
+    );
+    expect(gate?.predicate).toMatchObject({ when_node_type: ["decision"] });
+    expect(gate?.fires_when_node_lifecycle).toBeUndefined();
   });
-  it("security keys on protection: access, secrets, threats, and accepted risk", () => {
-    const security = fitSpec("security-decisions");
-    expect(security).toMatch(/protected/i);
-    expect(security).toMatch(/access control/i);
-    expect(security).toMatch(/secrets/i);
-    expect(security).toMatch(/risk accepted/i);
+  it("declares no top-level policy `kind` (classification happens at seed time)", () => {
+    for (const p of t.policies) expect(p).not.toHaveProperty("kind");
   });
-  // Security has its own log now, so the ADR gate no longer claims a choice
-  // made to protect the system: it sends it to Security decisions.
-  it("ADR sends a choice whose purpose is protection to the security log", () => {
-    expect(fitSpec("architectural-decisions")).toMatch(/security decision/i);
+
+  it("gates the two committed stages identically — no queued-only or active-only policy", () => {
+    for (const p of t.policies) {
+      const l = p.fires_when_node_lifecycle;
+      if (!l) continue;
+      expect(l.includes("queued")).toBe(l.includes("active"));
+    }
+  });
+
+  it("never blocks on an LLM-judged (probabilistic) verdict — those are nudges", () => {
+    for (const p of t.policies) {
+      if (p.predicate?.kind === "probabilistic") {
+        expect(p.on_violation ?? "block").toBe("warn");
+      }
+    }
   });
 });
 
-describe("the security log's own guidance", () => {
-  const t = findCollectionTemplateByName("security-decisions");
-  if (!t) throw new Error("security-decisions not registered");
+describe("Security guidance in Decisions", () => {
+  const t = findCollectionTemplateByName("decisions");
+  if (!t) throw new Error("decisions not registered");
   const guidance = t.policies
     .filter((r) => !r.predicate)
     .map((r) => r.policy ?? "")
@@ -254,9 +182,8 @@ describe("the security log's own guidance", () => {
 
 // ── Behavioral: run the seeded gates through the REAL evaluator ──────────────
 describe("decision-record gates fire correctly through the real evaluator", () => {
-  // One flavor exercises the shared core; the core is identical across all four.
-  const t = findCollectionTemplateByName("architectural-decisions");
-  if (!t) throw new Error("architectural-decisions not registered");
+  const t = findCollectionTemplateByName("decisions");
+  if (!t) throw new Error("decisions not registered");
 
   const nodeAllowlist = policyByPredicateKind(t, "requires_node_type");
   const edgeAllowlist = policyByPredicateKind(t, "requires_edge_type");

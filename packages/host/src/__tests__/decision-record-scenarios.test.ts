@@ -20,9 +20,9 @@ interface Scenario {
   wellFormed: boolean; // expect zero blocking deterministic violations
 }
 
-function loaded(handle: string): LoadedPolicy[] {
-  const t = findCollectionTemplateByName(handle);
-  if (!t) throw new Error(`template ${handle} missing`);
+function loaded(): LoadedPolicy[] {
+  const t = findCollectionTemplateByName("decisions");
+  if (!t) throw new Error("Decisions template missing");
   return t.policies.map((p, i) => {
     const row = templatePolicyToPolicyRow(p);
     return {
@@ -41,13 +41,14 @@ function blockingOf(vs: Violation[]): Violation[] {
   return vs.filter((v) => (v.on_violation ?? "block") === "block");
 }
 
-function runScenario(handle: string, s: Scenario) {
-  const policies = loaded(handle);
+function runScenario(category: string, s: Scenario) {
+  const policies = loaded();
   const candidate: CandidateFields = {
     id: "decision_01ABC",
     node_type: "decision",
     lifecycle: s.lifecycle ?? "active",
     question: s.q,
+    categories: [category],
     chosen: s.chosen,
     decision: `Context and rationale for: ${s.q}`,
   };
@@ -71,17 +72,14 @@ function runScenario(handle: string, s: Scenario) {
   return { nodeViolations, edgeViolations };
 }
 
-// ── Realistic, well-formed scenarios per template ────────────────────────────
-// The architectural log now also carries the data-modeling, storage, and
-// governance decisions it subsumes (formerly the data template), so its list
-// runs longer than the others'.
+// Architecture includes storage, data modeling and governance.
 const DECIDER = { to: "principal_01TEAM", type: "attributed_to" };
 const SECOND_DECIDER = { to: "principal_02OWNER", type: "attributed_to" };
 const DRIVER = { to: "rule_01DRV", type: "constrained_by" };
 const EVIDENCE = { to: "eval_01EV", type: "supports" };
 
 const SCENARIOS: Record<string, Scenario[]> = {
-  "architectural-decisions": [
+  Architecture: [
     "Which datastore backs the event log?",
     "Adopt event sourcing for the orders service?",
     "Service comms: synchronous REST or asynchronous events?",
@@ -110,7 +108,7 @@ const SCENARIOS: Record<string, Scenario[]> = {
     wellFormed: true,
   })),
 
-  "product-decisions": [
+  Product: [
     "Gate new signups behind invite codes during beta?",
     "Sunset the legacy free tier?",
     "Build native mobile apps or ship a PWA first?",
@@ -123,7 +121,7 @@ const SCENARIOS: Record<string, Scenario[]> = {
     "Bundle analytics into Pro or sell as an add-on?",
   ].map((q) => ({ q, chosen: "the chosen option", edges: [DECIDER, EVIDENCE], wellFormed: true })),
 
-  "design-decisions": [
+  Design: [
     "Mobile filters: bottom sheet or full-screen modal?",
     "Adopt WCAG 2.2 AA as the accessibility baseline?",
     "Primary navigation: collapsible left rail or top tabs?",
@@ -136,7 +134,7 @@ const SCENARIOS: Record<string, Scenario[]> = {
     "Onboarding voice: friendly and concise or formal?",
   ].map((q) => ({ q, chosen: "the chosen option", edges: [DECIDER, EVIDENCE], wellFormed: true })),
 
-  "security-decisions": [
+  Security: [
     "Service-to-service auth: mTLS + short-lived JWTs?",
     "Require phishing-resistant MFA for every admin account?",
     "Keep application secrets in a managed vault instead of env files?",
@@ -155,12 +153,12 @@ const SCENARIOS: Record<string, Scenario[]> = {
   })),
 };
 
-describe("decision-record templates — 50 realistic scenarios produce no false blocks", () => {
-  for (const [handle, scenarios] of Object.entries(SCENARIOS)) {
-    describe(handle, () => {
+describe("Decisions — 50 realistic scenarios produce no false blocks", () => {
+  for (const [category, scenarios] of Object.entries(SCENARIOS)) {
+    describe(category, () => {
       scenarios.forEach((s, i) => {
         it(`#${i + 1} "${s.q}" passes all blocking gates`, () => {
-          const { nodeViolations, edgeViolations } = runScenario(handle, s);
+          const { nodeViolations, edgeViolations } = runScenario(category, s);
           const blocking = [...blockingOf(nodeViolations), ...blockingOf(edgeViolations)];
           if (blocking.length > 0) {
             // Surface exactly what blocked, to diagnose template friction.
@@ -177,7 +175,7 @@ describe("decision-record templates — 50 realistic scenarios produce no false 
 
 // ── Negative controls: the blocking gates DO fire on genuine problems ────────
 describe("decision-record gates catch genuinely malformed records", () => {
-  const H = "architectural-decisions";
+  const H = "Architecture";
 
   it("active decision with no `chosen` is blocked", () => {
     const { nodeViolations } = runScenario(H, {
@@ -224,13 +222,13 @@ describe("decision-record gates catch genuinely malformed records", () => {
   });
 
   it("a `flows_to` edge is barred by the edge allowlist", () => {
-    const policies = loaded(H);
+    const policies = loaded();
     const v = evaluateEdgePolicies({ edge: { edge_type: "flows_to" }, policies });
     expect(blockingOf(v).some((x) => x.sub_kind === "requires_edge_type")).toBe(true);
   });
 
   it("an Action node is barred by the node allowlist", () => {
-    const policies = loaded(H);
+    const policies = loaded();
     const v = evaluatePolicies({
       candidate: { id: "action_01", node_type: "action", lifecycle: "active" },
       policies,
@@ -259,10 +257,9 @@ describe("decision-record gates catch genuinely malformed records", () => {
 // or unlisted alternatives is premature noise. The quality nudges (question,
 // rationale, considered options) should fire only once a record is committed
 // (queued/active), mirroring the deterministic completeness gates and the
-// process template's pattern. The domain-fit nudge, by contrast, fires on every
-// stage so an author is steered to the right log early.
+// process template's pattern.
 describe("probabilistic nudges fire at the right lifecycle stage", () => {
-  const H = "architectural-decisions";
+  const H = "Architecture";
 
   function pendingSpecs(lifecycle: "drafting" | "queued" | "active"): string[] {
     const { nodeViolations } = runScenario(H, {
@@ -278,17 +275,12 @@ describe("probabilistic nudges fire at the right lifecycle stage", () => {
   const QUESTION = /poses a genuine decision/i;
   const RATIONALE = /context that made the decision necessary/i;
   const OPTIONS = /real options that were weighed/i;
-  const FIT = /PASS when it records/i;
 
   it("a drafting decision is NOT nagged about question/rationale/options quality", () => {
     const specs = pendingSpecs("drafting").join("\n");
     expect(QUESTION.test(specs)).toBe(false);
     expect(RATIONALE.test(specs)).toBe(false);
     expect(OPTIONS.test(specs)).toBe(false);
-  });
-
-  it("the domain-fit nudge still fires while drafting (steer to the right log early)", () => {
-    expect(FIT.test(pendingSpecs("drafting").join("\n"))).toBe(true);
   });
 
   it("a committed decision IS held to the quality nudges", () => {

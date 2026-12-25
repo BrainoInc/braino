@@ -1,5 +1,5 @@
 import { withClient } from "@braino/db";
-import { ChangesetError, applyChangeset } from "@braino/host";
+import { ChangesetError, applyChangeset, decisionCategoryFilter } from "@braino/host";
 import { CAPTURE_SCHEMAS } from "@braino/shared";
 import { useT } from "@braino/shared/i18n/react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@braino/ui";
@@ -55,7 +55,7 @@ export async function loader({
               lifecycle, updated_at::text
          FROM nodes
         WHERE collection_id = $1
-          AND ($2::text IS NULL OR (node_type='decision' AND extra->'categories' ? $2))
+          AND ($2::text IS NULL OR (node_type='decision' AND ${decisionCategoryFilter(2)}))
         ORDER BY updated_at DESC
         LIMIT 100`,
       [collection.id, category],
