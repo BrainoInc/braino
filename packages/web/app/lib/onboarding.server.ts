@@ -55,11 +55,11 @@ export async function memberSetup(
   const {
     rows: [member],
   } = await client.query<{
-    owner: boolean;
+    role: string;
     step: Progress["step"] | null;
     enrolled: boolean;
   }>(
-    `SELECT wu.role='owner' AS owner,
+    `SELECT wu.role,
       CASE WHEN wu.role='owner' AND wu.joined_at=w.created_at THEN u.data->'collectionSetup'->>'step' END AS step,
       o.user_id IS NOT NULL AS enrolled
     FROM workspace_users wu JOIN workspaces w ON w.id=wu.workspace_id
@@ -73,7 +73,13 @@ export async function memberSetup(
   const step = secured ? member.step : null;
   const agent =
     secured && !step && member.enrolled ? await agentOnboarding(client, workspace, user.id) : null;
-  return { owner: member.owner, step, agent, workspaceHandle: workspace.handle };
+  return {
+    owner: member.role === "owner",
+    reader: member.role === "reader",
+    step,
+    agent,
+    workspaceHandle: workspace.handle,
+  };
 }
 
 // Only the pages needed for the current step may open alongside it. Resource
@@ -168,20 +174,27 @@ export function summaryStep(personal: boolean, draft?: string): Progress {
     : { step: "communication", personal, ...details };
 }
 
-// Only a pending connection can supply a draft. Leaving that step (including
-// switching to manual setup) closes the request before any suggestion is made.
+// The connection instructions and the write must agree on who is waiting
+// for a draft. Never load an answer from a later step into an agent session.
+export async function pendingSetup(client: PoolClient, workspaceId: string, userId: string) {
+  const { rows } = await client.query<{
+    handle: string;
+    progress: Extract<Progress, { step: "connect" }>;
+  }>(
+    `SELECT w.handle, u.data->'collectionSetup' AS progress
+     FROM users u JOIN workspaces w ON w.id=$1
+     WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL
+       AND u.data->'collectionSetup'->>'step'='connect'`,
+    [workspaceId, userId],
+  );
+  return rows[0];
+}
+
+// Switching to manual setup or accepting another draft closes the request.
 export async function proposeSetup(workspaceId: string, userId: string, summary: string) {
   return withClient(async (client) => {
-    const {
-      rows: [owner],
-    } = await client.query<{ progress: Progress }>(
-      `
-      SELECT data->'collectionSetup' AS progress FROM users
-      WHERE id IN (${initialOwner}) AND deactivated_at IS NULL`,
-      [workspaceId, userId],
-    );
-    const p = owner?.progress;
-    if (p?.step !== "connect") return false;
+    const p = (await pendingSetup(client, workspaceId, userId))?.progress;
+    if (!p) return false;
     const saved = await client.query(
       `
       UPDATE users SET data=jsonb_set(data,'{collectionSetup}',$4::jsonb)

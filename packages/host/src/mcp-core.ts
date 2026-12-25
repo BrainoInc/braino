@@ -14,6 +14,8 @@ export interface McpPrincipal {
   workspaceId: string;
   role: "owner" | "writer" | "reader";
   label: string | null;
+  /** No token for this person has been used in this workspace yet. */
+  firstConnection?: boolean;
 }
 
 export interface McpTokenSummary {
@@ -87,9 +89,15 @@ export async function authenticateMcpToken(
     workspace_id: string;
     role: McpPrincipal["role"];
     label: string | null;
+    first_connection: boolean;
   }>(
     `SELECT t.user_id, t.granted_workspace_ids[1] AS workspace_id,
-            wu.role, t.token_name AS label
+            wu.role, t.token_name AS label,
+            CASE WHEN t.last_used_at IS NULL THEN NOT EXISTS (
+              SELECT 1 FROM oauth_access_tokens previous
+              WHERE previous.user_id=t.user_id AND previous.last_used_at IS NOT NULL
+                AND wu.workspace_id=ANY(previous.granted_workspace_ids)
+            ) ELSE false END AS first_connection
        FROM oauth_access_tokens t
        JOIN workspace_users wu
          ON wu.user_id = t.user_id
@@ -112,6 +120,7 @@ export async function authenticateMcpToken(
     workspaceId: row.workspace_id,
     role: row.role,
     label: row.label,
+    firstConnection: row.first_connection,
   };
 }
 

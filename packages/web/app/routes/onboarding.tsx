@@ -233,7 +233,7 @@ export default function Onboarding() {
           <input type="hidden" name="intent" value="agent" />
           <p className="text-sm">
             {t(
-              "Your agent can summarize how you work. Braino uses the summary you approve to suggest collections.",
+              "Your agent can summarize which tools you use and how you use them. Braino uses the summary you approve to suggest collections.",
             )}
           </p>
           <WhereTheyRun />
@@ -267,7 +267,7 @@ export default function Onboarding() {
           <p className="text-sm">
             {p.agent
               ? t(
-                  "Edit or paste the summary. Braino suggests collections from what you approve here.",
+                  "Paste or edit the summary. Check that it explains what you do with each tool before Braino suggests collections.",
                 )
               : t("In your own words. Braino suggests collections from what you write.")}
           </p>
