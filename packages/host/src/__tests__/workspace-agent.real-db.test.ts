@@ -85,7 +85,7 @@ describe("Señor Braino workspace answer", () => {
         baseUrl: "https://braino.example",
         chat: { complete } as unknown as ChatCompleteCapability,
       }),
-    ).resolves.toBe("I couldn't find that in this Braino workspace.");
+    ).resolves.toBe("Nothing in this Braino workspace answers that.");
     expect(complete).not.toHaveBeenCalled();
   });
 

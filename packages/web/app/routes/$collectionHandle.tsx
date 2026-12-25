@@ -198,7 +198,7 @@ export default function CollectionPage() {
               <textarea
                 name="details"
                 rows={3}
-                placeholder={`{ "question": ${JSON.stringify(t("What are we deciding?"))} }`}
+                placeholder={`{ "question": ${JSON.stringify(t("What is being decided?"))} }`}
                 className="w-full rounded-md px-3 py-2 font-mono text-xs"
               />
             </label>
