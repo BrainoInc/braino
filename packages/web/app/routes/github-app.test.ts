@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   getSingleWorkspaceState: vi.fn(),
   getWorkspaceRole: vi.fn(),
   listGithubConnections: vi.fn(),
+  offerHookPullRequest: vi.fn(),
   pluginHostConnection: vi.fn(),
   pluginSecretsKey: vi.fn(),
   repositories: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("@braino/db", () => ({
   withClient: (callback: (client: object) => unknown) => callback({}),
 }));
 vi.mock("@braino/host", () => ({
+  GithubConnectionError: class extends Error {},
   connectGithubRepositoryWithPlugin: mocks.connectGithubRepositoryWithPlugin,
   finishGithubGatewayMigration: mocks.finishGithubGatewayMigration,
   getSingleWorkspaceState: mocks.getSingleWorkspaceState,
@@ -30,6 +32,9 @@ vi.mock("@braino/host", () => ({
   resolveWorkspaceGithubPlugin: mocks.resolveWorkspaceGithubPlugin,
   setGithubPullRequestAudit: mocks.setGithubPullRequestAudit,
   syncGithubConnection: mocks.syncGithubConnection,
+}));
+vi.mock("~/lib/connect-repository.server", () => ({
+  offerHookPullRequest: mocks.offerHookPullRequest,
 }));
 vi.mock("~/lib/current-user.server", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("~/lib/model-setup.server", () => ({
@@ -62,6 +67,7 @@ beforeEach(() => {
   mocks.listGithubConnections.mockResolvedValue([]);
   mocks.createPluginGatewayState.mockReturnValue("signed-instance-state");
   mocks.repositories.mockResolvedValue([{ fullName: "BrainoInc/braino", defaultBranch: "main" }]);
+  mocks.offerHookPullRequest.mockResolvedValue({ ok: true, pullRequest: null, skipped: [] });
 });
 
 describe("Braino GitHub App setup", () => {
@@ -151,7 +157,10 @@ describe("Braino GitHub App setup", () => {
 
   it("clears a legacy PAT only after the gateway sync succeeds", async () => {
     mocks.resolveWorkspaceGithubPlugin.mockResolvedValue(plugin);
-    mocks.connectGithubRepositoryWithPlugin.mockResolvedValue({ id: "github_connection" });
+    mocks.connectGithubRepositoryWithPlugin.mockResolvedValue({
+      id: "github_connection",
+      repository: "braininc/braino",
+    });
     mocks.syncGithubConnection.mockResolvedValue({ created: 1, updated: 2, unchanged: 3 });
 
     const response = await action({
@@ -177,8 +186,100 @@ describe("Braino GitHub App setup", () => {
       mocks.finishGithubGatewayMigration.mock.invocationCallOrder[0] ?? 0,
     );
     expect((response as Response).headers.get("location")).toBe(
-      "/integrations/github-app?synced=1",
+      "/integrations/github-app?synced=1&hook=current&repository=braininc%2Fbraino",
     );
+  });
+
+  // Okiemute, 2026-12-25: "Add hooks when the GitHub integration is connected".
+  describe("adding Braino's hook by pull request", () => {
+    const connect = () =>
+      action({
+        request: new Request("https://meta.braino.dev/integrations/github-app", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            intent: "connect_repository",
+            repository: "BrainoInc/braino",
+          }),
+        }),
+      });
+    const again = (connectionId: string) =>
+      action({
+        request: new Request("https://meta.braino.dev/integrations/github-app", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "hook_pull_request", connection_id: connectionId }),
+        }),
+      });
+    const connection = {
+      id: "github_connection",
+      repository: "braininc/braino",
+      active: true,
+      gatewayConnected: true,
+    };
+
+    beforeEach(() => {
+      mocks.resolveWorkspaceGithubPlugin.mockResolvedValue(plugin);
+      mocks.connectGithubRepositoryWithPlugin.mockResolvedValue(connection);
+      mocks.syncGithubConnection.mockResolvedValue({ created: 0, updated: 0, unchanged: 0 });
+      mocks.listGithubConnections.mockResolvedValue([connection]);
+    });
+
+    it("opens the pull request once the repository is connected and synced", async () => {
+      mocks.offerHookPullRequest.mockResolvedValue({
+        ok: true,
+        pullRequest: { number: 12, url: "https://github.com/braininc/braino/pull/12" },
+        skipped: [],
+      });
+      const response = (await connect()) as Response;
+      expect(mocks.offerHookPullRequest).toHaveBeenCalledWith({
+        provider: plugin,
+        repository: "braininc/braino",
+        workspaceHandle: "meta",
+        host: "https://meta.braino.dev",
+      });
+      expect(mocks.finishGithubGatewayMigration.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.offerHookPullRequest.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(response.headers.get("location")).toBe(
+        "/integrations/github-app?synced=1&hook=opened&repository=braininc%2Fbraino&pr=12",
+      );
+    });
+
+    it("keeps the connection when GitHub refuses the pull request, and says so", async () => {
+      mocks.offerHookPullRequest.mockResolvedValue({ ok: false, reason: "refused" });
+      expect(((await connect()) as Response).headers.get("location")).toBe(
+        "/integrations/github-app?synced=1&hook=refused&repository=braininc%2Fbraino",
+      );
+      mocks.offerHookPullRequest.mockRejectedValue(new Error("unexpected"));
+      expect(((await connect()) as Response).headers.get("location")).toBe(
+        "/integrations/github-app?synced=1&hook=unreadable&repository=braininc%2Fbraino",
+      );
+    });
+
+    it("offers it again for a connected repository, without syncing", async () => {
+      mocks.offerHookPullRequest.mockResolvedValue({
+        ok: true,
+        pullRequest: { number: 12, url: "https://github.com/braininc/braino/pull/12" },
+        skipped: [],
+      });
+      const response = (await again("github_connection")) as Response;
+      expect(mocks.syncGithubConnection).not.toHaveBeenCalled();
+      expect(response.headers.get("location")).toBe(
+        "/integrations/github-app?hook=opened&repository=braininc%2Fbraino&pr=12",
+      );
+    });
+
+    it("refuses a repository that isn't connected through the App", async () => {
+      expect(await again("someone_elses")).toEqual({
+        error: "Connect the repository through the GitHub App first.",
+      });
+      mocks.listGithubConnections.mockResolvedValue([{ ...connection, gatewayConnected: false }]);
+      expect(await again("github_connection")).toEqual({
+        error: "Connect the repository through the GitHub App first.",
+      });
+      expect(mocks.offerHookPullRequest).not.toHaveBeenCalled();
+    });
   });
 
   it("preserves a legacy PAT when the first gateway sync fails", async () => {

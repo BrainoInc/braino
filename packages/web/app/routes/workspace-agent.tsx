@@ -21,6 +21,7 @@ import { agentOnboarding } from "~/lib/agent-onboarding.server";
 //   no hook runs and nothing of Braino's reads their chats. Braino is added in
 //   the app's settings, then one message has it write a test Log and schedule
 //   standing rules: brief before replying, and record each chat as a Log.
+// Local and cloud agents end with the same message (Okiemute, 2026-12-25).
 // Below each, the person's agents signed in to Braino for the workspace,
 // and the computers their hooks run on, updating by themselves.
 //
@@ -33,7 +34,9 @@ import { agentOnboarding } from "~/lib/agent-onboarding.server";
 // Ported from hosted Braino (BrainoInc/hosted-braino#2007, #2009, #2010,
 // #2017; Meta Braino decision_01MA0V2KWYA2KMZ7GSQ05R4NP0). On this instance:
 // a cloud repository is set up by the same `braino connect` command, run in
-// it and committed, since this instance's GitHub App only reads; a cloud key
+// it and committed, or by the pull request Braino opens when an owner connects
+// the repository on the GitHub page (lib/connect-repository.server.ts;
+// Okiemute, 2026-12-25); a cloud key
 // is an Agent access token (it lasts a year); and "Connected so far" lists
 // the agents signed in through OAuth and the agents the hook briefs
 // (listConnectedAgents), not computers. Hosted's onboarding stepper stays there.
@@ -136,6 +139,8 @@ export async function loader({
     instructions: customInstructions(host, workspace.handle),
     // What a personal assistant is sent to set itself up.
     setup: setupMessage(workspace.handle, chats),
+    // The same message for a local or cloud agent, which has Braino as tools.
+    agentSetup: setupMessage(workspace.handle, chats, "tools"),
     agents: connected.agents,
     computers: connected.computers,
     hooks: connected.hooks.map((hook) => ({
@@ -384,6 +389,28 @@ function Local() {
         </div>
         <InYourAgent />
       </div>
+      <SetupMessage title={t("Then send your agent this message")} />
+    </div>
+  );
+}
+
+/**
+ * What a local or cloud agent is sent once Braino is added to it: the message
+ * a personal assistant gets (Okiemute, 2026-12-25). Its test Log shows the
+ * agent reaches the workspace, and its standing rules hold where no hook runs.
+ */
+function SetupMessage({ title }: { title?: string }) {
+  const { agentSetup } = useLoaderData<typeof loader>();
+  const t = useT();
+  return (
+    <div className="space-y-2">
+      {title ? <h3 className="text-sm font-semibold">{title}</h3> : null}
+      <Code text={agentSetup} prose />
+      <p className="text-[11px] text-muted-foreground">
+        {t(
+          "It writes a test Log now, checks Braino before replying about your work, and records each chat's outcome and decisions, in its own words.",
+        )}
+      </p>
     </div>
   );
 }
@@ -699,7 +726,7 @@ function Personal() {
   );
 }
 
-/** The repository is set up by the same command, run in it and committed. */
+/** The repository is set up by the same command, run in it and committed, or by Braino's pull request. */
 function RepositorySetup() {
   const { handle, host } = useLoaderData<typeof loader>();
   const t = useT();
@@ -708,6 +735,14 @@ function RepositorySetup() {
       <Code text={`npx braino connect ${handle} --host ${host}`} />
       <p className="text-[11px] text-muted-foreground">
         {t("Run this in the repository's folder, then commit and push the files it adds.")}
+      </p>
+      <p className="text-[11px] text-muted-foreground">
+        {t(
+          "Or have an owner connect the repository to Braino on GitHub: Braino opens a pull request with the same files.",
+        )}{" "}
+        <Link to="/integrations/github-app" className="text-primary">
+          {t("Connect Braino to GitHub")}
+        </Link>
       </p>
     </div>
   );
@@ -783,6 +818,9 @@ function CloudSetup() {
             </li>
           ))}
         </ul>
+      </Step>
+      <Step n={3} title={t("Send each agent this message")}>
+        <SetupMessage />
       </Step>
     </ol>
   );
