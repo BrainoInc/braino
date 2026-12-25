@@ -14,6 +14,7 @@ import {
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
 import { safeReturnPath } from "~/lib/safe-return-path";
+import { setupAudience } from "~/lib/setup-link";
 import { setupTokenError } from "~/lib/setup-token.server";
 
 function failed(reason: string): Response {
@@ -71,7 +72,12 @@ export async function action({ request }: { request: Request }) {
   try {
     const begun = await beginCentralSignIn(request, central.client, {
       next: "/",
-      setup: { workspaceName, workspaceHandle, ownerUsername },
+      setup: {
+        workspaceName,
+        workspaceHandle,
+        ownerUsername,
+        audience: setupAudience(text(form, "workspace_audience")),
+      },
     });
     return redirect(begun.location, { headers: { "Set-Cookie": begun.cookie } });
   } catch {

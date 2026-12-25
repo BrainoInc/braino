@@ -5,7 +5,16 @@ export const SETUP_LINK_FIELDS = [
   "owner_name",
   "owner_username",
   "owner_email",
+  "workspace_audience",
 ] as const;
+
+/** Who the workspace is for, when whoever made the link already asked. */
+export type SetupAudience = "personal" | "team";
+
+/** The answer when it is one of the two, else undefined: anything else is asked again. */
+export function setupAudience(value: unknown): SetupAudience | undefined {
+  return value === "personal" || value === "team" ? value : undefined;
+}
 
 export type SetupLinkField = (typeof SETUP_LINK_FIELDS)[number];
 
@@ -41,7 +50,9 @@ export function readSetupLink(hash: string): SetupLink | null {
   const values: SetupLink["values"] = {};
   for (const field of SETUP_LINK_FIELDS) {
     const value = carried.get(field)?.trim();
-    if (value && value.length <= MAX_VALUE_LENGTH) values[field] = value;
+    if (!value || value.length > MAX_VALUE_LENGTH) continue;
+    if (field === "workspace_audience" && !setupAudience(value)) continue;
+    values[field] = value;
   }
   return { token, values };
 }

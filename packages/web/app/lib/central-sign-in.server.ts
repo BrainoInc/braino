@@ -253,7 +253,12 @@ export interface PendingCentralSignIn {
   invitation?: string;
   /** The workspace to create, when this is the owner's first sign-in: the
    *  setup token was checked before they left. */
-  setup?: { workspaceName: string; workspaceHandle: string; ownerUsername: string };
+  setup?: {
+    workspaceName: string;
+    workspaceHandle: string;
+    ownerUsername: string;
+    audience?: "personal" | "team";
+  };
 }
 
 export function pendingCookie(pending: PendingCentralSignIn): string {

@@ -39,6 +39,17 @@ describe("a setup link", () => {
     expect(read).toEqual({ token, values: { owner_name: "Ada" } });
   });
 
+  it("carries who the workspace is for, and drops any other answer to that", () => {
+    const link = setupLink("https://acme.braino.example/", token, {
+      workspace_audience: "personal",
+    });
+    expect(readSetupLink(new URL(link).hash)?.values).toEqual({ workspace_audience: "personal" });
+    expect(readSetupLink(`#setup=${token}&workspace_audience=team`)?.values).toEqual({
+      workspace_audience: "team",
+    });
+    expect(readSetupLink(`#setup=${token}&workspace_audience=everyone`)?.values).toEqual({});
+  });
+
   it("is not a setup link without a token", () => {
     expect(readSetupLink("")).toBeNull();
     expect(readSetupLink("#")).toBeNull();

@@ -37,6 +37,9 @@ export interface InitializeSingleWorkspaceInput {
   /** The central account setting this Braino up, which the owner is from then
    *  on ("Log in with Braino", decision_01MACH9393GCHD1CE7MZ29QTPZ). */
   centralAccount?: { issuer: string; subject: string };
+  /** Who the workspace is for, when the owner already said so where they
+   *  asked for this Braino. The guide then starts past that question. */
+  audience?: "personal" | "team";
 }
 
 export interface InitializedSingleWorkspace {
@@ -95,9 +98,23 @@ export async function initializeSingleWorkspace(
     const ownerId = makeEntityId("user", generateUlid());
     const insertedOwner = await client.query<{ stamp: string }>(
       `INSERT INTO users (id, username, name, email, password_hash, data)
-       VALUES ($1, $2, $3, $4, $5, '{"collectionSetup":{"step":"audience"}}'::jsonb)
+       VALUES ($1, $2, $3, $4, $5, jsonb_build_object('collectionSetup', $6::jsonb))
        RETURNING stamp`,
-      [ownerId, ownerUsername, ownerName, ownerEmail, ownerPasswordHash],
+      [
+        ownerId,
+        ownerUsername,
+        ownerName,
+        ownerEmail,
+        ownerPasswordHash,
+        // The same steps the guide's own audience question leads to.
+        JSON.stringify(
+          input.audience === "personal"
+            ? { step: "uses", personal: true }
+            : input.audience === "team"
+              ? { step: "communication", personal: false }
+              : { step: "audience" },
+        ),
+      ],
     );
     const ownerStamp = insertedOwner.rows[0]?.stamp;
     if (!ownerStamp) throw new Error("The owner session stamp was not created.");

@@ -56,6 +56,29 @@ describe("single-workspace host", () => {
     });
   });
 
+  it("starts the owner's guide past the audience question when it was already answered", async () => {
+    const step = async (audience?: "personal" | "team") => {
+      db = await freshDb();
+      const { owner } = await initializeSingleWorkspace(client(), {
+        workspaceHandle: "acme",
+        workspaceName: "Acme",
+        ownerEmail: "owner@example.com",
+        ownerUsername: "owner",
+        ownerName: "Acme Owner",
+        ownerPasswordHash: "scrypt$salt$key",
+        audience,
+      });
+      const { rows } = await db.query<{ setup: unknown }>(
+        "SELECT data->'collectionSetup' AS setup FROM users WHERE id=$1",
+        [owner.id],
+      );
+      return rows[0]?.setup;
+    };
+    expect(await step()).toEqual({ step: "audience" });
+    expect(await step("personal")).toEqual({ step: "uses", personal: true });
+    expect(await step("team")).toEqual({ step: "communication", personal: false });
+  });
+
   it("refuses a second workspace without changing the existing installation", async () => {
     await initializeSingleWorkspace(client(), {
       workspaceHandle: "acme",
