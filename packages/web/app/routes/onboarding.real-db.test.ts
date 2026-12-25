@@ -564,6 +564,8 @@ describe("collection onboarding", () => {
     const page = await visit();
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.included).toContain("Glossary");
+    expect(page.included).toContain("Decisions");
+    expect(page.collections.filter((c) => c.id.endsWith("decisions"))).toEqual([]);
     expect(page.collections.some((c) => c.id === "braino.glossary")).toBe(false);
     expect(page.collections.some((c) => c.id === "braino.github-issues")).toBe(true);
     expect(page.collections.find((c) => c.id === "braino.meetings")?.name).toBe("Fireflies");

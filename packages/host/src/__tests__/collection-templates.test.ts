@@ -35,18 +35,16 @@ describe("orphaned pre-unification templates are gone", () => {
 });
 
 describe("removed templates are gone", () => {
-  // Only the plural `glossaries` handle stays deleted. The glossary concept
-  // returns as the singular `glossary` template (reshaped around References),
-  // the decision-record templates return on a shared core
-  // (`decision-record-templates.ts`), and `org-chart` returns as the
-  // abstraction for documenting org structure — all tested below. The
-  // `data-decisions` flavor folded into `architectural-decisions`, which now
-  // subsumes data-modeling, storage, and governance decisions. `github-bugs`
-  // became `github-issues`: GitHub brings every issue, not only bugs.
-  // `product-roadmap` went on 2026-11-08: Alexander asked to delete the shipped
-  // roadmap default and design a roadmap collection from scratch, so no
-  // template carries that handle until the new one does.
-  for (const name of ["glossaries", "data-decisions", "github-bugs", "product-roadmap"]) {
+  for (const name of [
+    "glossaries",
+    "security-decisions",
+    "product-decisions",
+    "design-decisions",
+    "architectural-decisions",
+    "data-decisions",
+    "github-bugs",
+    "product-roadmap",
+  ]) {
     it(`does not register the removed \`${name}\` template`, () => {
       expect(findCollectionTemplateByName(name)).toBeUndefined();
       expect(DEFAULT_COLLECTION_TEMPLATES.some((t) => t.name === name)).toBe(false);
@@ -56,11 +54,9 @@ describe("removed templates are gone", () => {
   it("ships exactly the surviving templates", () => {
     expect(DEFAULT_COLLECTION_TEMPLATES.map((t) => t.name).sort()).toEqual([
       "agents-chats",
-      "architectural-decisions",
       "bugs",
       "codebase",
       "decisions",
-      "design-decisions",
       "documents",
       "evals",
       "faq",
@@ -72,8 +68,6 @@ describe("removed templates are gone", () => {
       "notion",
       "org-chart",
       "process",
-      "product-decisions",
-      "security-decisions",
       "slack",
       "test-scenarios",
     ]);

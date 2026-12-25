@@ -1,8 +1,5 @@
-// All decision logs share the same decision record and lifecycle. The default
-// log categorizes each choice. Teams can still opt into a separate domain log
-// with its own guidance and permissions.
 import type { Lifecycle } from "@braino/shared";
-import type { CollectionTemplate, TemplatePolicy } from "./collection-templates.js";
+import type { CollectionTemplate } from "./collection-templates.js";
 
 /**
  * A decision record fires its completeness gates on the two *committed* stages —
@@ -14,12 +11,15 @@ import type { CollectionTemplate, TemplatePolicy } from "./collection-templates.
  */
 const DECISION_COMMITTED_LIFECYCLES: Lifecycle[] = ["queued", "active"];
 
-/**
- * The policies every decision-record collection shares, regardless of domain. The
- * domain templates append their fit gate and domain guidance to this list.
- */
-function decisionRecordCore(): TemplatePolicy[] {
-  return [
+export const DECISIONS_TEMPLATE: CollectionTemplate = {
+  defaultNodeLifecycle: "drafting",
+  perspectives: [{ slug: "list", isDefault: true }],
+  name: "decisions",
+  label: "Decisions",
+  icon: "⚖️",
+  description:
+    "Keep each decision in one place with its rationale, alternatives and one or more categories.",
+  policies: [
     // ── Membership: node + edge allowlists (deterministic, block) ───────────
     {
       // A decision record is the Decisions themselves plus the supporting cast
@@ -106,9 +106,7 @@ function decisionRecordCore(): TemplatePolicy[] {
     // make a record useless later without standing between the author and a save.
     // They fire only on the committed stages (queued/active), like the
     // deterministic completeness gates: a `drafting` sketch is a work in progress
-    // and shouldn't be nagged about incomplete rationale or unlisted options. (The
-    // domain-fit nudge below is the exception — it fires on every stage so an
-    // author is steered to the right decision log early.)
+    // and shouldn't be nagged about incomplete rationale or unlisted options.
     {
       on_violation: "warn",
       predicate: {
@@ -162,138 +160,14 @@ function decisionRecordCore(): TemplatePolicy[] {
       policy:
         "Agents should read `GET /<handle>/api/authoring-contract.json` and write with `POST /<handle>/api/changesets.json`, creating each Decision together with its `attributed_to`, `constrained_by`, and `supports` edges in the same changeset rather than as disconnected nodes.",
     },
-  ];
-}
-
-/**
- * One decision-record domain: its identity, the LLM-judged fit gate that nudges
- * authors when a record belongs in a *different* decision log, and the handful of
- * domain-specific guidance lines appended to the shared core.
- */
-interface DecisionFlavor {
-  name: string;
-  label: string;
-  icon: string;
-  description: string;
-  /** The `spec` for the domain-fit probabilistic gate (warn). */
-  fitSpec: string;
-  /** Domain-specific prose guidance appended after the core. */
-  guidance: string[];
-}
-
-const FLAVORS: DecisionFlavor[] = [
-  {
-    name: "architectural-decisions",
-    label: "Architectural decisions (ADR)",
-    icon: "🏛️",
-    description:
-      "Record architecturally significant decisions (ADRs) — system structure, technology choices, and how data is modeled, stored, and governed — as an append-only log of the context, the options weighed, the choice, and its consequences.",
-    fitSpec:
-      "Check the Decision. PASS when it records an architecturally significant choice — one that shapes system structure or runtime topology, selects a core technology or the datastore an application runs on, affects a quality attribute (scalability, performance, reliability, maintainability), spans components, or is costly to reverse. This includes how data is structured and governed within the system: the data model, schema, or grain; the storage format, partitioning, or layout of a dataset; pipelines and transformations; the source of truth; data lineage; and retention, privacy, or governance rules. FAIL when it is a routine, local coding choice with no structural or cross-cutting impact, a non-technical product or design decision, or a security decision — a choice made to protect the system, its data, or its users, such as access control, secrets, encryption, or an accepted security risk — record those in their own logs.",
-    guidance: [
-      "An ADR's decision drivers are its architecturally significant requirements — the quality attributes and constraints it must satisfy (a latency budget, a compliance rule, team skills, cost). Capture each as a Rule linked by `constrained_by`.",
-      "Spell out the technical consequences in the `decision` prose, including what becomes harder: the new constraints, the operational burden, and the technical debt the choice deliberately takes on.",
-      "Reference the components, services, and external standards an ADR governs so the record sits next to the architecture it concerns.",
-      "Name the migration, backfill, or cutover a decision requires — the operational path to adopt it — in the `decision` prose, so the record carries not just the choice but how the system gets there.",
-      "When a decision concerns data, make its data dimension explicit: the grain and source of truth it establishes (what one row or record represents, and which system owns it), the lineage it affects, and its governance impact — privacy classification, retention, and access. Capture data contracts, SLAs, and quality thresholds as Rules via `constrained_by`, and the data-quality checks that enforce them as Evals via `supports`.",
-    ],
-  },
-  {
-    name: "product-decisions",
-    label: "Product decisions",
-    icon: "🧭",
-    description:
-      "Record product decisions — what to build and why, for which users, with the expected impact — and revisit them when the context changes.",
-    fitSpec:
-      "Check the Decision. PASS when it records a product choice — what to build (or not build), for which users, and why — tied to a user problem or a business goal. FAIL when it is a pure engineering or implementation choice with no product rationale (record that as an architectural decision instead).",
-    guidance: [
-      "State the user problem and business goal the decision serves — capture it as a Rule (the decision driver) via `constrained_by`, or link the brief/research as a Reference via `supports`.",
-      "Name the success metric and how it will be validated as an Eval linked by `supports`, so the decision can be judged against its expected impact, not just its intent.",
-      "Every product decision is made in a context that will change. Note the review trigger in the prose — the date, assumption, or threshold that should prompt revisiting it — and supersede the record when that trigger fires.",
-    ],
-  },
-  {
-    name: "design-decisions",
-    label: "Design decisions",
-    icon: "🎨",
-    description:
-      "Record design decisions — UX, interaction, and visual choices — grounded in user needs, evidence, and design principles.",
-    fitSpec:
-      "Check the Decision. PASS when it records a design choice — UX, interaction, information architecture, content, or visual — grounded in user needs and design principles. FAIL when it is a backend or architecture choice with no user-facing surface, or a product-scope decision about what to build (record those in their own logs).",
-    guidance: [
-      "Ground the rationale in evidence: link the user research, usability test, or experiment that informed the decision as an Eval (`supports`), and the mockups, prototypes, or design specs as References (`supports`).",
-      "Capture the design principles and constraints that drove the decision — accessibility requirements, platform conventions, the design system — as Rules via `constrained_by`.",
-    ],
-  },
-  {
-    name: "security-decisions",
-    label: "Security decisions",
-    icon: "🛡️",
-    description:
-      "Record security decisions — how systems, data, and people are protected, which threats each choice answers, and which risks are accepted, by whom, and until when.",
-    fitSpec:
-      "Check the Decision. PASS when it records a choice about how systems, data, or people are protected: authentication and access control, secrets and key management, encryption, network exposure, dependency and supply-chain trust, vulnerability handling and patching, security logging, detection, or incident response, a security control adopted to meet a compliance obligation, or a security risk accepted or exception granted. FAIL when it is an architectural, product, or design choice made for some purpose other than protection — record those in their own logs.",
-    guidance: [
-      "Name the threat the decision answers and the asset it protects — what could go wrong, to what, and how likely and how bad — in the `decision` prose, or link the threat model as a Reference via `supports`. A control with no named threat can't be re-judged when the threat changes.",
-      "State the residual risk the decision leaves in place, and attribute the Decision to the Principal who owns that risk — the person accountable for accepting it, not only the one who built the control.",
-      "A risk acceptance or a security exception is temporary: give it an expiry or review date and the compensating controls that hold until then in the `decision` prose, and supersede or retire it when that date passes.",
-      "Capture the obligations that drove the decision — a compliance requirement (SOC 2, ISO 27001, GDPR, PCI DSS), a contract term, a security standard (OWASP ASVS, CIS Benchmarks) — as Rules via `constrained_by`, and the evidence that the control works — a penetration test, a scan, an audit finding, a control test — as Evals via `supports`.",
-      "Never write a secret, a credential, a private key, or a working exploit for an unfixed weakness into a record: everyone who can read the collection, and their agents, reads it. Say where the secret is kept, or link the restricted ticket, instead.",
-    ],
-  },
-];
-
-const decisionLog = {
-  defaultNodeLifecycle: "drafting",
-  perspectives: [{ slug: "list", isDefault: true }],
-} satisfies Pick<CollectionTemplate, "defaultNodeLifecycle" | "perspectives">;
-
-const decisions: CollectionTemplate = {
-  ...decisionLog,
-  name: "decisions",
-  label: "Decisions",
-  icon: "⚖️",
-  description:
-    "Keep each decision in one place with its rationale, alternatives and one or more categories.",
-  policies: [
-    ...decisionRecordCore(),
     {
       policy:
         'Assign one or more categories yourself based on the choice. Write short labels in the categories array, for example ["Product", "Design"]. Reuse labels and record a choice only once even when it spans categories.',
       predicate: { kind: "requires_field", fields: ["categories"], when_node_type: ["decision"] },
     },
+    {
+      policy:
+        "For a security decision, name the threat, the asset it affects, the residual risk and the Principal who owns that risk. Record compensating controls and an expiry date for exceptions. Never write a secret, credential or working exploit into a record.",
+    },
   ],
 };
-
-/** Build one domain template from the shared core plus its flavor. */
-function decisionRecordTemplate(flavor: DecisionFlavor): CollectionTemplate {
-  return {
-    name: flavor.name,
-    label: flavor.label,
-    icon: flavor.icon,
-    description: flavor.description,
-    ...decisionLog,
-    policies: [
-      ...decisionRecordCore(),
-      // ── Domain fit (probabilistic, warn) ──────────────────────────────────
-      // A nudge, not a block: the author opted into this log by picking the
-      // template, so the gate just surfaces "this looks like a decision for a
-      // different log" rather than second-guessing the choice.
-      {
-        on_violation: "warn",
-        predicate: {
-          kind: "probabilistic",
-          spec: flavor.fitSpec,
-          when_node_type: ["decision"],
-        },
-      },
-      // ── Domain guidance (prose) ───────────────────────────────────────────
-      ...flavor.guidance.map((policy): TemplatePolicy => ({ policy })),
-    ],
-  };
-}
-
-export const DECISION_RECORD_TEMPLATES: CollectionTemplate[] = [
-  decisions,
-  ...FLAVORS.map(decisionRecordTemplate),
-];

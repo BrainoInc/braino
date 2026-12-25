@@ -140,3 +140,30 @@ describe("Señor Braino workspace answer", () => {
     );
   });
 });
+
+it("grounds a follow-up about Design decisions in the labeled records", async () => {
+  const setup = await fixture();
+  await db.exec(`
+    INSERT INTO nodes(id, collection_id, node_type, prose, extra) VALUES
+    ('decision_ui','collection_decisions','decision','Keep the header visible','{"categories":["Product","Design"]}'),
+    ('decision_db','collection_decisions','decision','Database design decisions','{"categories":["Architecture"]}')
+  `);
+  const complete = vi
+    .fn()
+    .mockResolvedValue({ content: "The header stays visible.", model: "test:model" });
+  const input = {
+    workspaceId: setup.workspace.id,
+    userId: setup.owner.id,
+    history: [{ role: "user" as const, content: "Where did the model checks move?" }],
+    baseUrl: "https://braino.example",
+    chat: { complete },
+  };
+  await answerWorkspaceQuestion(client(), { ...input, question: "What are our design decisions?" });
+  const context = complete.mock.calls[0]?.[0].messages.at(-1).content;
+  expect(context).toContain("decision_ui");
+  expect(context).toContain('"Design"');
+  expect(context).not.toContain("decision_db");
+  expect(context).not.toContain("decision_model_setup");
+  await answerWorkspaceQuestion(client(), { ...input, question: "category:Missing" });
+  expect(complete).toHaveBeenCalledOnce();
+});

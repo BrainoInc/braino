@@ -253,11 +253,7 @@ export async function suggestions(
             tools.has(collection.fillsFrom.app.toLowerCase()),
       )
       .map(({ collection }) => collection.id);
-    // Dedicated decision logs are a manual choice for teams with separate access needs.
-    const candidates = open.filter(
-      ({ collection }) => !collection.template?.endsWith("-decisions"),
-    );
-    const picks = await recommend(client, owner.workspace.id, answer, candidates);
+    const picks = await recommend(client, owner.workspace.id, answer, open);
     return [...new Set([...first, ...picks])].slice(0, maximum + first.length);
   });
 }
