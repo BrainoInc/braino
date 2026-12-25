@@ -232,10 +232,21 @@ export function agentInstructionsForWorkspace(
  * none) with its decisions, in its own words. Nothing is scheduled: Claude
  * refused a nightly task because a scheduled run can't read the day's chats
  * (Okiemute, 2026-12-16, decision_01MA0EEVQ3Z70WHSJ2C2ZF2BNS).
+ *
+ * Local and cloud agents are sent the same message (Okiemute, 2026-12-25:
+ * the standing rules are "for all agents, not only personal assistants ...
+ * similar to what we have for personal agents"), so the test Log shows the
+ * agent reaches the workspace and the rules hold where no hook runs. They
+ * have Braino as tools, not as an app's connector, which is all `via` changes.
  */
-export function setupMessage(workspaceHandle: string, chats: string | null): string {
+export function setupMessage(
+  workspaceHandle: string,
+  chats: string | null,
+  via: "connector" | "tools" = "connector",
+): string {
   const log = chats ?? `${workspaceHandle}'s Agents chats collection`;
-  return `Set up Braino for ${workspaceHandle}, using the Braino connector:
+  const using = via === "tools" ? "using Braino's tools" : "using the Braino connector";
+  return `Set up Braino for ${workspaceHandle}, ${using}:
 1. Now, write a Log to ${log} saying you're connected.
 2. From now on, before replying about the user's work, get a Braino brief for ${workspaceHandle} with a short summary of the request, leaving out private details. Use it as context and mention the record ids it gives you.
 3. From now on, once a chat about the user's work reaches an outcome, write one short Log to ${log} of who asked for what and what came of it, and record each decision made as a Decision where the brief says. Use your own words: never paste the conversation.

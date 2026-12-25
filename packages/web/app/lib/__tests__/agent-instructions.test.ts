@@ -577,6 +577,15 @@ describe("setupMessage", () => {
     expect(message).toContain("never paste the conversation");
   });
 
+  // Okiemute, 2026-12-25: local and cloud agents get the same message; they
+  // have Braino as tools, not as an app's connector.
+  it("is the same message for a local or cloud agent, naming Braino's tools", () => {
+    const forAgent = setupMessage("acme", "acme-agents-chats", "tools");
+    expect(forAgent).toContain("Set up Braino for acme, using Braino's tools:");
+    expect(forAgent.replace("using Braino's tools", "using the Braino connector")).toBe(message);
+    expect(message).toContain("Set up Braino for acme, using the Braino connector:");
+  });
+
   it("names the Agents chats collection by what it is when the workspace has none", () => {
     expect(setupMessage("acme", null)).toContain(
       "write a Log to acme's Agents chats collection saying you're connected.",

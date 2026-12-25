@@ -63,6 +63,8 @@ function Value({ children }: { children: React.ReactNode }) {
 export default function OwnGithubAppPage() {
   const t = useT();
   const [auditor, setAuditor] = useState(false);
+  // On unless the team turns it off: connecting a repository offers it Braino's hook.
+  const [hook, setHook] = useState(true);
   const [typed, setTyped] = useState("");
   const origin = gatewayOrigin(typed);
   const addresses = ownAppAddresses(origin ?? "https://<gateway>");
@@ -123,6 +125,24 @@ export default function OwnGithubAppPage() {
               </span>
               <span className="block text-xs text-muted-foreground">
                 {t("Adds write access to checks and pull requests.")}
+              </span>
+            </span>
+          </label>
+          <label className="neu-button flex items-start gap-3 rounded-md p-3 text-sm">
+            <input
+              type="checkbox"
+              checked={hook}
+              onChange={(event) => setHook(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+            />
+            <span className="space-y-0.5">
+              <span className="block font-semibold text-foreground">
+                {t("Add Braino's hook to connected repositories")}
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                {t(
+                  "Braino opens a pull request with its hook for a person to merge. Adds write access to contents and pull requests.",
+                )}
               </span>
             </span>
           </label>
@@ -192,7 +212,7 @@ export default function OwnGithubAppPage() {
               </ul>
               <p className="font-semibold">{t("Repository permissions")}</p>
               <ul className="space-y-1">
-                {ownAppPermissions(auditor).map((permission) => (
+                {ownAppPermissions(auditor, hook).map((permission) => (
                   <li key={permission.name} className="flex gap-3">
                     <span className="w-32 shrink-0 font-mono">{permission.name}</span>
                     <span className="text-muted-foreground">{t(permission.access)}</span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { githubAppOutcome } from "../github-app-outcome";
+import { githubAppOutcome, hookOutcome } from "../github-app-outcome";
 
 const outcome = (query: string) => githubAppOutcome(new URLSearchParams(query));
 
@@ -50,5 +50,48 @@ describe("what came of installing the GitHub App", () => {
       tone: "connected",
       text: "The GitHub auditor is off.",
     });
+  });
+});
+
+// Okiemute, 2026-12-25: connecting a repository adds Braino's hook by pull request.
+describe("what came of the pull request that adds Braino's hook", () => {
+  const hook = (query: string) => hookOutcome(new URLSearchParams(query));
+
+  it("says nothing on a visit the page didn't send the owner to", () => {
+    expect(hook("")).toBeNull();
+    expect(hook("synced=1")).toBeNull();
+    expect(hook("hook=opened")).toBeNull();
+    expect(hook("hook=nonsense&repository=acme/site")).toBeNull();
+  });
+
+  it("links the pull request it opened", () => {
+    expect(hook("hook=opened&repository=acme/site&pr=12")).toEqual({
+      tone: "connected",
+      text: "Braino opened a pull request in {repository} that adds its hook. Merge it so every agent that works there uses this workspace.",
+      repository: "acme/site",
+      pullRequestUrl: "https://github.com/acme/site/pull/12",
+      permissionsUrl: null,
+    });
+  });
+
+  it("says so when the repository holds every file already", () => {
+    expect(hook("hook=current&repository=acme/site")).toMatchObject({
+      tone: "connected",
+      pullRequestUrl: null,
+    });
+  });
+
+  it("names the permissions and where GitHub settles them when a write is refused", () => {
+    const refused = hook("hook=refused&repository=acme/site");
+    expect(refused?.tone).toBe("error");
+    expect(refused?.text).toContain("Contents and Pull requests set to Read and write");
+    expect(refused?.permissionsUrl).toBe("https://github.com/acme/site/settings/installations");
+  });
+
+  it("never builds a link from a repository or number that isn't one", () => {
+    expect(hook("hook=opened&repository=acme/site/../x&pr=1")).toBeNull();
+    expect(hook("hook=opened&repository=evil.example%2F%3Fx&pr=1")).toBeNull();
+    expect(hook("hook=opened&repository=acme/site&pr=1%2F..%2Fx")?.pullRequestUrl).toBeNull();
+    expect(hook("hook=opened&repository=acme/site&pr=0")?.pullRequestUrl).toBeNull();
   });
 });
