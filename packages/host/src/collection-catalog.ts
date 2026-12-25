@@ -81,9 +81,15 @@ interface BuiltIn {
   useCase: CollectionUseCase;
 }
 
-const decision = (area: string): BuiltIn => ({
-  template: `${area}-decisions`,
-  keywords: [area, "decisions", "why", "adr", "choices"],
+const decision = (area?: string): BuiltIn => ({
+  template: area ? `${area}-decisions` : "decisions",
+  keywords: [
+    ...(area ? [area] : ["product", "architecture", "design", "security", "business"]),
+    "decisions",
+    "why",
+    "adr",
+    "choices",
+  ],
   records: [
     {
       name: "Decision",
@@ -154,6 +160,7 @@ const BUILT_INS: BuiltIn[] = [
     records: [{ name: "File", nodeType: "reference", description: "Its text, kept in sync." }],
     useCase: "Docs and notes",
   },
+  decision(),
   decision("architectural"),
   decision("product"),
   decision("design"),

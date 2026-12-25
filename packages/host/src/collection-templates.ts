@@ -2157,7 +2157,7 @@ export const DEFAULT_COLLECTION_TEMPLATES: CollectionTemplate[] = [
     policies: [
       {
         policy:
-          "Only Logs belong here: one per chat. What a chat produced goes in the collection that holds that kind of knowledge — a Decision in the Product decisions, Design decisions, Architectural decisions or Security decisions collection (and, when it is about a business process, in Processes too), an idea in Ideas, a bug in the Bug tracker — and the chat's Log points to it.",
+          "Only Logs belong here: one per chat. What a chat produced goes in the collection that holds that kind of knowledge — a Decision once in Decisions with all applicable categories (update the relevant process in Processes too), an idea in Ideas, a bug in the Bug tracker — and the chat's Log points to it.",
         predicate: { kind: "requires_node_type", node_types: ["log"] },
       },
       {
@@ -2182,8 +2182,7 @@ export const DEFAULT_COLLECTION_TEMPLATES: CollectionTemplate[] = [
       },
     ],
   },
-  // The four decision-record templates (ADR, product, design, data) share one
-  // core and live in their own module; see `decision-record-templates.ts`.
+  // The shared decision log and optional domain-specific logs.
   ...DECISION_RECORD_TEMPLATES,
 ];
 

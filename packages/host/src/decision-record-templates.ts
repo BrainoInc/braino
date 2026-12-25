@@ -1,39 +1,6 @@
-/**
- * Decision-record templates — Architectural (ADR), Product, Design, and Security.
- *
- * All four document the SAME thing in four domains: a decision, its context
- * and rationale, the options weighed, who is accountable, and the forces that
- * drove it — kept as an append-only log so a future reader can tell *why* the
- * call was made and whether it still holds. Industry practice (Nygard ADRs,
- * MADR, product decision records, design decision records, security decision
- * records and risk acceptances) converges on one
- * record shape:
- *
- *   question → considered options (+ why rejected) → chosen + rationale,
- *   with a status that moves Proposed → Accepted → Superseded, the people
- *   accountable, the drivers/criteria, the evidence, and supersession (never
- *   edit an accepted record — replace it and link the two).
- *
- * That shape already IS the `decision` node: `question`, `alternatives`
- * (`{name, rejected_because}`), `chosen` (null while drafting), `decision`
- * (the rationale prose), `decided_at`, plus the shared `lifecycle`. So the
- * four templates need NO new node type — they cultivate the existing Decision
- * and map the universal status onto the node lifecycle:
- *
- *   drafting = draft / RFC (the choice may still be open, `chosen` may be empty)
- *   queued   = proposed   (fully formed, awaiting sign-off)
- *   active   = accepted   (in force)
- *   retired  = deprecated / superseded (the replacement carries a `replaces` edge)
- *
- * The four share ONE core (`decisionRecordCore`) and differ only in a
- * domain-fit gate plus a few lines of domain guidance (`FLAVORS`). Adding a
- * fifth decision flavor is one `FLAVORS` entry — there is deliberately no
- * fifth copy of the core policy list to keep in sync. Data-modeling, storage,
- * and governance decisions are recorded as ADRs — the architectural flavor
- * subsumes them rather than carrying a separate data log. A choice made to
- * protect the system — access, secrets, encryption, an accepted risk — is a
- * security decision, and the ADR gate sends it there.
- */
+// All decision logs share the same decision record and lifecycle. The default
+// log categorizes each choice. Teams can still opt into a separate domain log
+// with its own guidance and permissions.
 import type { Lifecycle } from "@braino/shared";
 import type { CollectionTemplate, TemplatePolicy } from "./collection-templates.js";
 
@@ -276,6 +243,28 @@ const FLAVORS: DecisionFlavor[] = [
   },
 ];
 
+const decisionLog = {
+  defaultNodeLifecycle: "drafting",
+  perspectives: [{ slug: "list", isDefault: true }],
+} satisfies Pick<CollectionTemplate, "defaultNodeLifecycle" | "perspectives">;
+
+const decisions: CollectionTemplate = {
+  ...decisionLog,
+  name: "decisions",
+  label: "Decisions",
+  icon: "⚖️",
+  description:
+    "Keep each decision in one place with its rationale, alternatives and one or more categories.",
+  policies: [
+    ...decisionRecordCore(),
+    {
+      policy:
+        'Assign one or more categories yourself based on the choice. Write short labels in the categories array, for example ["Product", "Design"]. Reuse labels and record a choice only once even when it spans categories.',
+      predicate: { kind: "requires_field", fields: ["categories"], when_node_type: ["decision"] },
+    },
+  ],
+};
+
 /** Build one domain template from the shared core plus its flavor. */
 function decisionRecordTemplate(flavor: DecisionFlavor): CollectionTemplate {
   return {
@@ -283,12 +272,7 @@ function decisionRecordTemplate(flavor: DecisionFlavor): CollectionTemplate {
     label: flavor.label,
     icon: flavor.icon,
     description: flavor.description,
-    // New decisions start as drafts so a record can be sketched freely; the
-    // completeness gates fire only once it is proposed (`queued`) or accepted.
-    defaultNodeLifecycle: "drafting",
-    // A decision log is fundamentally a filterable list of records, so open the
-    // overview on the built-in List perspective. (Graph stays attached behind it.)
-    perspectives: [{ slug: "list", isDefault: true }],
+    ...decisionLog,
     policies: [
       ...decisionRecordCore(),
       // ── Domain fit (probabilistic, warn) ──────────────────────────────────
@@ -309,7 +293,7 @@ function decisionRecordTemplate(flavor: DecisionFlavor): CollectionTemplate {
   };
 }
 
-/**
- * The four decision-record templates, spread into `DEFAULT_COLLECTION_TEMPLATES`.
- */
-export const DECISION_RECORD_TEMPLATES: CollectionTemplate[] = FLAVORS.map(decisionRecordTemplate);
+export const DECISION_RECORD_TEMPLATES: CollectionTemplate[] = [
+  decisions,
+  ...FLAVORS.map(decisionRecordTemplate),
+];

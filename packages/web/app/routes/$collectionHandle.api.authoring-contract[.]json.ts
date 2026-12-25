@@ -42,7 +42,7 @@ export async function loader({
           body: {
             prose: "The record's canonical text",
             lifecycle: "optional: drafting | queued | active | retired",
-            extra: { question: "Optional per-type fields" },
+            extra: { question: "What should change?", categories: ["Product", "Design"] },
           },
         },
         note: "Creates a node with immutable version history and an audit event. Aliases are returned for use by clients.",

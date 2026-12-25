@@ -2,6 +2,7 @@ import type { PoolClient } from "@braino/db";
 import type { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
+import { DEFAULT_WORKSPACE_COLLECTION_TEMPLATES } from "../host.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 import {
   WorkspaceAdminError,
@@ -49,7 +50,7 @@ describe("single-workspace administration", () => {
         timesTimeZone: "America/Los_Angeles",
       },
       counts: {
-        collections: 9,
+        collections: DEFAULT_WORKSPACE_COLLECTION_TEMPLATES.length,
         records: 0,
         collaborators: 1,
         connections: 0,

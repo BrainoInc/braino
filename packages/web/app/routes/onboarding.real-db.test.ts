@@ -9,6 +9,7 @@ import { freshDb } from "../../../db/src/__tests__/fresh-db";
 import { handleMcpMessage } from "../lib/mcp-server";
 import { createSessionCookie } from "../lib/session.server";
 import { loader as root } from "../root";
+import { loader as records, action as saveRecord } from "./$collectionHandle";
 import { loader as home } from "./_index";
 import { loader as addCollection } from "./collections.add";
 import { action as sourceAction } from "./integrations";
@@ -390,7 +391,7 @@ describe("collection onboarding", () => {
     expect((await db.query("SELECT data FROM users")).rows).toEqual([
       { data: { other: "intact" } },
     ]);
-    expect((await db.query("SELECT id FROM collections")).rows).toHaveLength(9);
+    expect((await db.query("SELECT id FROM collections")).rows).toHaveLength(6);
   });
 
   it("accepts opt-in only from the secured original owner on this site", async () => {
@@ -426,7 +427,8 @@ describe("collection onboarding", () => {
     });
     expect(await visit()).toMatchObject({ step: "collections" });
     expect(mocks.complete).toHaveBeenCalledTimes(1);
-    expect((await db.query("select id from collections")).rows).toHaveLength(9);
+    expect(JSON.stringify(mocks.complete.mock.calls)).not.toContain("braino.product-decisions");
+    expect((await db.query("select id from collections")).rows).toHaveLength(6);
     expect((await post("collections", {}, ["bogus"])).status).toBe(400);
     await post("collections", {}, ["braino.notion", "braino.notion"]);
     expect(await visit()).toMatchObject({
@@ -551,7 +553,7 @@ describe("collection onboarding", () => {
     if (picked.step !== "collections") throw Error("Expected collections");
     expect(picked.selected[0]).toBe("braino.slack");
     expect(picked.selected).not.toContain("braino.notion");
-    expect((await db.query("select id from collections")).rows).toHaveLength(9);
+    expect((await db.query("select id from collections")).rows).toHaveLength(6);
     await post("change");
     expect(await visit()).toMatchObject(saved);
   });
@@ -636,7 +638,7 @@ describe("collection onboarding", () => {
     expect(location(await post("skip"))).toBe("/onboarding");
     expect(location(await enter())).toBe("/onboarding");
     expect(await visit()).toMatchObject({ step: "uses", personal: false });
-    expect((await db.query("select id from collections")).rows).toHaveLength(9);
+    expect((await db.query("select id from collections")).rows).toHaveLength(6);
   });
 });
 it("only discovers connections on owner setup screens and keeps manual entry on gateway failures", async () => {
@@ -654,4 +656,27 @@ it("only discovers connections on owner setup screens and keeps manual entry on 
   vi.stubEnv("BRAINO_PLUGIN_GATEWAY_URL", "https://offline.example");
   expect(await navigate("/onboarding")).toMatchObject({ oauth: [] });
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("finds the same decision under each category, without showing unrelated decisions", async () => {
+  const params = { collectionHandle: "acme-decisions" };
+  for (const [prose, categories] of [
+    ["Require a second factor", "Product, Security"],
+    ["Switch storage", "Architecture"],
+  ] as const) {
+    const result = await saveRecord({
+      params,
+      request: request({ intent: "create", node_type: "decision", prose, categories }),
+    });
+    expect(result.status).toBe(302);
+  }
+  const read = (category: string) =>
+    records({ params, request: page(`/acme-decisions?category=${category}`) });
+  const product = await read("Product");
+  expect(product.categories).toEqual(["Architecture", "Product", "Security"]);
+  expect(product.nodes).toMatchObject([
+    { title: "Require a second factor", categories: ["Product", "Security"] },
+  ]);
+  expect((await read("Security")).nodes).toEqual(product.nodes);
+  expect((await read("")).nodes).toHaveLength(2);
 });

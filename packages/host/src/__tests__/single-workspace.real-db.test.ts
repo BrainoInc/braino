@@ -46,9 +46,23 @@ describe("single-workspace host", () => {
     const collections = await db.query<{ handle: string }>(
       "SELECT handle FROM collections ORDER BY handle",
     );
-    expect(collections.rows).toHaveLength(9);
+    expect(collections.rows).toHaveLength(6);
     expect(collections.rows).toContainEqual({ handle: "acme-agents-chats" });
-    expect(collections.rows).toContainEqual({ handle: "acme-product-decisions" });
+    expect(collections.rows.filter(({ handle }) => handle.endsWith("-decisions"))).toEqual([
+      { handle: "acme-decisions" },
+    ]);
+    const {
+      rows: [{ constitution }],
+    } = await db.query<{ constitution: string }>(
+      "SELECT constitution FROM workspaces WHERE handle='acme'",
+    );
+    expect(constitution).toContain("categories");
+    expect(constitution).toContain("once");
+    expect(constitution).not.toContain("Product decisions");
+    const { rows } = await db.query(
+      "SELECT 1 FROM policies WHERE data::text LIKE '%Product decisions%'",
+    );
+    expect(rows).toHaveLength(0);
 
     await expect(getSingleWorkspaceState(client())).resolves.toEqual({
       initialized: true,
