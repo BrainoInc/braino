@@ -2,8 +2,7 @@ import type { PoolClient } from "@braino/db";
 import { agentProgressColumns, isPersonalWorkspace } from "@braino/host";
 import type { AgentSetupView } from "@braino/ui";
 
-// A version upgrade alone never enrolls an existing workspace. A new owner
-// enters after reviewing collections, an invitee on accepting.
+// Invitees start here on acceptance. New owners choose how to connect in the guide.
 export async function agentOnboarding(
   client: PoolClient,
   workspace: { id: string; handle: string },

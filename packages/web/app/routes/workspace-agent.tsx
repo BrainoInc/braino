@@ -1,5 +1,7 @@
+import { WhereTheyRun } from "~/components/agent-runs";
 import { WaitForAgent } from "~/components/wait-for-agent";
-import { agentOnboarding } from "~/lib/agent-onboarding.server";
+import { RUNS, type Run } from "~/lib/agent-runs";
+import { memberSetup } from "~/lib/onboarding.server";
 // Connecting a person's agents to a workspace (Mutay, 2026-12-02/03: "the
 // way we connect agents seems too cumbersome … come up with a cleaner and
 // simpler UX … without losing any functionality"). One question, local,
@@ -47,20 +49,19 @@ import {
   listConnectedAgents,
 } from "@braino/host";
 import { useT } from "@braino/shared/i18n/react";
-import { Card, CardContent, type LogoId, PageHeader, PageMain, PluginLogo } from "@braino/ui";
 import {
-  ArrowRight,
-  CheckCircle2,
-  Cloud,
-  ExternalLink,
-  KeyRound,
-  Laptop,
-  Loader2,
-  MessageCircle,
-  TriangleAlert,
-} from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+  Card,
+  CardContent,
+  type LogoId,
+  PageHeader,
+  PageMain,
+  PluginLogo,
+  SetupStep,
+} from "@braino/ui";
+import { CheckCircle2, ExternalLink, KeyRound, Loader2, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
+  Form,
   Link,
   redirect,
   useFetcher,
@@ -69,15 +70,17 @@ import {
   useRevalidator,
 } from "react-router";
 import { CopyButton } from "~/components/agent-instructions-block";
-import { MCP_PATH, customInstructions, setupMessage } from "~/lib/agent-instructions";
+import {
+  MCP_PATH,
+  customInstructions,
+  setupMessage,
+  setupSummaryMessage,
+} from "~/lib/agent-instructions";
 import { commitGateCommand } from "~/lib/braino-hook-install";
 import { cn } from "~/lib/cn";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { publicOrigin } from "~/lib/public-origin.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
-
-const RUNS = ["local", "cloud", "personal"] as const;
-type Run = (typeof RUNS)[number];
 
 /** The signed-in member and this instance's one workspace, or a redirect to sign in. */
 async function member(request: Request, handle: string) {
@@ -106,7 +109,7 @@ export async function loader({
   const { user, workspace } = await member(request, params.workspaceHandle);
   const run = new URL(request.url).searchParams.get("run");
   const host = publicOrigin(request);
-  const [personal, connected, chats, view] = await withClient(
+  const [personal, connected, chats, progress] = await withClient(
     async (client) =>
       [
         await isPersonalWorkspace(client, workspace.id),
@@ -120,22 +123,26 @@ export async function loader({
             [workspace.id],
           )
         ).rows[0]?.handle ?? null,
-        user.hasName && user.hasSecondFactor
-          ? await agentOnboarding(client, workspace, user.id)
-          : null,
+        user.hasName && user.hasSecondFactor ? await memberSetup(client, workspace, user) : null,
       ] as const,
   );
+  const settingUp = progress?.step === "connect";
+  const setup = setupMessage(workspace.handle, chats);
   return {
     handle: workspace.handle,
     team: !personal,
-    view,
+    view: progress?.agent,
+    settingUp,
     run: (RUNS.find((r) => r === run) ?? null) as Run | null,
     host,
     mcp: `${host}${MCP_PATH}`,
     // What an app, which runs no hook, keeps in its custom instructions.
     instructions: customInstructions(host, workspace.handle),
     // What a personal assistant is sent to set itself up.
-    setup: setupMessage(workspace.handle, chats),
+    setup:
+      settingUp && run === "personal"
+        ? `${setup}\n\n${setupSummaryMessage(workspace.handle)}`
+        : setup,
     agents: connected.agents,
     computers: connected.computers,
     hooks: connected.hooks.map((hook) => ({
@@ -189,7 +196,7 @@ export function meta({
 }
 
 export default function ConnectAgents() {
-  const { handle, run, view } = useLoaderData<typeof loader>();
+  const { handle, run, view, settingUp, team } = useLoaderData<typeof loader>();
   const t = useT();
   const hrefFor = useRunHref();
   const title: Record<Run, string> = {
@@ -240,6 +247,23 @@ export default function ConnectAgents() {
           )}
         </p>
       </PageHeader>
+      {settingUp ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SetupStep step={1} personal={!team} />
+          <Form
+            method="post"
+            action="/onboarding"
+            className="flex flex-wrap gap-4 text-sm text-primary"
+          >
+            <button type="submit" name="intent" value="paste">
+              {t("Paste a summary")}
+            </button>
+            <button type="submit" name="intent" value="manual">
+              {t("Set up manually")}
+            </button>
+          </Form>
+        </div>
+      ) : null}
       {view ? <WaitForAgent view={view} /> : null}
       {run ? (
         <>
@@ -248,6 +272,15 @@ export default function ConnectAgents() {
               {run === "local" ? <Local /> : run === "cloud" ? <CloudSetup /> : <Personal />}
             </CardContent>
           </Card>
+          {settingUp && run !== "personal" ? (
+            <Card>
+              <CardContent className="space-y-3 pt-5">
+                <h2 className="text-base font-semibold">{t("Ask your agent for a summary")}</h2>
+                <SummaryNotice />
+                <Code text={setupSummaryMessage(handle)} prose />
+              </CardContent>
+            </Card>
+          ) : null}
           <AgentStatus />
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <Link to="/mcp-tokens" className="text-primary">
@@ -262,7 +295,7 @@ export default function ConnectAgents() {
           </p>
         </>
       ) : (
-        <WhereTheyRun />
+        <WhereTheyRun hrefFor={hrefFor} />
       )}
     </PageMain>
   );
@@ -281,57 +314,14 @@ function useRunHref() {
   };
 }
 
-/** The one question, on its own: where the person's agents run. */
-function WhereTheyRun() {
+function SummaryNotice() {
   const t = useT();
-  const hrefFor = useRunHref();
-  const choices: { run: Run; icon: typeof Cloud; label: string; who: string }[] = [
-    {
-      run: "local",
-      icon: Laptop,
-      label: t("Local"),
-      who: t("Claude Code, Codex, Cursor, VS Code and Antigravity on your computer"),
-    },
-    {
-      run: "cloud",
-      icon: Cloud,
-      label: t("Cloud"),
-      who: t("Claude Code, Copilot, Codex and Cursor working on GitHub without you"),
-    },
-    {
-      run: "personal",
-      icon: MessageCircle,
-      label: t("Personal assistant"),
-      who: t("ChatGPT and its dot, Claude and Duet, Gemini, Grok and Muse"),
-    },
-  ];
   return (
-    <section className="space-y-3">
-      <h2 className="text-base font-semibold">{t("Where do your agents run?")}</h2>
-      <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-center">
-        {choices.map(({ run, icon: Icon, label, who }, i) => (
-          <Fragment key={run}>
-            {i > 0 ? (
-              <span className="text-center text-xs text-muted-foreground">{t("or")}</span>
-            ) : null}
-            <Link
-              to={hrefFor(run)}
-              className="neu-button flex flex-1 items-center gap-4 self-stretch rounded-lg p-5 text-primary no-underline hover:no-underline"
-            >
-              <Icon className="size-7 shrink-0 text-primary" aria-hidden="true" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-base font-semibold">{label}</span>
-                <span className="block text-xs text-muted-foreground">{who}</span>
-              </span>
-              <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
-            </Link>
-          </Fragment>
-        ))}
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {t("Use more than one? Set up one, then the next.")}
-      </p>
-    </section>
+    <p className="text-sm">
+      {t(
+        "Send this message once connected. Review the summary before your agent shares it with Braino.",
+      )}
+    </p>
   );
 }
 
@@ -567,7 +557,7 @@ function InYourAgent() {
  * rules to brief first and record each chat. The message is the same for every assistant.
  */
 function Personal() {
-  const { mcp, instructions, setup } = useLoaderData<typeof loader>();
+  const { mcp, instructions, setup, settingUp } = useLoaderData<typeof loader>();
   const t = useT();
   const assistants: {
     id: string;
@@ -688,6 +678,7 @@ function Personal() {
         )}
       </Step>
       <Step n={2} title={t("Send it this message")}>
+        {settingUp ? <SummaryNotice /> : null}
         <Code text={setup} prose />
         <p className="text-[11px] text-muted-foreground">
           {t(

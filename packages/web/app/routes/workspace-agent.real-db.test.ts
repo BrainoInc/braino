@@ -71,6 +71,24 @@ describe("Connect your agents", () => {
     expect(response.headers.get("location")).toBe("/workspaces/acme/agent?run=personal");
   });
 
+  it("gives a personal assistant one setup message with a one-time request for the owner's draft", async () => {
+    await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [ownerId]);
+    const assistant = () =>
+      loader({
+        request: request("/workspaces/acme/agent?run=personal"),
+        params: { workspaceHandle: "acme" },
+      });
+    expect((await assistant()).setup).not.toContain("braino_propose_setup");
+    await db.query(
+      `UPDATE users SET data='{"collectionSetup":{"step":"connect","run":"personal","personal":true}}'`,
+    );
+    const page = await assistant();
+    expect(page.settingUp).toBe(true);
+    expect(page.setup).toContain("standing rules");
+    expect(page.setup).toContain("wait for my explicit approval");
+    expect(page.setup).toContain('braino_propose_setup with workspace "acme"');
+  });
+
   it("shows the agents the hook briefs, and makes a cloud agent's key", async () => {
     await recordHookBriefing(db as unknown as PoolClient, { userId: ownerId, agent: "codex" });
     const page = await loader({

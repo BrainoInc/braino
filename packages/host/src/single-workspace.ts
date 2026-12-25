@@ -106,14 +106,10 @@ export async function initializeSingleWorkspace(
         ownerName,
         ownerEmail,
         ownerPasswordHash,
-        // The same steps the guide's own audience question leads to.
-        JSON.stringify(
-          input.audience === "personal"
-            ? { step: "uses", personal: true }
-            : input.audience === "team"
-              ? { step: "communication", personal: false }
-              : { step: "audience" },
-        ),
+        JSON.stringify({
+          step: "agent",
+          personal: input.audience ? input.audience === "personal" : null,
+        }),
       ],
     );
     const ownerStamp = insertedOwner.rows[0]?.stamp;
@@ -165,8 +161,9 @@ export async function isPersonalWorkspace(
 ): Promise<boolean> {
   const found = await client.query<{ personal: boolean }>(
     `SELECT personal_user_id IS NOT NULL OR EXISTS (
-        SELECT 1 FROM workspace_onboarding o JOIN users u ON u.id=o.user_id
-        WHERE o.workspace_id=$1 AND o.joined_as='creator' AND u.data->'personalUse'='true'::jsonb
+        SELECT 1 FROM workspace_users wu JOIN users u ON u.id=wu.user_id
+        WHERE wu.workspace_id=$1 AND wu.joined_at=workspaces.created_at
+          AND COALESCE(u.data->'collectionSetup'->>'personal',u.data->>'personalUse')='true'
       ) AS personal FROM workspaces WHERE id = $1`,
     [workspaceId],
   );
