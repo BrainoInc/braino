@@ -8,6 +8,7 @@ import {
   agentInstructionsForWorkspace,
   customInstructions,
   setupMessage,
+  setupSummaryMessage,
 } from "../agent-instructions";
 import { expectConstitutionLed } from "./constitution-led";
 import { firstPersonLines } from "./first-person";
@@ -19,6 +20,14 @@ function position(needle: string): number {
   expect(at, needle).toBeGreaterThan(-1);
   return at;
 }
+
+it("asks for explicit approval of the exact setup text and provides a paste fallback", () => {
+  const message = setupSummaryMessage("acme");
+  expect(message).toContain("Leave out people’s names, secrets, private details and excerpts");
+  expect(message).toContain("Show me the exact draft first and wait for my explicit approval");
+  expect(message).toContain('braino_propose_setup with workspace "acme"');
+  expect(message).toContain("paste into Braino");
+});
 
 describe("agentInstructions", () => {
   // Alexander, 2026-10-07: with the Braino hook, the project forgets about

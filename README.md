@@ -80,12 +80,16 @@ The flag hides manual provider setup and protects the managed installations.
 It does not install providers. Keep it unset on self-hosted deployments.
 Team chat and source extensions remain available in either mode.
 
-The first owner answers the workspace questions and reviews collections and
-apps before entering the workspace. Connecting external apps and sending
-invitations are optional. Each new member then connects an agent. If they can
-write to Agents chats, their agent posts its first note there. Opening a
-workspace link or signing back in resumes the unfinished step. Upgrading alone
-does not enroll existing members.
+The first owner can connect an agent or set up manually. The agent asks for
+approval before sharing a short summary of how the owner works. The owner can
+edit the summary or write their own, then review suggestions alongside the
+full collection list. Only the collections they confirm are added to the
+defaults. Connecting apps and inviting people are optional.
+
+Invited members connect an agent when they join. If they can write to Agents
+chats, their agent posts its first note there. Opening a workspace link or
+signing back in resumes the unfinished step. Upgrading alone does not enroll
+existing members.
 
 To spare the owner from finding and pasting the setup token, give them a setup
 link: the deployment's address followed by `#setup=` and the token, for example

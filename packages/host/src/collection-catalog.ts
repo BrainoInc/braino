@@ -232,7 +232,7 @@ const BUILT_INS: BuiltIn[] = [
   },
   {
     template: "evals",
-    keywords: ["evals", "ai", "tests", "benchmarks"],
+    keywords: ["evals", "evaluations", "tests", "benchmarks"],
     records: [
       { name: "Eval", nodeType: "eval", description: "A task, its dataset and how it's graded." },
     ],

@@ -22,16 +22,20 @@ import {
   useLoaderData,
   useNavigation,
 } from "react-router";
+import { WhereTheyRun } from "~/components/agent-runs";
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
+import { RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
 import {
   advance,
   afterApps,
+  afterAudience,
   choices,
   communicationPicked,
   setupOwner,
   suggestions,
+  summaryStep,
 } from "~/lib/onboarding.server";
 import {
   MAX_FORM_BODY_BYTES,
@@ -48,6 +52,8 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 export async function loader({ request }: { request: Request }) {
   const owner = await setupOwner(request);
   const p = owner.progress;
+  if (p.step === "connect")
+    throw redirect(`/workspaces/${owner.workspace.handle}/agent?run=${p.run}`);
   if (p.step === "apps")
     return {
       step: p.step,
@@ -81,6 +87,17 @@ export async function action({ request }: { request: Request }) {
   const owner = await setupOwner(request, intent === "start");
   if (intent === "start") return redirect("/onboarding");
   const p = owner.progress;
+  if (p.step === "connect") {
+    if (intent === "manual" || intent === "paste")
+      return advance(owner, summaryStep(p.personal, intent === "paste" ? "" : undefined));
+    return redirect("/onboarding");
+  }
+  if (intent === "manual" && p.step === "uses" && p.agent)
+    return advance(owner, {
+      step: "uses",
+      personal: p.personal,
+      ...(p.communication ? { communication: p.communication } : {}),
+    });
   if (intent === "connect" && p.step === "apps")
     return connectApp(
       { workspaceId: owner.workspace.id, userId: owner.user.id },
@@ -93,26 +110,30 @@ export async function action({ request }: { request: Request }) {
       step: "uses",
       personal: p.personal,
       answer: p.answer,
+      ...(p.agent ? { agent: true } : {}),
       ...(p.communication ? { communication: p.communication } : {}),
     });
   if (intent === "finish" && p.step === "invite") return advance(owner, null);
   if (intent !== p.step) return redirect("/onboarding");
   switch (p.step) {
+    case "agent": {
+      const run = form.get("run") === "manual" ? "manual" : RUNS.find((r) => r === form.get("run"));
+      if (!run) throw new Response("Invalid agent choice", { status: 400 });
+      return advance(
+        owner,
+        p.personal === null ? { step: "audience", run } : afterAudience(p.personal, run),
+      );
+    }
     case "audience": {
       const audience = form.get("audience");
       if (audience !== "personal" && audience !== "team")
         throw new Response("Invalid audience", { status: 400 });
-      return advance(
-        owner,
-        audience === "personal"
-          ? { step: "uses", personal: true }
-          : { step: "communication", personal: false },
-      );
+      return advance(owner, afterAudience(audience === "personal", p.run ?? "manual"));
     }
     case "communication": {
       const communication = communicationPicked(form);
       if (!communication) return data({ error: t("Enter the name of a tool.") }, { status: 400 });
-      return advance(owner, { step: "uses", personal: false, communication });
+      return advance(owner, { ...p, step: "uses", communication });
     }
     case "uses": {
       const answer = String(form.get("answer") ?? "").trim();
@@ -124,6 +145,7 @@ export async function action({ request }: { request: Request }) {
         personal: p.personal,
         answer,
         selected,
+        ...(p.agent ? { agent: true } : {}),
         ...(p.communication ? { communication: p.communication } : {}),
       });
     }
@@ -174,9 +196,13 @@ export default function Onboarding() {
   const [personal, setPersonal] = useState<boolean | null>(null);
   const busy = navigation.state !== "idle";
   const title = {
+    agent: t("Connect your agent"),
     audience: t("Set up"),
     communication: t("How does your team communicate?"),
-    uses: t("What will you use Braino for?"),
+    uses:
+      p.step === "uses" && p.agent
+        ? t("Review your agent’s summary")
+        : t("What will you use Braino for?"),
     collections: t("Collections"),
     apps: t("Connect your apps"),
     invite: t("Invite your colleagues"),
@@ -190,7 +216,7 @@ export default function Onboarding() {
     </button>
   );
   const chosen = p.step === "audience" ? personal : p.personal;
-  const active = order(chosen ?? false).indexOf(p.step);
+  const active = p.step === "agent" ? 0 : order(chosen ?? false).indexOf(p.step);
   return (
     <PageMain key={p.step} className="space-y-6 py-8 sm:py-12">
       <header className="space-y-4">
@@ -201,6 +227,25 @@ export default function Onboarding() {
         <p className="text-sm text-destructive" role="alert">
           {result.error}
         </p>
+      ) : null}
+      {p.step === "agent" ? (
+        <Form method="post" className="space-y-6">
+          <input type="hidden" name="intent" value="agent" />
+          <p className="text-sm">
+            {t(
+              "Your agent can summarize how you work. Braino uses the summary you approve to suggest collections.",
+            )}
+          </p>
+          <WhereTheyRun />
+          <button
+            type="submit"
+            name="run"
+            value="manual"
+            className="neu-button rounded-lg px-4 py-2 text-sm text-primary"
+          >
+            {t("Set up manually")}
+          </button>
+        </Form>
       ) : null}
       {p.step === "audience" ? (
         <Form method="post" className="space-y-5">
@@ -217,20 +262,38 @@ export default function Onboarding() {
         </Form>
       ) : null}
       {p.step === "uses" ? (
-        <Form method="post" className="space-y-5">
+        <Form key={p.agent ? "agent" : "manual"} method="post" className="space-y-5">
           <input type="hidden" name="intent" value="uses" />
           <p className="text-sm">
-            {t("In your own words. Braino suggests collections from what you write.")}
+            {p.agent
+              ? t(
+                  "Edit or paste the summary. Braino suggests collections from what you approve here.",
+                )
+              : t("In your own words. Braino suggests collections from what you write.")}
           </p>
           <UseAnswer answer={p.answer ?? null} maxLength={2000} />
-          <div className="flex justify-end">{forward}</div>
+          <div className="flex items-center justify-end gap-4">
+            {p.agent ? (
+              <button type="submit" form="manual" className="text-sm text-primary">
+                {t("Set up manually")}
+              </button>
+            ) : null}
+            {forward}
+          </div>
+        </Form>
+      ) : null}
+      {p.step === "uses" && p.agent ? (
+        <Form id="manual" method="post">
+          <input type="hidden" name="intent" value="manual" />
         </Form>
       ) : null}
       {p.step === "collections" ? (
         <>
           <div className="space-y-2">
             <Form method="post" className="flex items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">{t("From what you wrote")}</span>
+              <span className="text-xs text-muted-foreground">
+                {p.agent ? t("From your agent’s summary") : t("From what you wrote")}
+              </span>
               <button
                 type="submit"
                 name="intent"
