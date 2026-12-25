@@ -8,7 +8,9 @@ it("keeps setup aligned with the wide page on each step", () => {
   for (const step of ["audience", "communication", "uses", "collections", "apps", "invite"]) {
     const router = createMemoryRouter([{ path: "/", id: "setup", Component: Onboarding }], {
       hydrationData: {
-        loaderData: { setup: { step, personal: false, collections: [], selected: [], apps: [] } },
+        loaderData: {
+          setup: { step, personal: false, collections: [], included: [], selected: [], apps: [] },
+        },
       },
     });
     try {

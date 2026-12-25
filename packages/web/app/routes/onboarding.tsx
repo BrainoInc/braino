@@ -245,9 +245,7 @@ export default function Onboarding() {
               {p.answer}
             </p>
           </div>
-          <p className="text-sm text-muted-foreground">
-            {t("Braino grouped what you need by use case. Pick what you'll use for each.")}
-          </p>
+          <p className="text-sm text-muted-foreground">{t("Choose which collections to add.")}</p>
           {p.marketplaceUnavailable ? (
             <p className="text-sm">
               {t("The marketplace can't be reached, so only Braino's own collections are listed.")}
@@ -258,6 +256,7 @@ export default function Onboarding() {
             <CollectionChoices
               collections={p.collections}
               checked={p.selected}
+              included={p.included}
               base="/collections/add"
               submit={(label) => (
                 <button type="submit" className={primary} disabled={busy}>
