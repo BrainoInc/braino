@@ -33,7 +33,7 @@ import {
 import { safeReturnPath } from "~/lib/safe-return-path";
 import { accountById, afterPassword, signedIn } from "~/lib/second-factor.server";
 import { clearSessionCookie } from "~/lib/session.server";
-import { type SetupLink, readSetupLink } from "~/lib/setup-link";
+import { type SetupLink, readSetupLink, setupAudience } from "~/lib/setup-link";
 import { setupTokenError } from "~/lib/setup-token.server";
 import { passwordAttemptBuckets } from "~/lib/sign-in.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
@@ -184,6 +184,7 @@ export async function action({ request }: { request: Request }) {
           ownerUsername: text(form, "owner_username"),
           ownerName: text(form, "owner_name"),
           ownerPasswordHash,
+          audience: setupAudience(text(form, "workspace_audience")),
         }),
       );
       // A deployment that names its models has them in use before the owner's first page.
@@ -342,6 +343,8 @@ function Setup({
   // the manual form so the server verifies the token and Accounts verifies the owner.
   const name = link?.values.workspace_name;
   const handle = link?.values.workspace_handle;
+  // Asked where the link was made, so the guide does not ask it again.
+  const audience = link?.values.workspace_audience;
   const automatic =
     managed &&
     central &&
@@ -364,6 +367,7 @@ function Setup({
             <input type="hidden" name="setup_token" value={link.token} />
             <input type="hidden" name="workspace_name" value={name} />
             <input type="hidden" name="workspace_handle" value={handle} />
+            {audience ? <input type="hidden" name="workspace_audience" value={audience} /> : null}
           </form>
         )}
       </NarrowPageMain>
@@ -411,6 +415,7 @@ function Setup({
           >
             {withAccount ? null : <input type="hidden" name="intent" value="setup" />}
             {tokenFromLink ? <input type="hidden" name="setup_token" value={link.token} /> : null}
+            {audience ? <input type="hidden" name="workspace_audience" value={audience} /> : null}
             {/* Keyed on the link so the answers it brings fill fields the server rendered empty. */}
             <div key={link ? "link" : "plain"} className="grid gap-3">
               <Field
