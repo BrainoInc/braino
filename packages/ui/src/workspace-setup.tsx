@@ -7,9 +7,12 @@ import {
   UseCaseSection,
   byUseCase,
 } from "./collection-catalog.js";
-/** A team is also asked how it communicates and whom to invite. */
+/**
+ * Every owner chooses how to set up, then answers who Braino is for. A team is
+ * also asked how it communicates and whom to invite.
+ */
 export function setupSteps(personal: boolean): number {
-  return personal ? 4 : 6;
+  return personal ? 5 : 7;
 }
 
 export function SetupStep({ step, personal }: { step: number; personal: boolean | null }) {

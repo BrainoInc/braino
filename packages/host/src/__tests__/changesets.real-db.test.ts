@@ -60,6 +60,45 @@ describe("changeset authoring", () => {
     ).toEqual([{ categories: ["Security", "Procurement"] }]);
   });
 
+  // A workspace made before the single Decisions collection keeps its four
+  // logs, whose policies never asked for categories. A decision saved there
+  // takes its log's category, so a category search still finds it.
+  it("gives a decision saved in an older decision log that log's category", async () => {
+    const { initialized, decisions: log } = await initializedCollections();
+    await db.query(
+      `UPDATE collections SET data = jsonb_set(data, '{template_handle}', '"security-decisions"')
+        WHERE id = $1`,
+      [log.id],
+    );
+    const capture = (prose: string, categories?: string[]) =>
+      applyChangeset(client(), {
+        collectionHandle: log.handle,
+        actorId: initialized.owner.id,
+        source: "mcp",
+        operations: [
+          {
+            op: "create",
+            node_type: "decision",
+            body: { prose, ...(categories && { categories }) },
+          },
+        ],
+      });
+    await capture("Seal every stored credential");
+    await capture("Rotate keys each quarter", ["Operations"]);
+    expect(
+      (
+        await db.query(
+          `SELECT prose, extra->'categories' AS categories FROM nodes
+            WHERE collection_id = $1 AND node_type = 'decision' ORDER BY prose`,
+          [log.id],
+        )
+      ).rows,
+    ).toEqual([
+      { prose: "Rotate keys each quarter", categories: ["Operations"] },
+      { prose: "Seal every stored credential", categories: ["Security"] },
+    ]);
+  });
+
   it("creates nodes through one atomic current-state, history, and audit write", async () => {
     const { initialized, decisions: collection } = await initializedCollections();
 

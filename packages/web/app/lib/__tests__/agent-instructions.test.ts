@@ -23,13 +23,13 @@ function position(needle: string): number {
 
 it("elicits a personal workflow without seeding a particular job or tool", () => {
   const message = setupSummaryMessage("acme");
-  expect(message).toContain("what you already know about this person");
+  expect(message).toContain("what you already know about the user");
   expect(message).toContain("Name the tools they actually use");
   expect(message).toContain("what they do with each");
   expect(message).toContain("what they want to remember");
   expect(message).toContain("ask one focused question");
   expect(message).toContain("If a tool or its use is unknown");
-  expect(message).toContain("Use the person’s language throughout");
+  expect(message).toContain("Use the user’s language throughout");
   expect(message).toContain("If they use no tools");
   expect(message).toContain("Never guess");
   expect(message).toContain("500 characters");
@@ -40,7 +40,9 @@ it("elicits a personal workflow without seeding a particular job or tool", () =>
 it("asks for explicit approval of the exact setup text and provides a paste fallback", () => {
   const message = setupSummaryMessage("acme");
   expect(message).toContain("Leave out people’s names, secrets, private details and excerpts");
-  expect(message).toContain("Show me the exact draft first and wait for my explicit approval");
+  expect(message).toContain(
+    "Show the user the exact draft first and wait for their explicit approval",
+  );
   expect(message).toContain('braino_propose_setup with workspace "acme"');
   expect(message).toContain("paste into Braino");
 });

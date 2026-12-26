@@ -382,6 +382,11 @@ export async function connectCollectionApp(
     collectionId: string;
     secrets: Record<string, string>;
     configuration: Record<string, string>;
+    /**
+     * Called once the secrets are saved, before the first sync. From then on
+     * the caller must not revoke a grant it passed in: Braino holds it.
+     */
+    onStored?: () => void;
   },
   runtime:
     | { host: PluginHostConnection; encryptionKey: string }
@@ -437,6 +442,7 @@ export async function connectCollectionApp(
       records: listingRecordMap(listing),
     });
   });
+  input.onStored?.();
   return syncPluginCollection(
     withClient,
     grant,

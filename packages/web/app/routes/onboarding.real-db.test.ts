@@ -847,6 +847,22 @@ describe("collection onboarding", () => {
     await post("change");
     expect(await visit()).toMatchObject(saved);
   });
+  // A workspace that still has one of the four older decision logs keeps its
+  // decisions there: a fifth log would give agents two places to file one.
+  it("does not offer Decisions beside an older decision log", async () => {
+    await db.query(
+      `UPDATE collections SET data = jsonb_set(data, '{template_handle}', '"design-decisions"')
+        WHERE data->>'template_handle' = 'decisions'`,
+    );
+    await post("agent", { run: "manual" });
+    await post("audience", { audience: "team" });
+    await post("communication", {}, ["Fireflies"]);
+    await post("uses", { answer: "Record product and design decisions" });
+    const page = await visit();
+    if (page.step !== "collections") throw Error("Expected collections");
+    expect(page.collections.filter((c) => c.id.endsWith("decisions"))).toEqual([]);
+    expect(page.selected.filter((id) => id.endsWith("decisions"))).toEqual([]);
+  });
   it("suggests Fireflies for a team that picks it under its published Meetings category", async () => {
     await post("agent", { run: "manual" });
     await post("audience", { audience: "team" });
