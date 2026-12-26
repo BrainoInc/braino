@@ -28,6 +28,7 @@ import {
   evaluatePolicies,
   generateUlid,
   isDeterministicPredicate,
+  legacyDecisionCategory,
   normalizeWriteTypes,
 } from "@braino/shared";
 
@@ -101,6 +102,7 @@ interface CollectionAccess {
   id: string;
   workspace_id: string;
   default_node_lifecycle: string | null;
+  template_handle: string | null;
   collection_role: string | null;
   collection_write_types: string[] | null;
   workspace_role: string | null;
@@ -287,6 +289,10 @@ function prepareCreate(
       );
     }
     extra.categories = labels;
+  }
+  const legacyCategory = legacyDecisionCategory(collection.template_handle);
+  if (nodeType === "decision" && extra.categories === undefined && legacyCategory) {
+    extra.categories = [legacyCategory];
   }
   const requestedLifecycle = raw.body.lifecycle;
   if (requestedLifecycle !== undefined && !LIFECYCLES.has(String(requestedLifecycle))) {
@@ -1056,6 +1062,7 @@ export async function applyChangeset(
   }
   const found = await client.query<CollectionAccess>(
     `SELECT c.id, c.workspace_id, c.default_node_lifecycle,
+            c.data->>'template_handle' AS template_handle,
             cu.role AS collection_role, cu.write_types AS collection_write_types,
             wu.role AS workspace_role, wu.write_types AS workspace_write_types
        FROM collections c

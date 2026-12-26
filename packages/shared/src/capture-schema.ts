@@ -37,6 +37,25 @@ const BPMN_FLOW_POINT_FIELDS: readonly CaptureFieldSpec[] = [
 export const DECISION_CATEGORY_GUIDANCE =
   'For each decision, infer one or more categories yourself and include them in body.categories, e.g. ["Product", "Design"]. Reuse existing labels and keep one record per choice.';
 
+/**
+ * The four decision logs a workspace made before the single Decisions
+ * collection may still hold, and the category each one stands for. A decision
+ * saved there without categories takes its log's, so a category search finds
+ * it (Okiemute Izobo, 2026-12-26; migration 036 did the same for old records).
+ */
+export const LEGACY_DECISION_CATEGORIES: Readonly<Record<string, string>> = {
+  "product-decisions": "Product",
+  "design-decisions": "Design",
+  "architectural-decisions": "Architectural",
+  "security-decisions": "Security",
+};
+
+export function legacyDecisionCategory(template: string | null | undefined): string | null {
+  return template && Object.hasOwn(LEGACY_DECISION_CATEGORIES, template)
+    ? (LEGACY_DECISION_CATEGORIES[template] ?? null)
+    : null;
+}
+
 /** Preserve the first spelling of an agent's labels and reject malformed lists. */
 export function decisionCategories(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
