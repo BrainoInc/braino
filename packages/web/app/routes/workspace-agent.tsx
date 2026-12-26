@@ -260,7 +260,7 @@ export default function ConnectAgents() {
       </PageHeader>
       {settingUp ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <SetupStep step={1} personal={!team} />
+          <SetupStep step={2} personal={!team} />
           <Form
             method="post"
             action="/onboarding"

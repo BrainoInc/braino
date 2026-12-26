@@ -5,9 +5,13 @@ const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   role: vi.fn(),
   configure: vi.fn(),
+  collect: vi.fn(),
 }));
 vi.mock("@braino/db", () => ({ withClient: (op: (c: object) => unknown) => op({}) }));
-vi.mock("@braino/host/marketplace", () => ({ marketplaceAction: mocks.configure }));
+vi.mock("@braino/host/marketplace", () => ({
+  marketplaceAction: mocks.configure,
+  connectCollectionApp: mocks.collect,
+}));
 vi.mock("@braino/host", () => ({
   getSingleWorkspaceState: async () => ({ initialized: true, workspace: { id: "ws" } }),
   getWorkspaceRole: mocks.role,
@@ -137,4 +141,46 @@ it("sends repository scope only to the server exchange and never in a redirect",
     repository: "Example/Private",
     adr_path: "docs/adr",
   });
+});
+
+async function collectionCallback() {
+  const form = new FormData();
+  const grant = `brn_oauth_github_source_${"z".repeat(43)}`;
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ provider: "github_source", grant }));
+  form.set("oauth", "github_source");
+  form.set("config:repository", "Example/Private");
+  const response = beginOAuth(
+    new Request(`${origin}/collections/add/c`, { method: "POST", headers: { origin } }),
+    owner,
+    form,
+    { kind: "collection", id: "braino.github-source", collectionId: "c", back: "/collections/c" },
+  );
+  const target = new URL(response.headers.get("location") ?? "");
+  const callback = new URL(`${origin}/integrations/oauth`);
+  callback.searchParams.set("state", target.searchParams.get("state") ?? "");
+  callback.searchParams.set("code", "once");
+  const completed = await loader({
+    request: new Request(callback, {
+      headers: { cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" },
+    }),
+  });
+  const revoked = vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/revoke"));
+  return { completed, revoked };
+}
+// A first sync can fail on a timeout or one bad document. By then Braino holds
+// the grant, and revoking it would leave a saved connection that can never sync.
+it("keeps a collection app's grant once it is saved, even when the first sync fails", async () => {
+  mocks.collect.mockImplementation(async (_scope, _owner, input: { onStored?: () => void }) => {
+    input.onStored?.();
+    throw Error("first sync timed out");
+  });
+  const { completed, revoked } = await collectionCallback();
+  expect(completed.headers.get("location")).toContain("authorization=failed");
+  expect(revoked).toBe(false);
+});
+it("revokes a collection app's grant that was never saved", async () => {
+  mocks.collect.mockRejectedValue(Error("This collection doesn't fill from a marketplace app."));
+  const { completed, revoked } = await collectionCallback();
+  expect(completed.headers.get("location")).toContain("authorization=failed");
+  expect(revoked).toBe(true);
 });

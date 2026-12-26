@@ -112,6 +112,8 @@ export function requireSetup(
   if (member.step === "connect" || member.agent) {
     if (path === `/workspaces/${member.workspaceHandle}/agent`) return;
     if (["/agents", "/device", "/oauth/authorize", "/mcp-tokens"].includes(path)) return;
+    // The agent page offers the hook by pull request from the GitHub page.
+    if (member.step === "connect" && githubSetup(path)) return;
   }
   if (member.step) {
     if (path === "/onboarding") return;
