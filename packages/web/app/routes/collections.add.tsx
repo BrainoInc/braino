@@ -1,9 +1,10 @@
+import { withClient } from "@braino/db";
 import { collectionCatalog } from "@braino/host/marketplace";
 import { useT } from "@braino/shared/i18n/react";
 import { CollectionCatalog, PageHeader, PageMain, catalogCollection } from "@braino/ui";
 import { Form, Link, useLoaderData } from "react-router";
 import { loadModelSetup } from "~/lib/model-setup.server";
-import { canStartGuide } from "~/lib/onboarding.server";
+import { canStartGuide, holdsLegacyDecisions } from "~/lib/onboarding.server";
 import { metaTranslator } from "~/locales/catalog";
 
 /**
@@ -21,7 +22,13 @@ export async function loader({ request }: { request: Request }) {
     `/?${new URLSearchParams({ next: "/collections/add" })}`,
   );
   if (!setup.isOwner) throw new Response("Owner access required", { status: 403 });
-  const { releases, marketplaceUnavailable } = await collectionCatalog();
+  const catalog = await collectionCatalog();
+  const { marketplaceUnavailable } = catalog;
+  // Decisions is not offered beside the four older decision logs.
+  const legacy = await withClient((client) => holdsLegacyDecisions(client, setup.workspace.id));
+  const releases = catalog.releases.filter(
+    (release) => !(legacy && release.collection.template === "decisions"),
+  );
   return {
     canStartGuide: await canStartGuide(setup.workspace.id, setup.userId, setup.ready),
     marketplaceUnavailable,

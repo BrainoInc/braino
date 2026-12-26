@@ -8,6 +8,7 @@ import {
 } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { collectionUseCase } from "@braino/plugin-runtime";
+import { LEGACY_DECISION_CATEGORIES, legacyDecisionCategory } from "@braino/shared";
 import {
   COMMUNICATION_TOOLS,
   GITHUB_COLLECTIONS,
@@ -213,6 +214,20 @@ export async function proposeSetup(workspaceId: string, userId: string, summary:
   });
 }
 
+/**
+ * A workspace with any of the four older decision logs already has its
+ * decisions' home: a fifth log would give agents two places to file one.
+ */
+export async function holdsLegacyDecisions(client: PoolClient, workspaceId: string) {
+  const { rows } = await client.query(
+    `SELECT 1 FROM collections
+      WHERE workspace_id=$1 AND deleted_at IS NULL AND data->>'template_handle' = ANY($2::text[])
+      LIMIT 1`,
+    [workspaceId, Object.keys(LEGACY_DECISION_CATEGORIES)],
+  );
+  return rows.length > 0;
+}
+
 async function available(client: PoolClient, workspaceId: string, releases: CollectionRelease[]) {
   const { rows } = await client.query<{ template: string | null; listing: string | null }>(
     `SELECT data->>'template_handle' AS template, data->>'listing_id' AS listing
@@ -220,6 +235,7 @@ async function available(client: PoolClient, workspaceId: string, releases: Coll
     [workspaceId],
   );
   const present = new Set(rows.flatMap((row) => [row.template, row.listing]));
+  if (rows.some((row) => legacyDecisionCategory(row.template))) present.add("decisions");
   return releases.filter(
     ({ collection: c }) => !present.has(c.id) && !(c.template && present.has(c.template)),
   );
