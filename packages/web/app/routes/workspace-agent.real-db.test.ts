@@ -85,7 +85,7 @@ describe("Connect your agents", () => {
     const page = await assistant();
     expect(page.settingUp).toBe(true);
     expect(page.setup).toContain("standing rules");
-    expect(page.setup).toContain("wait for my explicit approval");
+    expect(page.setup).toContain("wait for their explicit approval");
     expect(page.setup).toContain('braino_propose_setup with workspace "acme"');
   });
 
@@ -104,7 +104,7 @@ describe("Connect your agents", () => {
       });
       const prompt = run === "personal" ? page.setup : page.summary;
       expect(prompt).toContain("what they do with each");
-      expect(prompt).toContain("wait for my explicit approval");
+      expect(prompt).toContain("wait for their explicit approval");
       expect(prompt).toContain("braino_propose_setup");
     },
   );

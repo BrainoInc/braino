@@ -76,6 +76,11 @@ export async function loader({ request }: { request: Request }) {
             expectedPluginId: target.id,
             configuration: config,
             secrets,
+            // A first sync that fails leaves a saved connection to retry, so
+            // its grant must outlive the failure.
+            onStored: () => {
+              unclaimed = undefined;
+            },
           },
           runtime,
         );

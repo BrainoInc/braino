@@ -183,11 +183,12 @@ export async function action({ request }: { request: Request }) {
 
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
-// A team is also asked how it communicates and whom to invite.
+// A team is also asked how it communicates and whom to invite. Connecting an
+// agent happens on its own page, as the second half of the audience step.
 const order = (personal: boolean) =>
   personal
-    ? ["audience", "uses", "collections", "apps"]
-    : ["audience", "communication", "uses", "collections", "apps", "invite"];
+    ? ["agent", "audience", "uses", "collections", "apps"]
+    : ["agent", "audience", "communication", "uses", "collections", "apps", "invite"];
 export default function Onboarding() {
   const t = useT();
   const p = useLoaderData<typeof loader>();
@@ -216,7 +217,7 @@ export default function Onboarding() {
     </button>
   );
   const chosen = p.step === "audience" ? personal : p.personal;
-  const active = p.step === "agent" ? 0 : order(chosen ?? false).indexOf(p.step);
+  const active = order(chosen ?? false).indexOf(p.step);
   return (
     <PageMain key={p.step} className="space-y-6 py-8 sm:py-12">
       <header className="space-y-4">
