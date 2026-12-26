@@ -18,13 +18,15 @@ import { PageHeader } from "@braino/ui";
 import { PageMain } from "@braino/ui";
 import { useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData, useSearchParams } from "react-router";
+import { type HookPullRequestResult, offerHookPullRequest } from "~/lib/connect-repository.server";
 import { getCurrentUser } from "~/lib/current-user.server";
-import { githubAppOutcome } from "~/lib/github-app-outcome";
+import { githubAppOutcome, hookOutcome } from "~/lib/github-app-outcome";
 import { pluginHostConnection, pluginSecretsKey } from "~/lib/model-setup.server";
 import {
   brainoPluginGatewayUrl,
   createPluginGatewayState,
 } from "~/lib/plugin-gateway-state.server";
+import { publicOrigin } from "~/lib/public-origin.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
@@ -133,6 +135,40 @@ async function requireGithubPlugin(workspaceId: string) {
   return plugin;
 }
 
+/**
+ * Offers `repository` Braino's hook by pull request and sends the owner back
+ * to the page, which says what came of it (lib/github-app-outcome.ts).
+ */
+async function offerHook(
+  request: Request,
+  plugin: Awaited<ReturnType<typeof requireGithubPlugin>>,
+  workspaceHandle: string,
+  repository: string,
+  synced: boolean,
+) {
+  let result: HookPullRequestResult;
+  try {
+    result = await offerHookPullRequest({
+      provider: plugin,
+      repository,
+      workspaceHandle,
+      host: publicOrigin(request),
+    });
+  } catch {
+    // Whatever went wrong, the connection made before this stands.
+    result = { ok: false, reason: "unreadable" };
+  }
+  return hookRedirect(repository, result, synced);
+}
+
+function hookRedirect(repository: string, result: HookPullRequestResult, synced: boolean) {
+  const query = new URLSearchParams(synced ? { synced: "1" } : {});
+  query.set("hook", result.ok ? (result.pullRequest ? "opened" : "current") : result.reason);
+  query.set("repository", repository);
+  if (result.ok && result.pullRequest) query.set("pr", String(result.pullRequest.number));
+  return redirect(`/integrations/github-app?${query}`);
+}
+
 /** The key that opens a stored token, so a finished migration can delete the token's webhook. */
 function tokenKey(): { encryptionKey?: string } {
   const encryptionKey = pluginSecretsKey();
@@ -168,7 +204,25 @@ export async function action({ request }: { request: Request }) {
         pluginInstallationId: plugin.installation.installationId,
         ...tokenKey(),
       });
-      return redirect("/integrations/github-app?synced=1");
+      // Connecting a repository adds Braino's hook to it, by a pull request a
+      // person merges (Okiemute, 2026-12-25). The connection stands whatever
+      // comes of the pull request.
+      return offerHook(request, plugin, workspace.handle, connection.repository, true);
+    }
+    if (intent === "hook_pull_request") {
+      const plugin = await requireGithubPlugin(workspace.id);
+      const connectionId = text(form, "connection_id");
+      const connection = (
+        await withClient((client) => listGithubConnections(client, workspace.id, user.id))
+      ).find((c) => c.id === connectionId && c.active && c.gatewayConnected);
+      if (!connection) {
+        throw new GithubConnectionError(
+          "Connect the repository through the GitHub App first.",
+          "connection_unavailable",
+          404,
+        );
+      }
+      return offerHook(request, plugin, workspace.handle, connection.repository, false);
     }
     if (intent === "sync") {
       const plugin = await requireGithubPlugin(workspace.id);
@@ -383,6 +437,17 @@ function Connection({ connection }: { connection: GithubConnectionSummary }) {
                 {t("Sync now")}
               </button>
             </Form>
+            {/* Opens the pull request again: after a refusal, or once an earlier one was closed. */}
+            <Form method="post">
+              <input type="hidden" name="intent" value="hook_pull_request" />
+              <input type="hidden" name="connection_id" value={connection.id} />
+              <button
+                type="submit"
+                className="neu-button rounded-md px-3 py-2 text-xs font-semibold"
+              >
+                {t("Add Braino's hook")}
+              </button>
+            </Form>
             <Form method="post">
               <input type="hidden" name="intent" value="disconnect" />
               <input type="hidden" name="connection_id" value={connection.id} />
@@ -434,6 +499,7 @@ export default function GithubAppPage() {
   // What the gateway callback reported when it sent the owner back here.
   const [searchParams] = useSearchParams();
   const outcome = githubAppOutcome(searchParams);
+  const hook = hookOutcome(searchParams);
   return (
     <PageMain className="space-y-6 py-6">
       <PageHeader
@@ -467,6 +533,38 @@ export default function GithubAppPage() {
           }
         >
           {t(outcome.text)}
+        </p>
+      ) : null}
+      {hook ? (
+        <p
+          role={hook.tone === "error" ? "alert" : "status"}
+          className={
+            hook.tone === "error"
+              ? "rounded-md border border-destructive p-3 text-sm text-destructive"
+              : "rounded-md border p-3 text-sm"
+          }
+        >
+          {t(hook.text, { repository: hook.repository })}{" "}
+          {hook.pullRequestUrl ? (
+            <a
+              href={hook.pullRequestUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4"
+            >
+              {t("View the pull request")}
+            </a>
+          ) : null}
+          {hook.permissionsUrl ? (
+            <a
+              href={hook.permissionsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4"
+            >
+              {t("Open the repository's GitHub Apps settings")}
+            </a>
+          ) : null}
         </p>
       ) : null}
       {!data.secure ? (
@@ -508,7 +606,9 @@ export default function GithubAppPage() {
             {data.connected ? t("GitHub App installed") : t("Install the Braino GitHub App")}
           </CardTitle>
           <CardDescription>
-            {t("Choose the repositories Braino may read. No personal access token is stored here.")}
+            {t(
+              "Choose the repositories Braino may read. In each one Braino opens a pull request that adds its hook, for a person to merge. No personal access token is stored here.",
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

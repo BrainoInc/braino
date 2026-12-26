@@ -68,7 +68,8 @@ export interface SourcePullCapability {
 export type ConnectorAdapter = SourcePullCapability;
 
 export interface ScmRequestInput {
-  method: "GET" | "POST";
+  /** PATCH moves a branch that is there already; the gateway decides which paths each method may reach. */
+  method: "GET" | "POST" | "PATCH";
   path: string;
   body?: Record<string, unknown>;
 }
