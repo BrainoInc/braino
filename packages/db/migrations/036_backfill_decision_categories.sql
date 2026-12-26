@@ -16,7 +16,7 @@ UPDATE nodes n
            CASE c.data->>'template_handle'
              WHEN 'product-decisions' THEN 'Product'
              WHEN 'design-decisions' THEN 'Design'
-             WHEN 'architectural-decisions' THEN 'Architectural'
+             WHEN 'architectural-decisions' THEN 'Architecture'
              WHEN 'security-decisions' THEN 'Security'
            END))
   FROM collections c

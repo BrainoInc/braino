@@ -46,7 +46,7 @@ export const DECISION_CATEGORY_GUIDANCE =
 export const LEGACY_DECISION_CATEGORIES: Readonly<Record<string, string>> = {
   "product-decisions": "Product",
   "design-decisions": "Design",
-  "architectural-decisions": "Architectural",
+  "architectural-decisions": "Architecture",
   "security-decisions": "Security",
 };
 

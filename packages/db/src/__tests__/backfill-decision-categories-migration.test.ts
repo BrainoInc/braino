@@ -44,7 +44,7 @@ describe("decision category backfill", () => {
   it("gives each decision in an older log that log's category and touches nothing else", async () => {
     await db.exec(await sql());
     expect(await categories()).toEqual({
-      decision_arch: ["Architectural"],
+      decision_arch: ["Architecture"],
       decision_design: ["Design"],
       decision_elsewhere: null,
       decision_product: ["Product"],
