@@ -116,7 +116,11 @@ afterEach(() => {
 const visit = async () => loader({ request: request() });
 const post = async (intent: string, fields: Record<string, string> = {}, picks: string[] = []) =>
   action({ request: request({ intent, ...fields }, picks) }).catch((e) => e);
-async function start(audience: string, communication = ["Slack"]) {
+async function start(
+  audience: string,
+  communication = ["Slack"],
+  answer = "Track GitHub issues and use Notion",
+) {
   expect(await visit()).toMatchObject({ step: "agent" });
   await post("agent", { run: "manual" });
   await post("audience", { audience });
@@ -125,7 +129,7 @@ async function start(audience: string, communication = ["Slack"]) {
     await post("communication", {}, communication);
   }
   expect(await visit()).toMatchObject({ step: "uses" });
-  await post("uses", { answer: "Track GitHub issues and use Notion" });
+  await post("uses", { answer });
 }
 async function workspaceId() {
   return (await db.query<{ id: string }>("SELECT id FROM workspaces")).rows[0].id;
@@ -661,6 +665,105 @@ describe("collection onboarding", () => {
     expect(response).toMatchObject({ data: { failedEmails: ["b@example.com"] } });
     expect(mocks.send).toHaveBeenCalledTimes(2);
     expect(await visit()).toMatchObject({ step: "invite" });
+  });
+
+  const github = ["braino.codebase", "braino.github-pull-requests", "braino.github-issues"];
+  async function selectedGitHub() {
+    const page = await visit();
+    if (page.step !== "collections") throw Error("Expected collections");
+    return page.selected.filter((id) => github.includes(id));
+  }
+
+  it("preselects all three GitHub collections for a software team from one approved agent summary", async () => {
+    const answer = "Desarrollamos aplicaciones móviles. Documentamos los proyectos en Notion.";
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    await propose(answer);
+    await post("communication", {}, ["Slack"]);
+    expect(await visit()).toMatchObject({ step: "uses", answer, agent: true });
+    mocks.complete.mockResolvedValue({
+      content: JSON.stringify({ development: "unspecified", ids: ["braino.notion"] }),
+    });
+    await post("uses", { answer });
+    expect(await visit()).toMatchObject({
+      step: "collections",
+      selected: ["braino.slack", ...github, "braino.notion"],
+    });
+    expect(mocks.complete).toHaveBeenCalledOnce();
+    expect(mocks.complete.mock.calls[0][0].responseSchema.required).toContain("development");
+    expect((await db.query("select id from collections")).rows).toHaveLength(6);
+    await post("collections", {}, github);
+    expect(await visit()).toMatchObject({
+      step: "apps",
+      apps: [
+        {
+          app: "GitHub",
+          fills: expect.arrayContaining([
+            "GitHub codebase",
+            "GitHub issues",
+            "GitHub pull requests",
+          ]),
+        },
+      ],
+    });
+  });
+  it("recomputes team defaults offline and leaves GitHub available for manual selection", async () => {
+    await start("team", [], "We review pull requests and ship software every week.");
+    expect(await visit()).toMatchObject({ selected: github });
+    await post("change");
+    await post("uses", { answer: "We migrated from GitHub to GitLab for code reviews." });
+    const page = await visit();
+    if (page.step !== "collections") throw Error("Expected collections");
+    expect(page.selected).toEqual([]);
+    expect(page.collections.map((c) => c.id)).toEqual(expect.arrayContaining(github));
+    await post("collections", {}, [github[0]]);
+    expect(await visit()).toMatchObject({ apps: [{ app: "GitHub", fills: ["GitHub codebase"] }] });
+  });
+  it.each([
+    ["We build software on GitLab instead of GitHub.", "", "github"],
+    ["Our development team uses BITBUCKET.", "", "unspecified"],
+    ["We build software.", "Bitbucket", "unspecified"],
+  ])(
+    "respects the team's alternative host even if the model suggests GitHub (%s %s)",
+    async (answer, other, development) => {
+      await post("agent", { run: "manual" });
+      await post("audience", { audience: "team" });
+      await post("communication", other ? { not_listed: "on", other_tools: other } : {}, ["Slack"]);
+      mocks.complete.mockResolvedValue({
+        content: JSON.stringify({ development, ids: [...github, "braino.notion"] }),
+      });
+      await post("uses", { answer });
+      expect(await visit()).toMatchObject({ selected: ["braino.slack", "braino.notion"] });
+      if (other)
+        expect(JSON.parse(mocks.complete.mock.calls[0][0].messages[1].content).answer).toBe(answer);
+    },
+  );
+  it("keeps all three when a team uses GitHub alongside another host, even after a partial model pick", async () => {
+    mocks.complete.mockResolvedValueOnce({
+      content: JSON.stringify({ development: "github", ids: ["braino.github-issues"] }),
+    });
+    await start("team", [], "We keep repositories on GitLab and use GitHub for our apps.");
+    expect(await visit()).toMatchObject({ selected: github });
+    await post("change");
+    await post("uses", { answer: "We use both GitHub and Bitbucket." });
+    expect(await visit()).toMatchObject({ selected: github });
+  });
+  it("only recommends missing GitHub collections when setup runs again", async () => {
+    await start("team", []);
+    await post("collections", {}, [github[0]]);
+    await post("apps");
+    await post("finish");
+    await post("start");
+    await start("team", [], "We are a software development team.");
+    expect(await selectedGitHub()).toEqual(github.slice(1));
+  });
+  it("does not assume GitHub for business development", async () => {
+    await start("team", [], "Our business development team manages customer feedback.");
+    expect(await selectedGitHub()).toEqual([]);
+  });
+  it("leaves personal developer defaults unchanged", async () => {
+    await start("personal", [], "I build software and review code.");
+    expect(await visit()).toMatchObject({ selected: ["braino.documents"] });
   });
   it("matches keywords offline, groups GitHub and offers invitations only to a team", async () => {
     await start("team");

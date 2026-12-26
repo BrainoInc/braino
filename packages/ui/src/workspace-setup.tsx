@@ -206,6 +206,14 @@ export function InviteAddresses({ emails }: { emails?: string[] }) {
     </>
   );
 }
+
+// One native GitHub connection fills these three built-ins across two catalog use cases.
+export const GITHUB_COLLECTIONS: readonly string[] = [
+  "braino.codebase",
+  "braino.github-pull-requests",
+  "braino.github-issues",
+];
+
 export function CollectionChoices({
   collections,
   checked,
@@ -223,7 +231,13 @@ export function CollectionChoices({
   const [on, setOn] = useState<string[]>(checked);
   const chosen = collections.filter((c) => on.includes(c.id));
   const apps = new Set(chosen.flatMap((c) => (c.app ? [c.app] : []))).size;
-  const groups = byUseCase(collections);
+  const github = collections
+    .filter((c) => GITHUB_COLLECTIONS.includes(c.id))
+    .sort((a, b) => GITHUB_COLLECTIONS.indexOf(a.id) - GITHUB_COLLECTIONS.indexOf(b.id));
+  const groups = [
+    ...byUseCase(collections.filter((c) => !GITHUB_COLLECTIONS.includes(c.id))),
+    ...(github.length ? [{ useCase: "GitHub" as const, collections: github }] : []),
+  ];
   const rank = (group: (typeof groups)[number]) =>
     checked.findIndex((id) => group.collections.some((c) => c.id === id));
   const suggested = groups.filter((g) => rank(g) >= 0).sort((a, b) => rank(a) - rank(b));

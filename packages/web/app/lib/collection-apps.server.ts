@@ -7,7 +7,7 @@ import {
   connectCollectionApp,
 } from "@braino/host/marketplace";
 import { msg } from "@braino/shared/i18n";
-import type { AppWay, SetupApp } from "@braino/ui";
+import { type AppWay, GITHUB_COLLECTIONS, type SetupApp } from "@braino/ui";
 import { data, redirect } from "react-router";
 import { beginOAuth } from "./integration-oauth.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
@@ -51,10 +51,7 @@ export async function loadCollectionApps(workspaceId: string): Promise<SetupApp[
     const app = item.fillsFrom.app;
     const connector = native.find((c) => c.template === row.template);
     let way: AppWay;
-    if (
-      row.template &&
-      ["github-pull-requests", "github-issues", "codebase"].includes(row.template)
-    ) {
+    if (GITHUB_COLLECTIONS.includes(item.id)) {
       const github = apps.find((x) => x.way.kind === "github");
       if (github) {
         github.fills.push(item.name);
