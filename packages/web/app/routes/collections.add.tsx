@@ -49,7 +49,7 @@ export default function AddCollection() {
                   value="start"
                   className="neu-button rounded-md px-3 py-2 text-sm font-semibold text-primary"
                 >
-                  {t("Help me choose collections")}
+                  {t("Suggest collections")}
                 </button>
               </Form>
             ) : null}

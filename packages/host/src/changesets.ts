@@ -23,6 +23,7 @@ import {
   RELATION_CATALOG,
   type WritableType,
   canWriteType,
+  decisionCategories,
   evaluateEdgePolicies,
   evaluatePolicies,
   generateUlid,
@@ -274,6 +275,18 @@ function prepareCreate(
         index,
       );
     }
+  }
+  if (nodeType === "decision" && extra.categories !== undefined) {
+    const labels = decisionCategories(extra.categories);
+    if (!labels) {
+      throw new ChangesetError(
+        'Assign categories as a nonempty array of labels, e.g. ["Product", "Design"].',
+        "invalid_categories",
+        400,
+        index,
+      );
+    }
+    extra.categories = labels;
   }
   const requestedLifecycle = raw.body.lifecycle;
   if (requestedLifecycle !== undefined && !LIFECYCLES.has(String(requestedLifecycle))) {

@@ -1,7 +1,7 @@
 import { type PoolClient, recordWorkspaceReply } from "@braino/db";
 import type { ChatCompleteCapability, ChatMessage } from "@braino/plugin-runtime";
 import { generateUlid } from "@braino/shared";
-import { searchWorkspaceRecords } from "./workspace-search.js";
+import { decisionCategoryQuery, searchWorkspaceRecords } from "./workspace-search.js";
 
 const SYSTEM_PROMPT = `You are Señor Braino, the assistant for one Braino workspace.
 Answer the person's question only from the workspace records supplied below.
@@ -91,12 +91,13 @@ export async function answerWorkspaceQuestion(
   },
 ): Promise<string> {
   const question = cleanQuestion(input.question);
-  if (!question) return "Ask me a question about this Braino workspace.";
+  if (!question) return "Ask a question about this Braino workspace.";
   const recentUserContext = (input.history ?? [])
     .filter((message) => message.role === "user")
     .slice(-3)
     .map((message) => message.content);
-  const retrievalQuestion = [...recentUserContext, question].join(" ");
+  const category = decisionCategoryQuery(question);
+  const retrievalQuestion = category ? question : [...recentUserContext, question].join(" ");
   let records = await searchWorkspaceRecords(
     client,
     {
@@ -107,7 +108,7 @@ export async function answerWorkspaceQuestion(
     },
     { retrievalStore: null },
   );
-  if (records.length === 0) {
+  if (!category?.explicit && records.length === 0) {
     const broad = broadLexicalQuery(retrievalQuestion);
     if (broad && broad !== retrievalQuestion) {
       records = await searchWorkspaceRecords(
@@ -117,11 +118,12 @@ export async function answerWorkspaceQuestion(
       );
     }
   }
-  if (records.length === 0) return "I couldn't find that in this Braino workspace.";
+  if (records.length === 0) return "Nothing in this Braino workspace answers that.";
   const baseUrl = input.baseUrl.replace(/\/+$/, "");
   const context = records.map((record) => ({
     title: record.title,
     type: record.node_type,
+    categories: record.categories,
     excerpt: record.excerpt,
     url: `${baseUrl}/${encodeURIComponent(record.collection_handle)}/${encodeURIComponent(record.id)}`,
   }));

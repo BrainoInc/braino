@@ -80,12 +80,24 @@ The flag hides manual provider setup and protects the managed installations.
 It does not install providers. Keep it unset on self-hosted deployments.
 Team chat and source extensions remain available in either mode.
 
-The first owner answers the workspace questions and reviews collections and
-apps before entering the workspace. Connecting external apps and sending
-invitations are optional. Each new member then connects an agent. If they can
-write to Agents chats, their agent posts its first note there. Opening a
-workspace link or signing back in resumes the unfinished step. Upgrading alone
-does not enroll existing members.
+The first owner can connect an agent or set up manually. Braino asks the
+agent to describe the tools the owner uses, what they do with each and what
+they want to remember. The agent draws on what it already knows and asks
+about gaps. If the agent misses the request on connection, the owner can
+copy the message from the setup page.
+
+The agent asks for approval before sharing the draft. The owner can edit or
+replace it before Braino suggests collections. Only the collections the owner
+confirms are added to the defaults. Connecting apps and inviting people are
+optional.
+
+When invited members connect their agents, Braino asks for the same summary
+in their own chats. Only the original owner can submit a draft for workspace
+setup. Agents of members with write access to Agents chats post a connection
+note there. The summary stays private.
+
+Opening a workspace link or signing back in resumes the unfinished step.
+Upgrading alone does not enroll existing members.
 
 To spare the owner from finding and pasting the setup token, give them a setup
 link: the deployment's address followed by `#setup=` and the token, for example

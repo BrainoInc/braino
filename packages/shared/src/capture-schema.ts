@@ -34,6 +34,21 @@ const BPMN_FLOW_POINT_FIELDS: readonly CaptureFieldSpec[] = [
   field("exit_point", "optional", "true if this node is a way OUT of the process: an end"),
 ];
 
+export const DECISION_CATEGORY_GUIDANCE =
+  'For each decision, infer one or more categories yourself and include them in body.categories, e.g. ["Product", "Design"]. Reuse existing labels and keep one record per choice.';
+
+/** Preserve the first spelling of an agent's labels and reject malformed lists. */
+export function decisionCategories(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const unique = new Map<string, string>();
+  for (const label of value) {
+    if (typeof label !== "string" || !label.trim()) return null;
+    const name = label.trim();
+    if (!unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
+  }
+  return [...unique.values()];
+}
+
 export const CAPTURE_SCHEMAS = {
   decision: schema("decision", "Decision", "decisions", "active", [
     field("prose", "required", "full prose of the decision; first line is the label"),
@@ -42,6 +57,11 @@ export const CAPTURE_SCHEMAS = {
       "chosen",
       "optional",
       "chosen resolution; templates that need it can require it with authoring policy",
+    ),
+    field(
+      "categories",
+      "optional",
+      'Assign one or more short labels yourself, e.g. ["Product", "Security"]. Required in the default decision log. Keep a single record when categories overlap.',
     ),
     field("alternatives", "optional", '[{ "name": "...", "rejected_because": "..." }, ...]'),
     ...BPMN_FLOW_POINT_FIELDS,

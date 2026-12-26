@@ -37,6 +37,9 @@ export interface InitializeSingleWorkspaceInput {
   /** The central account setting this Braino up, which the owner is from then
    *  on ("Log in with Braino", decision_01MACH9393GCHD1CE7MZ29QTPZ). */
   centralAccount?: { issuer: string; subject: string };
+  /** Who the workspace is for, when the owner already said so where they
+   *  asked for this Braino. The guide then starts past that question. */
+  audience?: "personal" | "team";
 }
 
 export interface InitializedSingleWorkspace {
@@ -95,9 +98,19 @@ export async function initializeSingleWorkspace(
     const ownerId = makeEntityId("user", generateUlid());
     const insertedOwner = await client.query<{ stamp: string }>(
       `INSERT INTO users (id, username, name, email, password_hash, data)
-       VALUES ($1, $2, $3, $4, $5, '{"collectionSetup":{"step":"audience"}}'::jsonb)
+       VALUES ($1, $2, $3, $4, $5, jsonb_build_object('collectionSetup', $6::jsonb))
        RETURNING stamp`,
-      [ownerId, ownerUsername, ownerName, ownerEmail, ownerPasswordHash],
+      [
+        ownerId,
+        ownerUsername,
+        ownerName,
+        ownerEmail,
+        ownerPasswordHash,
+        JSON.stringify({
+          step: "agent",
+          personal: input.audience ? input.audience === "personal" : null,
+        }),
+      ],
     );
     const ownerStamp = insertedOwner.rows[0]?.stamp;
     if (!ownerStamp) throw new Error("The owner session stamp was not created.");
@@ -148,8 +161,9 @@ export async function isPersonalWorkspace(
 ): Promise<boolean> {
   const found = await client.query<{ personal: boolean }>(
     `SELECT personal_user_id IS NOT NULL OR EXISTS (
-        SELECT 1 FROM workspace_onboarding o JOIN users u ON u.id=o.user_id
-        WHERE o.workspace_id=$1 AND o.joined_as='creator' AND u.data->'personalUse'='true'::jsonb
+        SELECT 1 FROM workspace_users wu JOIN users u ON u.id=wu.user_id
+        WHERE wu.workspace_id=$1 AND wu.joined_at=workspaces.created_at
+          AND COALESCE(u.data->'collectionSetup'->>'personal',u.data->>'personalUse')='true'
       ) AS personal FROM workspaces WHERE id = $1`,
     [workspaceId],
   );

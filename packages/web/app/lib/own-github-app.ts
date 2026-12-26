@@ -16,15 +16,18 @@ export const OWN_APP_EVENTS = ["Issues", "Pull request", "Pull request review", 
 
 /**
  * The repository permissions a team's own GitHub App needs. Syncing code,
- * issues and pull requests only reads; the auditor is what publishes a check
- * and reviews a pull request, so only an App that runs it asks to write. Pure.
+ * issues and pull requests only reads. Two things write, and only an App that
+ * does them asks to: the auditor publishes a check and reviews a pull
+ * request; and adding Braino's hook to a connected repository
+ * (lib/connect-repository.server.ts; Okiemute, 2026-12-25) commits a branch
+ * and opens a pull request from it. Pure.
  */
-export function ownAppPermissions(auditor: boolean): OwnAppPermission[] {
+export function ownAppPermissions(auditor: boolean, hook: boolean): OwnAppPermission[] {
   return [
     { name: "Metadata", access: READ },
-    { name: "Contents", access: READ },
+    { name: "Contents", access: hook ? WRITE : READ },
     { name: "Issues", access: READ },
-    { name: "Pull requests", access: auditor ? WRITE : READ },
+    { name: "Pull requests", access: auditor || hook ? WRITE : READ },
     ...(auditor ? [{ name: "Checks", access: WRITE }] : []),
   ];
 }

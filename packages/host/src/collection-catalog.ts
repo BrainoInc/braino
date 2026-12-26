@@ -81,20 +81,6 @@ interface BuiltIn {
   useCase: CollectionUseCase;
 }
 
-const decision = (area: string): BuiltIn => ({
-  template: `${area}-decisions`,
-  keywords: [area, "decisions", "why", "adr", "choices"],
-  records: [
-    {
-      name: "Decision",
-      nodeType: "decision",
-      description: "The question, the choice, and the alternatives that lost and why.",
-    },
-    { name: "Rule", nodeType: "rule", description: "What every agent must follow because of it." },
-  ],
-  useCase: "Decisions",
-});
-
 const BUILT_INS: BuiltIn[] = [
   {
     template: "slack",
@@ -154,10 +140,33 @@ const BUILT_INS: BuiltIn[] = [
     records: [{ name: "File", nodeType: "reference", description: "Its text, kept in sync." }],
     useCase: "Docs and notes",
   },
-  decision("architectural"),
-  decision("product"),
-  decision("design"),
-  decision("security"),
+  {
+    template: "decisions",
+    keywords: [
+      "product",
+      "architecture",
+      "design",
+      "security",
+      "business",
+      "decisions",
+      "why",
+      "adr",
+      "choices",
+    ],
+    records: [
+      {
+        name: "Decision",
+        nodeType: "decision",
+        description: "The question, the choice, and the alternatives that lost and why.",
+      },
+      {
+        name: "Rule",
+        nodeType: "rule",
+        description: "What every agent must follow because of it.",
+      },
+    ],
+    useCase: "Decisions",
+  },
   {
     template: "documents",
     keywords: ["notes", "specs", "plans", "personal", "writing"],
@@ -223,7 +232,7 @@ const BUILT_INS: BuiltIn[] = [
   },
   {
     template: "evals",
-    keywords: ["evals", "ai", "tests", "benchmarks"],
+    keywords: ["evals", "evaluations", "tests", "benchmarks"],
     records: [
       { name: "Eval", nodeType: "eval", description: "A task, its dataset and how it's graded." },
     ],

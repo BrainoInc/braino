@@ -232,10 +232,21 @@ export function agentInstructionsForWorkspace(
  * none) with its decisions, in its own words. Nothing is scheduled: Claude
  * refused a nightly task because a scheduled run can't read the day's chats
  * (Okiemute, 2026-12-16, decision_01MA0EEVQ3Z70WHSJ2C2ZF2BNS).
+ *
+ * Local and cloud agents are sent the same message (Okiemute, 2026-12-25:
+ * the standing rules are "for all agents, not only personal assistants ...
+ * similar to what we have for personal agents"), so the test Log shows the
+ * agent reaches the workspace and the rules hold where no hook runs. They
+ * have Braino as tools, not as an app's connector, which is all `via` changes.
  */
-export function setupMessage(workspaceHandle: string, chats: string | null): string {
+export function setupMessage(
+  workspaceHandle: string,
+  chats: string | null,
+  via: "connector" | "tools" = "connector",
+): string {
   const log = chats ?? `${workspaceHandle}'s Agents chats collection`;
-  return `Set up Braino for ${workspaceHandle}, using the Braino connector:
+  const using = via === "tools" ? "using Braino's tools" : "using the Braino connector";
+  return `Set up Braino for ${workspaceHandle}, ${using}:
 1. Now, write a Log to ${log} saying you're connected.
 2. From now on, before replying about the user's work, get a Braino brief for ${workspaceHandle} with a short summary of the request, leaving out private details. Use it as context and mention the record ids it gives you.
 3. From now on, once a chat about the user's work reaches an outcome, write one short Log to ${log} of who asked for what and what came of it, and record each decision made as a Decision where the brief says. Use your own words: never paste the conversation.
@@ -251,3 +262,19 @@ export function customInstructions(baseUrl: string, workspaceHandle?: string): s
 - Before answering anything about the user's work, call braino_brief with what they ask and the workspace they picked. Follow what it says to obey, starting with the workspace's constitution: it says what to record and where, and you record it with braino_capture. Mention the ids it gives you.
 - If Braino doesn't answer, say so instead of guessing.`;
 }
+
+export const SETUP_SUMMARY_LIMIT = 500;
+
+// Keep the request neutral across professions. Example apps can bias the agent
+// toward tools the person has never used.
+export const SETUP_SUMMARY_GUIDANCE = `Use what you already know about this person from their conversations, preferences and recent tasks. Name the tools they actually use and explain what they do with each. Connect recurring tasks to outcomes and what they want to remember. Never guess based on a job title or a connected app. If a tool or its use is unknown, or there is too little context, ask one focused question before drafting. If they use no tools, describe the work itself.
+Use the person’s language throughout, including questions and approval. Write one short paragraph of up to ${SETUP_SUMMARY_LIMIT} characters. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log.`;
+
+export function setupSummaryMessage(workspace: string) {
+  return `For this setup only, summarize how I work. ${SETUP_SUMMARY_GUIDANCE}
+Show me the exact draft first and wait for my explicit approval. If I edit it, show it again for approval. Once approved, call braino_propose_setup with workspace "${workspace}" and the approved text as summary. If the tool is unavailable, give me the text to paste into Braino. Do not install anything.`;
+}
+
+// A teammate can use a private draft without changing the owner's selections.
+export const PRIVATE_SUMMARY_MESSAGE = `For this setup only, summarize how I work. ${SETUP_SUMMARY_GUIDANCE}
+Keep the summary in this chat for me to review. Do not send it to Braino or change any collections.`;

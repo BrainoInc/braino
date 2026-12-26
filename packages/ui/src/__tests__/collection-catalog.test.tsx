@@ -10,6 +10,7 @@ import {
   PublishCollection,
   previewCollection,
 } from "../collection-catalog.js";
+import { CollectionChoices } from "../workspace-setup.js";
 
 /** A publisher's collection.json, without its listing. */
 const listing = {
@@ -113,17 +114,59 @@ it("finds Fireflies by meetings and uses its mark on the card and detail page", 
   );
 });
 
-it("shows a use case's first three and finds the rest with its own Search more", async () => {
+it("lists every collection in each use case with one catalog-wide search", async () => {
   const root = await render(decisions);
-  expect(root.textContent).toContain("Design decisions");
-  expect(root.textContent).not.toContain("Security decisions");
-  const more = [...root.querySelectorAll("button")].find((b) => b.textContent === "Search 1 more");
-  await act(async () => more?.click());
-  const search = root.querySelectorAll("input")[1] as HTMLInputElement;
-  await type(search, "security");
+  expect(root.querySelectorAll("a")).toHaveLength(decisions.length);
   expect(root.textContent).toContain("Security decisions");
-  await type(search, "fireflies");
-  expect(root.textContent).toContain("Nothing else yet");
+  expect(root.textContent).not.toContain("Search 1 more");
+});
+
+async function setupChoices(checked: string[]) {
+  const form = document.createElement("form");
+  await act(async () =>
+    createRoot(form).render(
+      <CollectionChoices
+        collections={[meetings, ...decisions, ideas]}
+        included={["Glossary"]}
+        checked={checked}
+        base="/add"
+        submit={(label) => <button type="submit">{label}</button>}
+      />,
+    ),
+  );
+  return form;
+}
+
+it("shows all setup choices immediately, with recommended groups and rows first", async () => {
+  const form = await setupChoices([ideas.id, decisions[3].id]);
+  expect(form.textContent).toContain("Glossary");
+  expect(form.querySelector("details")).toBeNull();
+  expect(form.querySelector('input[type="search"]')).toBeNull();
+  expect(form.textContent).not.toContain("Search more");
+  expect(headings(form)).toEqual(["Product ideas", "Decisions", "Team communication and meetings"]);
+  const boxes = [...form.querySelectorAll<HTMLInputElement>('input[name="collection"]')];
+  expect(boxes.map((b) => b.value)).toEqual([
+    ideas.id,
+    decisions[3].id,
+    ...decisions.slice(0, 3).map((d) => d.id),
+    meetings.id,
+  ]);
+  expect(boxes.filter((b) => b.checked).map((b) => b.value)).toEqual([ideas.id, decisions[3].id]);
+  expect(form.textContent).toContain("Recommended");
+  await act(async () => boxes[0].click());
+  await act(async () => boxes[5].click());
+  expect(new FormData(form).getAll("collection")).toEqual([decisions[3].id, meetings.id]);
+  expect(form.textContent).toContain("Add 2 collections");
+  expect(form.textContent).toContain("You'll connect 1 app next.");
+});
+
+it("allows browsing all groups and continuing when nothing is suggested", async () => {
+  const form = await setupChoices([]);
+  expect(form.querySelector("details")).toBeNull();
+  expect(form.querySelectorAll("input")).toHaveLength(6);
+  expect(form.querySelector("input:checked")).toBeNull();
+  expect(form.textContent).not.toContain("Recommended");
+  expect(form.querySelector('button[type="submit"]')?.textContent).toBe("Continue");
 });
 
 it("lets people pick several to add, each checkbox named for the host's form", async () => {

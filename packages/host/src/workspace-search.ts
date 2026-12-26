@@ -14,6 +14,7 @@ export interface WorkspaceSearchResult {
   title: string;
   excerpt: string;
   locator: string | null;
+  categories?: string[];
   updated_at: string;
 }
 
@@ -101,6 +102,80 @@ async function qdrantResults(
     .filter((row): row is WorkspaceSearchResult => row !== undefined);
 }
 
+// Both the list and search match a whole label, including secondary categories.
+// Labels keep the casing the author used. Older records may have no array.
+export function decisionCategoryFilter(parameter: number, alias: "n" | "t" | "" = "") {
+  const labels = `${alias ? `${alias}.` : ""}extra->'categories'`;
+  return `EXISTS (
+    SELECT 1 FROM jsonb_array_elements_text(
+      CASE WHEN jsonb_typeof(${labels}) = 'array' THEN ${labels} END
+    ) AS category(label)
+    WHERE lower(category.label) = lower($${parameter}::text)
+  )`;
+}
+
+// A category request stands on its own, including in a conversation where
+// earlier questions would otherwise become part of the search text.
+export function decisionCategoryQuery(query: string) {
+  if (/^category:/i.test(query))
+    return { label: query.slice("category:".length).trim(), explicit: true };
+  const phrase =
+    /^(?:(?:show(?: me)?|list|find|get|what are)\s+)?(?:all\s+)?(?:(?:the|our|my)\s+)?(.+?)\s+decisions[?.]?$/i.exec(
+      query,
+    );
+  return phrase ? { label: phrase[1].trim(), explicit: false } : null;
+}
+
+type DecisionHit = WorkspaceSearchResult & { categories: string[]; created_at: string };
+type DecisionScope = { workspaceId: string; userId: string } | { collectionId: string };
+
+/**
+ * Search in a member's workspace or a collection the caller already authorized.
+ * Explicit category queries never fall back to prose. A bare label is shorthand
+ * only inside Decisions, so a workspace search for "product" stays full-text.
+ */
+export async function searchDecisionCategory(
+  client: PoolClient,
+  scope: DecisionScope,
+  query: string,
+  options: { limit?: number; lifecycle?: string[] | null; nodeType?: string[] | null } = {},
+): Promise<DecisionHit[] | null> {
+  const category = decisionCategoryQuery(query);
+  const collection = "collectionId" in scope;
+  if (!category && !collection) return null;
+  const label = category?.label ?? query;
+  if (!label) return [];
+  const lifecycle =
+    options.lifecycle === undefined ? ["active", "queued", "drafting"] : options.lifecycle;
+  const { rows } = await client.query<DecisionHit>(
+    `SELECT n.id, n.collection_id, c.handle AS collection_handle, n.node_type, n.lifecycle,
+          coalesce(nullif(n.extra->>'title', ''), nullif(split_part(n.prose, E'\n', 1), ''), n.id) AS title,
+          left(n.prose,360) AS excerpt, n.extra->'categories' AS categories,
+          n.locator, n.created_at::text, n.updated_at::text
+   FROM nodes n JOIN collections c ON c.id=n.collection_id AND c.deleted_at IS NULL
+   WHERE ${
+     collection
+       ? "n.collection_id=$1"
+       : `c.workspace_id=$1 AND EXISTS (
+     SELECT 1 FROM workspace_users wu WHERE wu.workspace_id=c.workspace_id AND wu.user_id=$5
+   )`
+   }
+     AND n.node_type='decision' AND ${decisionCategoryFilter(2, "n")}
+     AND ($3::text[] IS NULL OR n.lifecycle=ANY($3::text[]))
+   ORDER BY n.updated_at DESC,n.id
+   LIMIT $4`,
+    [
+      collection ? scope.collectionId : scope.workspaceId,
+      label,
+      lifecycle,
+      options.limit ?? null,
+      ...(collection ? [] : [scope.userId]),
+    ],
+  );
+  if (!category?.explicit && !rows.length) return null;
+  return options.nodeType && !options.nodeType.includes("decision") ? [] : rows;
+}
+
 export async function searchWorkspaceRecords(
   client: PoolClient,
   input: { workspaceId: string; userId: string; query: string; limit?: number },
@@ -109,6 +184,8 @@ export async function searchWorkspaceRecords(
   const query = input.query.trim();
   if (!query) return [];
   const limit = Math.max(1, Math.min(100, Math.trunc(input.limit ?? 30)));
+  const decisions = await searchDecisionCategory(client, input, query, { limit });
+  if (decisions !== null) return decisions;
   const found = await client.query<WorkspaceSearchResult>(
     `WITH search AS (
        SELECT websearch_to_tsquery('simple', $3) AS terms, lower($3) AS exact

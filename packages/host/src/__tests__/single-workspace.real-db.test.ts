@@ -46,14 +46,51 @@ describe("single-workspace host", () => {
     const collections = await db.query<{ handle: string }>(
       "SELECT handle FROM collections ORDER BY handle",
     );
-    expect(collections.rows).toHaveLength(9);
+    expect(collections.rows).toHaveLength(6);
     expect(collections.rows).toContainEqual({ handle: "acme-agents-chats" });
-    expect(collections.rows).toContainEqual({ handle: "acme-product-decisions" });
+    expect(collections.rows.filter(({ handle }) => handle.endsWith("-decisions"))).toEqual([
+      { handle: "acme-decisions" },
+    ]);
+    const {
+      rows: [{ constitution }],
+    } = await db.query<{ constitution: string }>(
+      "SELECT constitution FROM workspaces WHERE handle='acme'",
+    );
+    expect(constitution).toContain("categories");
+    expect(constitution).toContain("once");
+    expect(constitution).not.toContain("Product decisions");
+    const { rows } = await db.query(
+      "SELECT 1 FROM policies WHERE data::text LIKE '%Product decisions%'",
+    );
+    expect(rows).toHaveLength(0);
 
     await expect(getSingleWorkspaceState(client())).resolves.toEqual({
       initialized: true,
       workspace: initialized.workspace,
     });
+  });
+
+  it("starts the owner's guide past the audience question when it was already answered", async () => {
+    const step = async (audience?: "personal" | "team") => {
+      db = await freshDb();
+      const { owner } = await initializeSingleWorkspace(client(), {
+        workspaceHandle: "acme",
+        workspaceName: "Acme",
+        ownerEmail: "owner@example.com",
+        ownerUsername: "owner",
+        ownerName: "Acme Owner",
+        ownerPasswordHash: "scrypt$salt$key",
+        audience,
+      });
+      const { rows } = await db.query<{ setup: unknown }>(
+        "SELECT data->'collectionSetup' AS setup FROM users WHERE id=$1",
+        [owner.id],
+      );
+      return rows[0]?.setup;
+    };
+    expect(await step()).toEqual({ step: "agent", personal: null });
+    expect(await step("personal")).toEqual({ step: "agent", personal: true });
+    expect(await step("team")).toEqual({ step: "agent", personal: false });
   });
 
   it("refuses a second workspace without changing the existing installation", async () => {

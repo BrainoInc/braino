@@ -46,34 +46,22 @@ describe("default workspace constitution text stays in sync", () => {
   // The Constitutions should." Braino's agent instructions name no collection,
   // so the constitution says what to record and in which of the collections
   // a new workspace starts with.
-  it("says what to record and where: each chat, each decision by its kind, each process change", () => {
+  it("says what to record and where: each chat, each decision once, each process change", () => {
     expect(text).toContain(
       "Record each chat as a Log in Agents chats, in one short line: who asked for what and what came of it.",
     );
-    expect(text).toContain("Record each decision as it is made");
+    expect(text).toContain("Record each decision once in Decisions");
     expect(text).toContain(
       "When a decision changes a business process, change that process in Processes too",
     );
   });
 
-  // An agent filed a change to what non-USD Pros are paid in Architectural
-  // decisions because it shipped as code (decision_01M5AXEZ2JHCPGTP3NNY2C16QV).
-  // A decision goes where what was chosen belongs, and a choice with a product
-  // side and a technical side is two Decisions.
-  it("files a decision by what was chosen, not by the code it took", () => {
-    expect(text).toContain(
-      "- Product decisions when it sets what users or the business get (what to build, fix, charge or pay), even when it ships as code;",
-    );
-    expect(text).toContain("- Design decisions when it sets how something looks or behaves");
-    expect(text).toContain(
-      "- Architectural decisions when it sets how the system does it: structure, technology, data;",
-    );
-    expect(text).toContain(
-      "- Security decisions when it sets how the system and its data are protected: who gets access, secrets, threats, and the risks accepted.",
-    );
-    expect(text).toContain(
-      "A choice with both sides is two Decisions, each citing the other's id.",
-    );
+  it("asks the agent to categorize one decision across multiple domains", () => {
+    expect(text).toContain("Assign one or more categories yourself based on what was decided");
+    expect(text).toContain("Reuse existing labels when they fit");
+    expect(text).toContain('Set categories to ["Product", "Design"] on that one Decision.');
+    expect(text).toContain("Add other short categories when needed");
+    expect(text).not.toContain("two Decisions");
   });
 });
 

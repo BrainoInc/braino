@@ -8,6 +8,7 @@ import {
   agentInstructionsForWorkspace,
   customInstructions,
   setupMessage,
+  setupSummaryMessage,
 } from "../agent-instructions";
 import { expectConstitutionLed } from "./constitution-led";
 import { firstPersonLines } from "./first-person";
@@ -19,6 +20,30 @@ function position(needle: string): number {
   expect(at, needle).toBeGreaterThan(-1);
   return at;
 }
+
+it("elicits a personal workflow without seeding a particular job or tool", () => {
+  const message = setupSummaryMessage("acme");
+  expect(message).toContain("what you already know about this person");
+  expect(message).toContain("Name the tools they actually use");
+  expect(message).toContain("what they do with each");
+  expect(message).toContain("what they want to remember");
+  expect(message).toContain("ask one focused question");
+  expect(message).toContain("If a tool or its use is unknown");
+  expect(message).toContain("Use the person’s language throughout");
+  expect(message).toContain("If they use no tools");
+  expect(message).toContain("Never guess");
+  expect(message).toContain("500 characters");
+  expect(message).toContain("Never put the draft in a brief or log");
+  expect(message).not.toMatch(/Slack|GitHub|Codex|Notion|pull requests/i);
+});
+
+it("asks for explicit approval of the exact setup text and provides a paste fallback", () => {
+  const message = setupSummaryMessage("acme");
+  expect(message).toContain("Leave out people’s names, secrets, private details and excerpts");
+  expect(message).toContain("Show me the exact draft first and wait for my explicit approval");
+  expect(message).toContain('braino_propose_setup with workspace "acme"');
+  expect(message).toContain("paste into Braino");
+});
 
 describe("agentInstructions", () => {
   // Alexander, 2026-10-07: with the Braino hook, the project forgets about
@@ -550,6 +575,15 @@ describe("setupMessage", () => {
 
   it("never copies the conversation into Braino", () => {
     expect(message).toContain("never paste the conversation");
+  });
+
+  // Okiemute, 2026-12-25: local and cloud agents get the same message; they
+  // have Braino as tools, not as an app's connector.
+  it("is the same message for a local or cloud agent, naming Braino's tools", () => {
+    const forAgent = setupMessage("acme", "acme-agents-chats", "tools");
+    expect(forAgent).toContain("Set up Braino for acme, using Braino's tools:");
+    expect(forAgent.replace("using Braino's tools", "using the Braino connector")).toBe(message);
+    expect(message).toContain("Set up Braino for acme, using the Braino connector:");
   });
 
   it("names the Agents chats collection by what it is when the workspace has none", () => {

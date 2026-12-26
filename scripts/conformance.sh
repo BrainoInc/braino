@@ -171,13 +171,14 @@ embedding_status=$(curl --silent --show-error -o "$runtime/embedding-provider-re
   --data-urlencode 'model=embeddinggemma-2:270m')
 [[ "$embedding_status" == "302" || "$embedding_status" == "303" ]]
 
-# Once self-hosted providers are ready, the initial owner chooses collections.
+# Once self-hosted providers are ready, the initial owner chooses how to start.
 # An old skip form must leave them on the guide. Walk the personal path.
 guide=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/")
 [[ "$guide" == "302 $origin/onboarding" ]]
 curl --fail --silent --show-error -b "$cookies" "$origin/onboarding" >"$runtime/guide"
-grep -q 'Is this workspace for personal use or for a team?' "$runtime/guide"
+grep -q 'Connect your agent' "$runtime/guide"
+grep -q 'Set up manually' "$runtime/guide"
 guide_step() {
   local result
   result=$(curl --fail --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
@@ -185,17 +186,19 @@ guide_step() {
   [[ "$result" == "302 $origin$2" ]]
 }
 guide_step 'intent=skip' /onboarding
+guide_step 'intent=agent&run=manual' /onboarding
+curl --fail --silent --show-error -b "$cookies" "$origin/onboarding" >"$runtime/guide"
+grep -q 'Is this workspace for personal use or for a team?' "$runtime/guide"
 guide_step 'intent=audience&audience=personal' /onboarding
 guide_step 'intent=uses&answer=Keep+documents' /onboarding
 guide_step 'intent=collections&collection=braino.documents' /onboarding
 guide_step 'intent=apps' /
 
+# Manual setup must give the owner immediate access before any agent writes.
 curl --fail --silent --show-error -b "$cookies" "$origin/?view=workspace" >"$runtime/dashboard"
-grep -q 'Connect Braino to your agent' "$runtime/dashboard"
-grep -q 'Ask your agent to start using Braino' "$runtime/dashboard"
-blocked=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
-  -b "$cookies" "$origin/admin")
-[[ "$blocked" == "302 $origin/" ]]
+grep -q 'Add a collection' "$runtime/dashboard"
+curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
+grep -q 'Workspace administration' "$runtime/admin"
 
 # Use an agent for the first note. The credential stays in the test container.
 docker compose exec -T app node --input-type=module -e '
@@ -224,8 +227,6 @@ docker compose exec -T app node --input-type=module -e '
     await closePool();
   }
 '
-curl --fail --silent --show-error -b "$cookies" "$origin/admin" >"$runtime/admin"
-grep -q 'Workspace administration' "$runtime/admin"
 grep -q 'Sources' "$runtime/admin"
 grep -q 'Defaults' "$runtime/admin"
 grep -q 'Extensions' "$runtime/admin"

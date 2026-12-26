@@ -258,7 +258,7 @@ export default function McpTokensPage() {
                 name="label"
                 required
                 maxLength={100}
-                placeholder={t("Claude Code on my laptop")}
+                placeholder={t("Claude Code on this laptop")}
                 className="w-full rounded-md px-3 py-2 text-sm"
               />
             </label>

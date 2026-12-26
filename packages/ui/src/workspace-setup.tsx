@@ -211,13 +211,13 @@ export function CollectionChoices({
   checked,
   base,
   submit,
-  browse,
+  included,
 }: {
   collections: CatalogCollection[];
   checked: string[];
   base: string;
   submit: (label: string) => ReactNode;
-  browse?: ReactNode;
+  included: string[];
 }) {
   const t = useT();
   const [on, setOn] = useState<string[]>(checked);
@@ -238,7 +238,6 @@ export function CollectionChoices({
           collections={[...offered].sort(
             (a, b) => Number(checked.includes(b.id)) - Number(checked.includes(a.id)),
           )}
-          keep={on}
           aside={
             <span className="text-[11px] text-muted-foreground">
               {t("{picked} of {count}", { picked, count: offered.length })}
@@ -250,6 +249,7 @@ export function CollectionChoices({
               href={`${base}/${collection.id}`}
               choose={{
                 checked: on.includes(collection.id),
+                recommended: checked.includes(collection.id),
                 onChange: () =>
                   setOn((now) =>
                     now.includes(collection.id)
@@ -265,23 +265,20 @@ export function CollectionChoices({
   };
   return (
     <>
-      {suggested.length ? (
-        <ul className="space-y-3">{suggested.map(section)}</ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {t("Nothing more to suggest from that. Add collections any time.")}
-        </p>
-      )}
-      {browse ??
-        (more.length ? (
-          <details className="space-y-3">
-            <summary className="cursor-pointer text-sm font-semibold text-primary">
-              {t("Browse every use case")}
-            </summary>
-            <ul className="space-y-3">{more.map(section)}</ul>
-          </details>
-        ) : null)}
-      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+      {included.length ? (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold">{t("Already in your workspace")}</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {included.map((name) => (
+              <li key={name} className="rounded-md bg-primary/10 px-2 py-1 text-xs">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <ul className="space-y-3">{[...suggested, ...more].map(section)}</ul>
+      <footer className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card py-3">
         {submit(
           t("{count, plural, =0 {Continue} one {Add # collection} other {Add # collections}}", {
             count: chosen.length,
@@ -297,7 +294,7 @@ export function CollectionChoices({
               )
             : null}
         </span>
-      </div>
+      </footer>
     </>
   );
 }

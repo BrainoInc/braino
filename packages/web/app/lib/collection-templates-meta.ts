@@ -1,6 +1,7 @@
 import type { ReactTranslator } from "@braino/shared/i18n/react";
 
 const ITEMS: Record<string, [string, string]> = {
+  decisions: ["decision", "decisions"],
   "agents-chats": ["chat", "chats"],
   "architectural-decisions": ["decision", "decisions"],
   "design-decisions": ["decision", "decisions"],

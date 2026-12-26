@@ -96,6 +96,7 @@ export async function loader({ request }: { request: Request }) {
           ownerName: identity.name || ownerUsername,
           ownerPasswordHash: null,
           centralAccount: { issuer: identity.issuer, subject: identity.subject },
+          audience: setup.audience,
         }),
       );
       if (!providersManaged()) await applyManagedModels({ now: true });

@@ -23,19 +23,45 @@ async function initializedCollections() {
     ownerPasswordHash: "scrypt$salt$key",
   });
   const collections = await db.query<{ id: string; handle: string }>(
-    "SELECT id, handle FROM collections WHERE handle IN ('acme-product-decisions', 'acme-ideas')",
+    "SELECT id, handle FROM collections WHERE handle IN ('acme-decisions', 'acme-ideas')",
   );
-  const productDecisions = collections.rows.find(
-    (collection) => collection.handle === "acme-product-decisions",
-  );
+  const decisions = collections.rows.find((collection) => collection.handle === "acme-decisions");
   const ideas = collections.rows.find((collection) => collection.handle === "acme-ideas");
-  if (!productDecisions || !ideas) throw new Error("Expected both collections to be seeded.");
-  return { initialized, productDecisions, ideas };
+  if (!decisions || !ideas) throw new Error("Expected both collections to be seeded.");
+  return { initialized, decisions, ideas };
 }
 
 describe("changeset authoring", () => {
+  it("keeps drafts in the default log categorized and accepts agent-defined labels", async () => {
+    const { initialized, decisions } = await initializedCollections();
+    const capture = (categories: unknown) =>
+      applyChangeset(client(), {
+        collectionHandle: decisions.handle,
+        actorId: initialized.owner.id,
+        source: "mcp",
+        operations: [
+          {
+            op: "create",
+            node_type: "decision",
+            body: { prose: "Require approval for new vendors", categories },
+          },
+        ],
+      });
+    for (const bad of [undefined, [], "Product", [null], [" "], ["Security", 42]]) {
+      await expect(capture(bad)).rejects.toThrow(/categories/);
+    }
+    await capture(["Security", "Procurement"]);
+    expect(
+      (
+        await db.query(
+          "SELECT extra->'categories' AS categories FROM nodes WHERE node_type='decision'",
+        )
+      ).rows,
+    ).toEqual([{ categories: ["Security", "Procurement"] }]);
+  });
+
   it("creates nodes through one atomic current-state, history, and audit write", async () => {
-    const { initialized, productDecisions: collection } = await initializedCollections();
+    const { initialized, decisions: collection } = await initializedCollections();
 
     const result = await applyChangeset(client(), {
       collectionHandle: collection.handle,
@@ -50,7 +76,11 @@ describe("changeset authoring", () => {
           body: {
             prose: "Launch the open core\n\nShip the independently useful product first.",
             lifecycle: "drafting",
-            extra: { question: "What should ship first?", chosen: "The open core" },
+            extra: {
+              question: "What should ship first?",
+              chosen: "The open core",
+              categories: [" Product ", "Business", "product"],
+            },
           },
         },
       ],
@@ -82,7 +112,11 @@ describe("changeset authoring", () => {
     expect(node.rows[0]).toEqual({
       prose: "Launch the open core\n\nShip the independently useful product first.",
       lifecycle: "drafting",
-      extra: { question: "What should ship first?", chosen: "The open core" },
+      extra: {
+        question: "What should ship first?",
+        chosen: "The open core",
+        categories: ["Product", "Business"],
+      },
       created_by: initialized.owner.id,
     });
 
@@ -134,7 +168,7 @@ describe("changeset authoring", () => {
   });
 
   it("rejects an invalid batch before any operation is written", async () => {
-    const { initialized, productDecisions: collection } = await initializedCollections();
+    const { initialized, decisions: collection } = await initializedCollections();
 
     await expect(
       applyChangeset(client(), {
@@ -161,7 +195,7 @@ describe("changeset authoring", () => {
   });
 
   it("enforces the actor's per-type write grant", async () => {
-    const { initialized, productDecisions: collection, ideas } = await initializedCollections();
+    const { initialized, decisions: collection, ideas } = await initializedCollections();
     const readerId = "user_01J00000000000000000000000";
     await db.query(
       `INSERT INTO users (id, username, name, email, password_hash, data)
@@ -192,11 +226,11 @@ describe("changeset authoring", () => {
   });
 
   it("enforces deterministic collection authoring policies", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: initialized.owner.id,
         operations: [{ op: "create", node_type: "idea", body: { prose: "Wrong collection" } }],
       }),
@@ -204,22 +238,23 @@ describe("changeset authoring", () => {
 
     const nodes = await db.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM nodes WHERE collection_id = $1",
-      [productDecisions.id],
+      [decisions.id],
     );
     expect(nodes.rows[0]?.count).toBe(0);
   });
 
   it("keeps identity and prose outside the caller-controlled extra bag", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
           op: "create",
           node_type: "decision",
           body: {
+            categories: ["Product"],
             prose: "Canonical prose",
             extra: {
               id: "idea_01J00000000000000000000000",
@@ -243,18 +278,18 @@ describe("changeset authoring", () => {
     ]);
     expect(created.rows[0]).toEqual({
       id: result.results[0]?.id,
-      collection_id: productDecisions.id,
+      collection_id: decisions.id,
       node_type: "decision",
       prose: "Canonical prose",
-      extra: {},
+      extra: { categories: ["Product"] },
     });
   });
 
   it("creates first-class edges between aliases in the same atomic changeset", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       reason: "Connect the related decisions",
       operations: [
@@ -262,13 +297,13 @@ describe("changeset authoring", () => {
           op: "create",
           node_type: "decision",
           alias: "first",
-          body: { prose: "First decision" },
+          body: { categories: ["Architecture"], prose: "First decision" },
         },
         {
           op: "create",
           node_type: "decision",
           alias: "second",
-          body: { prose: "Second decision" },
+          body: { categories: ["Architecture"], prose: "Second decision" },
         },
         {
           op: "relate",
@@ -328,30 +363,30 @@ describe("changeset authoring", () => {
           ) versions) AS tx_ids,
          (SELECT count(*)::int FROM edge_versions) AS edge_versions,
          (SELECT count(*)::int FROM audit_events WHERE collection_id = $1) AS audit_events`,
-      [productDecisions.id],
+      [decisions.id],
     );
     expect(history.rows[0]).toEqual({ tx_ids: 1, edge_versions: 1, audit_events: 3 });
   });
 
   it("rolls back relate_many when one relation violates the collection edge policy", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: initialized.owner.id,
         operations: [
           {
             op: "create",
             node_type: "decision",
             alias: "first",
-            body: { prose: "First decision" },
+            body: { categories: ["Architecture"], prose: "First decision" },
           },
           {
             op: "create",
             node_type: "decision",
             alias: "second",
-            body: { prose: "Second decision" },
+            body: { categories: ["Architecture"], prose: "Second decision" },
           },
           {
             op: "relate_many",
@@ -369,30 +404,30 @@ describe("changeset authoring", () => {
          (SELECT count(*)::int FROM nodes WHERE collection_id = $1) AS nodes,
          (SELECT count(*)::int FROM edges WHERE collection_id = $1) AS edges,
          (SELECT count(*)::int FROM changesets WHERE collection_id = $1) AS changesets`,
-      [productDecisions.id],
+      [decisions.id],
     );
     expect(counts.rows[0]).toEqual({ nodes: 0, edges: 0, changesets: 0 });
   });
 
   it("rejects an active edge when either endpoint is still drafting", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: initialized.owner.id,
         operations: [
           {
             op: "create",
             node_type: "decision",
             alias: "first",
-            body: { prose: "First decision" },
+            body: { categories: ["Architecture"], prose: "First decision" },
           },
           {
             op: "create",
             node_type: "decision",
             alias: "second",
-            body: { prose: "Second decision" },
+            body: { categories: ["Architecture"], prose: "Second decision" },
           },
           {
             op: "relate",
@@ -410,7 +445,7 @@ describe("changeset authoring", () => {
   });
 
   it("requires an edge-specific write grant", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     const readerId = "user_01J00000000000000000000001";
     await db.query(
       `INSERT INTO users (id, username, name, email, password_hash, data)
@@ -425,11 +460,21 @@ describe("changeset authoring", () => {
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: readerId,
         operations: [
-          { op: "create", node_type: "decision", alias: "first", body: { prose: "First" } },
-          { op: "create", node_type: "decision", alias: "second", body: { prose: "Second" } },
+          {
+            op: "create",
+            node_type: "decision",
+            alias: "first",
+            body: { categories: ["Architecture"], prose: "First" },
+          },
+          {
+            op: "create",
+            node_type: "decision",
+            alias: "second",
+            body: { categories: ["Architecture"], prose: "Second" },
+          },
           { op: "relate", relation_kind: "relates_to", from: "$first", to: "$second" },
         ],
       }),
@@ -437,13 +482,13 @@ describe("changeset authoring", () => {
 
     const nodes = await db.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM nodes WHERE collection_id = $1",
-      [productDecisions.id],
+      [decisions.id],
     );
     expect(nodes.rows[0]?.count).toBe(0);
   });
 
   it("does not relate a collection node to an endpoint from another collection", async () => {
-    const { initialized, productDecisions, ideas } = await initializedCollections();
+    const { initialized, decisions, ideas } = await initializedCollections();
     const external = await applyChangeset(client(), {
       collectionHandle: ideas.handle,
       actorId: initialized.owner.id,
@@ -452,14 +497,14 @@ describe("changeset authoring", () => {
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: initialized.owner.id,
         operations: [
           {
             op: "create",
             node_type: "decision",
             alias: "local",
-            body: { prose: "Local decision" },
+            body: { categories: ["Architecture"], prose: "Local decision" },
           },
           {
             op: "relate",
@@ -473,23 +518,23 @@ describe("changeset authoring", () => {
 
     const localNodes = await db.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM nodes WHERE collection_id = $1",
-      [productDecisions.id],
+      [decisions.id],
     );
     expect(localNodes.rows[0]?.count).toBe(0);
   });
 
   it("activates a node after earlier operations satisfy its committed-stage policies", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     const deciderId = "principal_01J00000000000000000000000";
     await db.query(
       `INSERT INTO nodes
          (id, collection_id, node_type, lifecycle, prose, extra, created_by, updated_by)
        VALUES ($1, $2, 'principal', 'active', 'The accountable decider', '{}'::jsonb, $3, $3)`,
-      [deciderId, productDecisions.id, initialized.owner.id],
+      [deciderId, decisions.id, initialized.owner.id],
     );
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
@@ -499,7 +544,7 @@ describe("changeset authoring", () => {
           body: {
             prose: "Launch the public core",
             lifecycle: "drafting",
-            extra: { chosen: "Ship the independently useful product" },
+            extra: { chosen: "Ship the independently useful product", categories: ["Product"] },
           },
         },
         {
@@ -526,25 +571,25 @@ describe("changeset authoring", () => {
   });
 
   it("keeps demotion graph-safe and cascades active edges in the same commit when requested", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     await db.query("UPDATE policies SET lifecycle = 'retired' WHERE collection_id = $1", [
-      productDecisions.id,
+      decisions.id,
     ]);
     const created = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
           op: "create",
           node_type: "decision",
           alias: "first",
-          body: { prose: "First", lifecycle: "active" },
+          body: { categories: ["Architecture"], prose: "First", lifecycle: "active" },
         },
         {
           op: "create",
           node_type: "decision",
           alias: "second",
-          body: { prose: "Second", lifecycle: "active" },
+          body: { categories: ["Architecture"], prose: "Second", lifecycle: "active" },
         },
         {
           op: "relate",
@@ -559,7 +604,7 @@ describe("changeset authoring", () => {
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: initialized.owner.id,
         operations: [{ op: "retire", target: created.aliases.first }],
       }),
@@ -570,7 +615,7 @@ describe("changeset authoring", () => {
     });
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       reason: "Withdraw the first decision",
       operations: [
@@ -616,25 +661,25 @@ describe("changeset authoring", () => {
   });
 
   it("requires write access to every edge type retired by a lifecycle cascade", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     await db.query("UPDATE policies SET lifecycle = 'retired' WHERE collection_id = $1", [
-      productDecisions.id,
+      decisions.id,
     ]);
     const created = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
           op: "create",
           node_type: "decision",
           alias: "first",
-          body: { prose: "First", lifecycle: "active" },
+          body: { categories: ["Architecture"], prose: "First", lifecycle: "active" },
         },
         {
           op: "create",
           node_type: "decision",
           alias: "second",
-          body: { prose: "Second", lifecycle: "active" },
+          body: { categories: ["Architecture"], prose: "Second", lifecycle: "active" },
         },
         {
           op: "relate",
@@ -659,7 +704,7 @@ describe("changeset authoring", () => {
 
     await expect(
       applyChangeset(client(), {
-        collectionHandle: productDecisions.handle,
+        collectionHandle: decisions.handle,
         actorId: decisionWriter,
         operations: [{ op: "retire", target: created.aliases.first, retire_active_edges: true }],
       }),
@@ -675,12 +720,12 @@ describe("changeset authoring", () => {
   });
 
   it("treats an already-satisfied lifecycle transition as a successful no-op", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     await db.query("UPDATE policies SET lifecycle = 'retired' WHERE collection_id = $1", [
-      productDecisions.id,
+      decisions.id,
     ]);
     const created = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
@@ -693,7 +738,7 @@ describe("changeset authoring", () => {
     const id = created.results[0]?.id;
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [{ op: "queue", target: id }],
     });
@@ -707,22 +752,26 @@ describe("changeset authoring", () => {
   });
 
   it("supersedes a node with one replacement, retirement, and replaces edge commit", async () => {
-    const { initialized, productDecisions } = await initializedCollections();
+    const { initialized, decisions } = await initializedCollections();
     const original = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       operations: [
         {
           op: "create",
           node_type: "decision",
-          body: { prose: "Use the hosted-only architecture", lifecycle: "drafting" },
+          body: {
+            categories: ["Architecture"],
+            prose: "Use the hosted-only architecture",
+            lifecycle: "drafting",
+          },
         },
       ],
     });
     const oldId = original.results[0]?.id;
 
     const result = await applyChangeset(client(), {
-      collectionHandle: productDecisions.handle,
+      collectionHandle: decisions.handle,
       actorId: initialized.owner.id,
       reason: "Move to the public core",
       operations: [
@@ -731,7 +780,11 @@ describe("changeset authoring", () => {
           target: oldId,
           node_type: "decision",
           alias: "public_core",
-          body: { prose: "Use the public core architecture", lifecycle: "drafting" },
+          body: {
+            categories: ["Architecture"],
+            prose: "Use the public core architecture",
+            lifecycle: "drafting",
+          },
         },
       ],
     });
