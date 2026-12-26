@@ -87,9 +87,14 @@ about gaps. If the agent misses the request on connection, the owner can
 copy the message from the setup page.
 
 The agent asks for approval before sharing the draft. The owner can edit or
-replace it before Braino suggests collections. Only the collections the owner
-confirms are added to the defaults. Connecting apps and inviting people are
-optional.
+replace it before Braino suggests collections. When the summary or manual
+answer describes a software development team, Braino preselects GitHub
+codebase, pull requests and issues together unless the team uses GitLab or
+Bitbucket instead. The owner can choose each collection separately. One
+GitHub connection fills all the GitHub collections they select.
+
+Only the collections the owner confirms are added to the defaults.
+Connecting apps and inviting people are optional.
 
 When invited members connect their agents, Braino asks for the same summary
 in their own chats. Only the original owner can submit a draft for workspace

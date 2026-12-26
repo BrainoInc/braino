@@ -212,6 +212,7 @@
   "Connect Braino to GitHub": "Braino を GitHub に接続",
   "Connect Braino to your agent": "Braino をエージェントに接続",
   "Connect GitHub App": "GitHub App を接続",
+  "Connect GitHub once for all the collections you choose.": "GitHub に一度接続するだけで、選択したすべてのコレクションで使えます。",
   "Connect an agent": "エージェントを接続",
   "Connect an agent to briefs, records, feedback, and atomic authoring in this workspace.": "このワークスペースのブリーフ、レコード、フィードバック、アトミックなレコード作成にエージェントを接続します。",
   "Connect an agent · Braino": "エージェントを接続 · Braino",
