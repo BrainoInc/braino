@@ -285,20 +285,29 @@ function Strokes({ paths, className }: { paths: readonly string[]; className: st
   );
 }
 
+// Setup can group the GitHub collections without changing their catalog categories.
+type SectionName = CollectionUseCase | "GitHub";
+
 /** A use case's icon, name and what it keeps; `children` sit at its end. */
 export function UseCaseHeading({
   useCase,
   children,
 }: {
-  useCase: CollectionUseCase;
+  useCase: SectionName;
   children?: ReactNode;
 }) {
   const t = useT();
-  const { name, about } = useCaseCopy(t, useCase);
+  const { name, about } =
+    useCase === "GitHub"
+      ? { name: "GitHub", about: t("Connect GitHub once for all the collections you choose.") }
+      : useCaseCopy(t, useCase);
   return (
     <div className="flex items-center gap-3">
       <span className="neu-surface inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-primary">
-        <Strokes paths={USE_CASE_ICONS[useCase]} className="size-4.5" />
+        <Strokes
+          paths={USE_CASE_ICONS[useCase === "GitHub" ? "Version control" : useCase]}
+          className="size-4.5"
+        />
       </span>
       <div className="min-w-0 flex-1">
         <h2 className="text-sm font-semibold">{name}</h2>
@@ -345,7 +354,7 @@ export function UseCaseSection({
   aside,
   row,
 }: {
-  useCase: CollectionUseCase;
+  useCase: SectionName;
   collections: readonly CatalogCollection[];
   aside?: ReactNode;
   row: (collection: CatalogCollection) => ReactNode;

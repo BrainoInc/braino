@@ -121,12 +121,12 @@ it("lists every collection in each use case with one catalog-wide search", async
   expect(root.textContent).not.toContain("Search 1 more");
 });
 
-async function setupChoices(checked: string[]) {
+async function setupChoices(checked: string[], collections = [meetings, ...decisions, ideas]) {
   const form = document.createElement("form");
   await act(async () =>
     createRoot(form).render(
       <CollectionChoices
-        collections={[meetings, ...decisions, ideas]}
+        collections={collections}
         included={["Glossary"]}
         checked={checked}
         base="/add"
@@ -158,6 +158,51 @@ it("shows all setup choices immediately, with recommended groups and rows first"
   expect(new FormData(form).getAll("collection")).toEqual([decisions[3].id, meetings.id]);
   expect(form.textContent).toContain("Add 2 collections");
   expect(form.textContent).toContain("You'll connect 1 app next.");
+});
+
+it("groups GitHub across use cases only in setup, with one connection and independent choices", async () => {
+  const github: CatalogCollection[] = [
+    {
+      ...ideas,
+      app: "GitHub",
+      id: "braino.codebase",
+      name: "GitHub codebase",
+      useCase: "Version control",
+    },
+    {
+      ...ideas,
+      app: "GitHub",
+      id: "braino.github-pull-requests",
+      name: "GitHub pull requests",
+      useCase: "Version control",
+    },
+    {
+      ...ideas,
+      app: "GitHub",
+      id: "braino.github-issues",
+      name: "GitHub issues",
+      useCase: "Issue tracking",
+    },
+  ];
+  const ids = github.map((c) => c.id);
+  const other: CatalogCollection = { ...ideas, useCase: "Issue tracking", name: "Other issues" };
+  const form = await setupChoices(ids, [other, ...github]);
+  expect(headings(form)).toEqual(["GitHub", "Issue tracking"]);
+  expect(form.querySelector("h2")?.closest("li")?.querySelectorAll("input:checked")).toHaveLength(
+    3,
+  );
+  expect(form.querySelectorAll("input")).toHaveLength(4);
+  expect(new FormData(form).getAll("collection")).toEqual(ids);
+  expect(form.textContent).toContain("You'll connect 1 app next.");
+  await act(async () =>
+    form.querySelector<HTMLInputElement>('input[value="braino.github-issues"]')?.click(),
+  );
+  expect(new FormData(form).getAll("collection")).toEqual(ids.slice(0, 2));
+  expect(form.textContent).toContain("2 of 3");
+  expect(form.textContent).toContain("Add 2 collections");
+  expect(headings(await render(github))).toEqual(
+    expect.arrayContaining(["Version control", "Issue tracking"]),
+  );
 });
 
 it("allows browsing all groups and continuing when nothing is suggested", async () => {
