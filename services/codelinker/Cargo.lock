@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "braino-codelinker"
-version = "0.1.94"
+version = "0.1.95"
 dependencies = [
  "axum",
  "http-body-util",

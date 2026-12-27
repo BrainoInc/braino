@@ -394,6 +394,22 @@ export interface ConnectedAgent {
  */
 export const COMPUTER_LABEL_PREFIX = "braino connect · ";
 
+// The CLI signs in briefly to register a computer. Only an agent's own
+// OAuth grant or a request using a key counts as an agent connection.
+export async function getAgentConnection(client: PoolClient, workspaceId: string, userId: string) {
+  const {
+    rows: [status],
+  } = await client.query<{ connected: boolean; computer: boolean }>(
+    `SELECT bool_or(t.last_used_at IS NOT NULL OR (t.resource IS NOT NULL AND t.scope='braino:mcp')) AS connected,
+            bool_or(t.client_id=$3 AND starts_with(t.token_name, $4)) AS computer
+       FROM oauth_access_tokens t JOIN oauth_clients c ON c.client_id=t.client_id
+      WHERE t.user_id=$1 AND $2=ANY(t.granted_workspace_ids)
+        AND NOT t.revoked AND t.expires_at>now() AND c.client_name <> 'Braino CLI'`,
+    [userId, workspaceId, MCP_CLIENT_ID, COMPUTER_LABEL_PREFIX],
+  );
+  return status.connected ? "connected" : status.computer ? "computer" : "waiting";
+}
+
 /** A computer `braino connect` set up, whose hook uses its token. */
 export interface ConnectedComputer {
   id: string;

@@ -302,7 +302,9 @@ export default function ConnectAgents() {
                 ? t("Your tools are ready to review.")
                 : connection === "connected"
                   ? t("Agent connected")
-                  : t("Waiting for your agent to connect…")
+                  : connection === "computer"
+                    ? t("Computer linked")
+                    : t("Waiting for your agent to connect…")
             }
           />
         </Form>
@@ -920,7 +922,7 @@ function KeyMaker({ agent }: { agent: CloudAgent }) {
 
 /** The person's agents signed in to Braino for this workspace, and the computers their hooks run on. */
 function AgentStatus() {
-  const { agents, hooks, computers, settingUp, connection, handle } =
+  const { agents, hooks, computers, settingUp, connection, handle, team } =
     useLoaderData<typeof loader>();
   const t = useT();
   // It updates by itself: the person runs the command or signs an agent in elsewhere.
@@ -932,7 +934,10 @@ function AgentStatus() {
     }, 5000);
     return () => clearInterval(timer);
   }, [revalidate, state, connection]);
-  if (settingUp) return connection === "ready" ? null : <ToolListPrompt workspace={handle} />;
+  if (settingUp)
+    return connection === "ready" ? null : (
+      <ToolListPrompt workspace={handle} connection={connection} personal={!team} />
+    );
   const when = (at: string) =>
     new Date(at).toLocaleString(t.locale, { dateStyle: "medium", timeStyle: "short" });
   return (

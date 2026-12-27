@@ -2,6 +2,7 @@ import { type PoolClient, withClient, withTransaction } from "@braino/db";
 import {
   type McpPrincipal,
   applyChangesetInTransaction,
+  getAgentConnection,
   getSingleWorkspaceState,
   resolveWorkspaceChatProvider,
 } from "@braino/host";
@@ -91,9 +92,7 @@ export async function memberSetup(
       step === "connect"
         ? member.proposed
           ? ("ready" as const)
-          : (await agentConnected(client, workspace.id, user.id))
-            ? ("connected" as const)
-            : ("waiting" as const)
+          : await getAgentConnection(client, workspace.id, user.id)
         : undefined,
     workspaceHandle: workspace.handle,
   };
@@ -121,9 +120,15 @@ export function requireSetup(
       throw redirect("/admin/defaults");
     return;
   }
+  // The agent may first request browser approval after Continue.
+  if (
+    (member.step === "connect" || member.step === "uses" || member.agent) &&
+    ["/device", "/oauth/authorize"].includes(path)
+  )
+    return;
   if (member.step === "connect" || member.agent) {
     if (path === `/workspaces/${member.workspaceHandle}/agent`) return;
-    if (["/agents", "/device", "/oauth/authorize", "/mcp-tokens"].includes(path)) return;
+    if (["/agents", "/mcp-tokens"].includes(path)) return;
     // The agent page offers the hook by pull request from the GitHub page.
     if (member.step === "connect" && githubSetup(path)) return;
   }
@@ -187,22 +192,14 @@ FROM users u WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL`,
   });
 }
 
-// A generated key on its own does not prove that an agent used it.
-async function agentConnected(client: PoolClient, workspace: string, user: string) {
-  const result = await client.query(
-    `SELECT 1 FROM oauth_access_tokens WHERE user_id=$1 AND $2=ANY(granted_workspace_ids)
-     AND NOT revoked AND expires_at>now()
-     AND (last_used_at IS NOT NULL OR (resource IS NOT NULL AND scope='braino:mcp')) LIMIT 1`,
-    [user, workspace],
-  );
-  return result.rows.length > 0;
+export function setupConnection(owner: Owner) {
+  return withClient((client) => getAgentConnection(client, owner.workspace.id, owner.user.id));
 }
 
 export async function continueSetup(owner: Owner) {
   const p = owner.progress;
   if (p.step !== "connect") return redirect("/onboarding");
-  if (!p.tools && !(await withClient((c) => agentConnected(c, owner.workspace.id, owner.user.id))))
-    return redirect("/onboarding");
+  if (!p.tools && (await setupConnection(owner)) === "waiting") return redirect("/onboarding");
   return advance(owner, { step: "uses", personal: p.personal, tools: p.tools, answer: p.answer });
 }
 

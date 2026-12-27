@@ -32,6 +32,7 @@ import {
   afterApps,
   choices,
   continueSetup,
+  setupConnection,
   setupOwner,
   suggestions,
 } from "~/lib/onboarding.server";
@@ -68,7 +69,12 @@ export async function loader({ request }: { request: Request }) {
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
   if (p.step === "uses" || p.step === "communication")
-    return { ...p, step: "uses" as const, workspace: owner.workspace.handle };
+    return {
+      ...p,
+      step: "uses" as const,
+      workspace: owner.workspace.handle,
+      connection: !p.tools && p.answer === undefined ? await setupConnection(owner) : undefined,
+    };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -266,9 +272,7 @@ export default function Onboarding() {
           <SetupActions step="audience" />
         </Form>
       ) : null}
-      {p.step === "uses" ? (
-        <ToolReview workspace={p.workspace} tools={p.tools} answer={p.answer} busy={busy} />
-      ) : null}
+      {p.step === "uses" ? <ToolReview {...p} busy={busy} /> : null}
       {p.step === "collections" ? (
         <>
           {p.tools?.length || p.answer ? (
@@ -397,10 +401,12 @@ export default function Onboarding() {
 // the owner, even when an outstanding revalidation finishes a moment later.
 function ToolReview({
   workspace,
+  connection,
+  personal,
   tools,
   answer,
   busy,
-}: { workspace: string; tools?: SetupTool[]; answer?: string; busy: boolean }) {
+}: Extract<Awaited<ReturnType<typeof loader>>, { step: "uses" }> & { busy: boolean }) {
   const t = useT();
   const [edited, setEdited] = useState<{ rows: (SetupTool & { id: string })[]; notes: string }>();
   const { revalidate, state } = useRevalidator();
@@ -423,7 +429,9 @@ function ToolReview({
           ? t("Your agent’s list will appear here, or you can add tools yourself.")
           : t("Edits here only affect your collection recommendations.")}
       </p>
-      {pending ? <ToolListPrompt workspace={workspace} /> : null}
+      {pending ? (
+        <ToolListPrompt workspace={workspace} connection={connection} personal={personal} />
+      ) : null}
       <Card className="space-y-4 p-5">
         {rows.map((row, i) => (
           <div key={row.id} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
@@ -480,7 +488,11 @@ function ToolReview({
           />
         </label>
       </Card>
-      <SetupActions step="uses" disabled={!rows.length && !notes.trim()} />
+      <SetupActions
+        step="uses"
+        disabled={!rows.length && !notes.trim()}
+        status={pending && connection === "connected" ? t("Agent connected") : undefined}
+      />
     </Form>
   );
 }
