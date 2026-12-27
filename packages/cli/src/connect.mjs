@@ -64,7 +64,15 @@ export async function main(argv, deps = {}) {
     await connect({ workspace, host, ...(browser ? {} : { open: () => {} }), ...deps, say });
     return 0;
   } catch (error) {
-    say(`\n${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof TypeError && error.message === "fetch failed") {
+      const code = error.cause?.code;
+      const target = new URL(host).hostname || "Braino";
+      say(
+        `\nCould not reach ${target}${code ? ` (${code})` : ""}. Check your connection and try again.`,
+      );
+    } else {
+      say(`\n${error instanceof Error ? error.message : String(error)}`);
+    }
     return 1;
   }
 }

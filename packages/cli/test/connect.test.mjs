@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connect, main, parseArgs } from "../src/connect.mjs";
 
@@ -121,6 +122,64 @@ describe("braino connect", () => {
     const said = [];
     expect(await main([], { say: (line) => said.push(line) })).toBe(1);
     expect(said.join("\n")).toContain("Usage: braino connect <workspace>");
+  });
+
+  it.each(["../bin/braino.mjs", "../src/hook.mjs"])(
+    "gives slower addresses time to connect before the first request from %s",
+    (script) => {
+      const args = script.endsWith("braino.mjs") ? ["connect", "acme", "--host", host] : [];
+      // Observe each executable in its own process, without contacting a real Braino.
+      const probe = join(home, "network.cjs");
+      writeFileSync(
+        probe,
+        `const net = require("node:net");
+         net.setDefaultAutoSelectFamilyAttemptTimeout(Number(process.env.ATTEMPT_MS));
+         global.fetch = () => {
+           console.log(net.getDefaultAutoSelectFamilyAttemptTimeout());
+           process.exit(0);
+         };`,
+      );
+      const run = (ms) =>
+        execFileSync(
+          process.execPath,
+          ["--require", probe, fileURLToPath(new URL(script, import.meta.url)), ...args],
+          {
+            cwd: project,
+            env: {
+              HOME: home,
+              ATTEMPT_MS: String(ms),
+              BRAINO_ORIGIN: host,
+              BRAINO_TOKEN: "test",
+              BRAINO_WORKSPACE: "acme",
+            },
+            input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Test" }),
+            encoding: "utf8",
+          },
+        ).trim();
+      expect(run(250)).toBe("3000");
+      expect(run(5000)).toBe("5000");
+    },
+  );
+
+  it("identifies a failed connection without printing credentials or repeating the request", async () => {
+    const said = [];
+    let attempts = 0;
+    const code = await main(["connect", "acme", "--host", "https://acme.braino.space"], {
+      home,
+      cwd: project,
+      say: (line) => said.push(line),
+      fetchImpl: async () => {
+        attempts++;
+        throw new TypeError("fetch failed", {
+          cause: { code: "ETIMEDOUT", message: "sensitive details" },
+        });
+      },
+    });
+    expect(code).toBe(1);
+    expect(attempts).toBe(1);
+    expect(said.at(-1)).toContain("acme.braino.space");
+    expect(said.at(-1)).toContain("ETIMEDOUT");
+    expect(said.at(-1)).not.toContain("sensitive details");
   });
 
   it("signs in once, and sets up a team's project, in files the team commits", async () => {

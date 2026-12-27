@@ -118,6 +118,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1196,7 +1197,17 @@ async function installCommitGate(cwd, where, env = process.env) {
   return on > 0 ? 0 : 1;
 }
 
+// Node can abandon a working IPv4 connection after 250 ms and then find IPv6
+// unreachable. Give the first address more time without disabling either family.
+// Only the two executables call this. Importing the package leaves Node alone.
+export function allowSlowConnections() {
+  if (net.getDefaultAutoSelectFamilyAttemptTimeout?.() === 250) {
+    net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
+  }
+}
+
 async function run() {
+  allowSlowConnections();
   const [word, arg] = process.argv.slice(2);
   // As the stamp's git hook: argv holds the commit message's file, and stdin
   // is not an event.
