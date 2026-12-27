@@ -1,6 +1,34 @@
 import { useT } from "@braino/shared/i18n/react";
 import { ArrowRight } from "lucide-react";
 import { useNavigation } from "react-router";
+import { CopyButton } from "./agent-instructions-block";
+
+// Some clients receive the setup instructions but wait for a user message.
+export function ToolListPrompt({ workspace }: { workspace: string }) {
+  const t = useT();
+  const message = t(
+    "List the tools I use and how I use them, then ask me before saving the list in Agents chats to recommend collections for {workspace}.",
+    { workspace },
+  );
+  return (
+    <div className="space-y-2 text-sm">
+      <p>
+        {t(
+          "Once you approve the list in your agent’s chat, anyone with access to Agents chats can read it.",
+        )}
+      </p>
+      <details>
+        <summary className="cursor-pointer text-primary">
+          {t("If your agent hasn’t replied, send this message")}
+        </summary>
+        <div className="neu-well mt-2 flex items-center gap-3 rounded-md bg-input p-3">
+          <p className="min-w-0 flex-1 break-words">{message}</p>
+          <CopyButton text={message} />
+        </div>
+      </details>
+    </div>
+  );
+}
 
 export function SetupActions({
   step,

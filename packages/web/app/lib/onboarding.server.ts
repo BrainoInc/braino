@@ -1,5 +1,10 @@
-import { type PoolClient, withClient } from "@braino/db";
-import { getSingleWorkspaceState, resolveWorkspaceChatProvider } from "@braino/host";
+import { type PoolClient, withClient, withTransaction } from "@braino/db";
+import {
+  type McpPrincipal,
+  applyChangesetInTransaction,
+  getSingleWorkspaceState,
+  resolveWorkspaceChatProvider,
+} from "@braino/host";
 import {
   type CollectionRelease,
   addCollection,
@@ -216,20 +221,53 @@ export async function pendingSetup(client: PoolClient, workspaceId: string, user
   return rows[0];
 }
 
-export async function proposeSetup(
-  workspaceId: string,
-  userId: string,
-  tools: SetupTool[],
-  answer: string,
-) {
-  return withClient(async (client) => {
+export async function proposeSetup(principal: McpPrincipal, tools: SetupTool[], answer: string) {
+  if (principal.role !== "owner") return null;
+  const { workspaceId, userId } = principal;
+  return withTransaction(async (client) => {
+    // Claim the pending request before writing. A retry or a second agent
+    // cannot log it twice, and a failed log leaves the request open.
     const saved = await client.query(
       `UPDATE users u SET data=jsonb_set(data,'{collectionSetup}',(data->'collectionSetup') || $3::jsonb)
        WHERE id IN (${initialOwner}) AND deactivated_at IS NULL
        AND ${awaitingTools} RETURNING id`,
       [workspaceId, userId, JSON.stringify({ tools, answer })],
     );
-    return saved.rows.length === 1;
+    if (!saved.rows.length) return null;
+    // Goals are for recommendations only, even when there are no tools.
+    if (!tools.length) return { logId: null };
+    const {
+      rows: [chats],
+    } = await client.query<{ handle: string }>(
+      `SELECT handle FROM collections
+       WHERE workspace_id=$1 AND deleted_at IS NULL AND data->>'template_handle'='agents-chats'
+       ORDER BY created_at LIMIT 1 FOR SHARE`,
+      [workspaceId],
+    );
+    if (!chats) throw new Error("Agents chats is unavailable. No tools were saved.");
+    const result = await applyChangesetInTransaction(client, {
+      collectionHandle: chats.handle,
+      actorId: userId,
+      source: "mcp",
+      metadata: {
+        auth: "bearer",
+        client: principal.label ?? "MCP client",
+        tool: "braino_propose_setup",
+      },
+      operations: [
+        {
+          op: "create",
+          node_type: "log",
+          body: {
+            verb: "chatted",
+            happened_at: new Date().toISOString(),
+            prose: tools.map(({ name, use }) => `${name} — ${use}`).join(" · "),
+            outputs: { tools },
+          },
+        },
+      ],
+    });
+    return { logId: result.results[0]?.id };
   });
 }
 

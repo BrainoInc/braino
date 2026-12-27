@@ -276,8 +276,9 @@ export const SETUP_SUMMARY_GUIDANCE = `Use what you already know about the user 
 Use the user’s language throughout, including questions and approval. Keep any additional goals or work description within ${SETUP_SUMMARY_LIMIT} characters. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log.`;
 
 export function setupSummaryMessage(workspace: string) {
-  return `In your first message to the user, list the tools they use and a short description of how they use each one. Ask whether the list is right. Do not write a test log. ${SETUP_SUMMARY_GUIDANCE}
-Show the user the exact draft first and wait for their explicit approval. If they edit it, show it again for approval. Once approved, call braino_propose_setup with workspace "${workspace}" and tools, an array of {name, use} pairs with the approved wording. Use summary only for approved goals or work without tools. Send an empty array if they use no tools. Tell the user to choose Continue in Braino to review the list, or Skip to go straight to collections. Do not install anything.`;
+  return `In your first message to the user, list the tools they use and how they use each one. ${SETUP_SUMMARY_GUIDANCE}
+Show the user the exact draft first and wait for their explicit approval. Ask to save the list in ${workspace}’s Agents chats and use it to recommend collections. Explain that anyone who can read Agents chats can see the approved tools and uses. Separate optional goals, which are only for recommendations. If the user edits the draft, show it again for approval. If they decline, send nothing and offer Skip.
+Once approved, call braino_propose_setup with workspace "${workspace}", tools as exact {name, use} pairs and approved_for_agents_chats set to true. The call writes the approved list once. Do not call braino_capture or write a separate log for setup. Use summary only for approved goals or work without tools. If there are no tools, send an empty array with the approved summary and no log will be written. After success, tell the user to choose Continue in Braino for collection recommendations. Do not install anything.`;
 }
 
 // A teammate can use a private draft without changing the owner's selections.

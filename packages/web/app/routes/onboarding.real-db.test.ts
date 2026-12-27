@@ -147,19 +147,91 @@ async function propose(
   workspace = "acme",
   userId = ownerId,
   tools: unknown = [],
+  approved = true,
 ) {
   const response = await handleMcpMessage(
     {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "braino_propose_setup", arguments: { workspace, summary, tools } },
+      params: {
+        name: "braino_propose_setup",
+        arguments: {
+          workspace,
+          summary,
+          tools,
+          ...(approved && { approved_for_agents_chats: true }),
+        },
+      },
     },
     { userId, workspaceId: await workspaceId(), role: "owner", label: "Test agent" },
   );
   return (response as { result: { isError?: boolean; structuredContent?: unknown } }).result;
 }
+async function chatLogs() {
+  return (
+    await db.query<{ id: string; prose: string; extra: unknown; created_by: string }>(
+      `SELECT n.id,n.prose,n.extra,n.created_by FROM nodes n JOIN collections c ON c.id=n.collection_id
+     WHERE c.data->>'template_handle'='agents-chats' AND n.node_type='log'`,
+    )
+  ).rows;
+}
 describe("collection onboarding", () => {
+  it("records one approved tool list in Agents chats and recommends from the same list", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    const tools = [
+      { name: "GitHub", use: "Review changes" },
+      { name: "Slack", use: "Collect feedback" },
+    ];
+    const goal = "An optional goal for recommendations only";
+    const send = () => propose(goal, "acme", ownerId, tools);
+    expect((await propose(goal, "acme", ownerId, tools, false)).isError).toBe(true);
+    expect((await propose(goal, "acme", "not-the-owner", tools)).isError).toBe(true);
+    expect(await chatLogs()).toEqual([]);
+    const result = await send();
+    expect(result.isError).toBeUndefined();
+    expect((await send()).isError).toBe(true);
+    const logs = await chatLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      created_by: ownerId,
+      extra: { verb: "chatted", outputs: { tools } },
+    });
+    expect(result.structuredContent).toMatchObject({ log_id: logs[0]?.id });
+    expect(JSON.stringify(logs)).not.toContain(goal);
+    for (const { name, use } of tools) {
+      expect(logs[0]?.prose).toContain(name);
+      expect(logs[0]?.prose).toContain(use);
+    }
+    expect(mocks.complete).not.toHaveBeenCalled();
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", tools, answer: goal });
+    const body = new URLSearchParams({ intent: "uses", answer: goal });
+    for (const { name, use } of tools) {
+      body.append("tool", name);
+      body.append("usage", use);
+    }
+    await action({ request: new Request(request(), { method: "POST", body }) });
+    expect(await visit()).toMatchObject({
+      step: "collections",
+      selected: expect.arrayContaining(["braino.slack", ...github]),
+    });
+    expect(await chatLogs()).toEqual(logs);
+  });
+  it("rolls back a proposal when Agents chats cannot be written and permits retry", async () => {
+    await post("agent", { run: "personal" });
+    await post("audience", { audience: "personal" });
+    const send = () => propose(undefined, "acme", ownerId, [{ name: "Notes", use: "Write plans" }]);
+    await db.exec(
+      "ALTER TABLE nodes ADD CONSTRAINT reject_test_log CHECK (node_type <> 'log') NOT VALID",
+    );
+    expect((await send()).isError).toBe(true);
+    expect(await chatLogs()).toEqual([]);
+    await db.exec("ALTER TABLE nodes DROP CONSTRAINT reject_test_log");
+    expect((await send()).isError).toBeUndefined();
+    expect(await chatLogs()).toHaveLength(1);
+  });
   it("keeps the existing personal workspace personal when skipping a restarted guide", async () => {
     await db.query(`UPDATE users SET data='{"personalUse":true}'`);
     await post("start");
@@ -290,12 +362,15 @@ describe("collection onboarding", () => {
     expect(pending).toContain("Skip it for unrelated work");
     expect(pending).toContain("what they do with each");
     expect(pending).toContain("standing rules");
+    expect(pending).toContain("approved_for_agents_chats");
+    expect(pending).toContain("anyone who can read Agents chats");
     expect(pending).not.toContain("saying you're connected");
     expect(pending).toContain('braino_propose_setup with workspace "acme"');
     expect(pending).toContain("explicit approval");
     expect(pending).toContain("hook hasn't briefed");
     expect(await instructions("someone-else")).not.toContain("braino_propose_setup");
     expect((await propose("I plan lessons in Notion.")).isError).toBeUndefined();
+    expect(await chatLogs()).toEqual([]);
     const done = await instructions();
     expect(done).not.toContain("braino_propose_setup");
     expect(done).not.toContain("Notion");
