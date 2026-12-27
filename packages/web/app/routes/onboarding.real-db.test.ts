@@ -72,8 +72,12 @@ let cookie: string;
 let ownerId: string;
 const request = (fields?: Record<string, string>, picks: string[] = []) => {
   const body = new URLSearchParams(fields);
-  for (const value of picks)
-    body.append(fields?.intent === "communication" ? "communication" : "collection", value);
+  for (const value of picks) {
+    if (fields?.intent === "uses") {
+      body.append("tool", value);
+      body.append("usage", "Share updates");
+    } else body.append("collection", value);
+  }
   return new Request(`${origin}/onboarding`, {
     headers: { cookie, origin },
     ...(fields ? { method: "POST", body } : {}),
@@ -122,14 +126,15 @@ async function start(
   answer = "Track GitHub issues and use Notion",
 ) {
   expect(await visit()).toMatchObject({ step: "agent" });
-  await post("agent", { run: "manual" });
+  await review(audience);
+  await post("uses", { answer }, audience === "team" ? communication : []);
+}
+async function review(audience: string) {
+  await post("agent", { run: "local" });
   await post("audience", { audience });
-  if (audience === "team") {
-    expect(await visit()).toMatchObject({ step: "communication" });
-    await post("communication", {}, communication);
-  }
+  await propose("My work");
+  await post("continue");
   expect(await visit()).toMatchObject({ step: "uses" });
-  await post("uses", { answer });
 }
 async function workspaceId() {
   return (await db.query<{ id: string }>("SELECT id FROM workspaces")).rows[0].id;
@@ -137,19 +142,208 @@ async function workspaceId() {
 async function personalWorkspace() {
   return isPersonalWorkspace(db as unknown as PoolClient, await workspaceId());
 }
-async function propose(summary: unknown, workspace = "acme", userId = ownerId) {
+async function propose(
+  summary: unknown,
+  workspace = "acme",
+  userId = ownerId,
+  tools: unknown = [],
+  approved = true,
+) {
   const response = await handleMcpMessage(
     {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "braino_propose_setup", arguments: { workspace, summary } },
+      params: {
+        name: "braino_propose_setup",
+        arguments: {
+          workspace,
+          summary,
+          tools,
+          ...(approved && { approved_for_agents_chats: true }),
+        },
+      },
     },
     { userId, workspaceId: await workspaceId(), role: "owner", label: "Test agent" },
   );
   return (response as { result: { isError?: boolean; structuredContent?: unknown } }).result;
 }
+async function chatLogs() {
+  return (
+    await db.query<{ id: string; prose: string; extra: unknown; created_by: string }>(
+      `SELECT n.id,n.prose,n.extra,n.created_by FROM nodes n JOIN collections c ON c.id=n.collection_id
+     WHERE c.data->>'template_handle'='agents-chats' AND n.node_type='log'`,
+    )
+  ).rows;
+}
 describe("collection onboarding", () => {
+  it("records one approved tool list in Agents chats and recommends from the same list", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    const tools = [
+      { name: "GitHub", use: "Review changes" },
+      { name: "Slack", use: "Collect feedback" },
+    ];
+    const goal = "An optional goal for recommendations only";
+    const send = () => propose(goal, "acme", ownerId, tools);
+    expect((await propose(goal, "acme", ownerId, tools, false)).isError).toBe(true);
+    expect((await propose(goal, "acme", "not-the-owner", tools)).isError).toBe(true);
+    expect(await chatLogs()).toEqual([]);
+    const result = await send();
+    expect(result.isError).toBeUndefined();
+    expect((await send()).isError).toBe(true);
+    const logs = await chatLogs();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      created_by: ownerId,
+      extra: { verb: "chatted", outputs: { tools } },
+    });
+    expect(result.structuredContent).toMatchObject({ log_id: logs[0]?.id });
+    expect(JSON.stringify(logs)).not.toContain(goal);
+    for (const { name, use } of tools) {
+      expect(logs[0]?.prose).toContain(name);
+      expect(logs[0]?.prose).toContain(use);
+    }
+    expect(mocks.complete).not.toHaveBeenCalled();
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", tools, answer: goal });
+    const body = new URLSearchParams({ intent: "uses", answer: goal });
+    for (const { name, use } of tools) {
+      body.append("tool", name);
+      body.append("usage", use);
+    }
+    await action({ request: new Request(request(), { method: "POST", body }) });
+    expect(await visit()).toMatchObject({
+      step: "collections",
+      selected: expect.arrayContaining(["braino.slack", ...github]),
+    });
+    expect(await chatLogs()).toEqual(logs);
+  });
+  it("rolls back a proposal when Agents chats cannot be written and permits retry", async () => {
+    await post("agent", { run: "personal" });
+    await post("audience", { audience: "personal" });
+    const send = () => propose(undefined, "acme", ownerId, [{ name: "Notes", use: "Write plans" }]);
+    await db.exec(
+      "ALTER TABLE nodes ADD CONSTRAINT reject_test_log CHECK (node_type <> 'log') NOT VALID",
+    );
+    expect((await send()).isError).toBe(true);
+    expect(await chatLogs()).toEqual([]);
+    await db.exec("ALTER TABLE nodes DROP CONSTRAINT reject_test_log");
+    expect((await send()).isError).toBeUndefined();
+    expect(await chatLogs()).toHaveLength(1);
+  });
+  it("keeps the existing personal workspace personal when skipping a restarted guide", async () => {
+    await db.query(`UPDATE users SET data='{"personalUse":true}'`);
+    await post("start");
+    await post("skip", { from: "agent" });
+    expect(await visit()).toMatchObject({ step: "collections", personal: true, selected: [] });
+    await post("collections");
+    await post("apps");
+    expect(await personalWorkspace()).toBe(true);
+  });
+  it("accepts an OAuth connection before the first agent reply but does not treat making a key as connecting", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "personal" });
+    await createMcpToken(db as unknown as PoolClient, {
+      userId: ownerId,
+      workspaceId: await workspaceId(),
+      label: "Test",
+    });
+    await post("continue");
+    expect(location(await visit().catch((e) => e))).toBe("/workspaces/acme/agent?run=local");
+    await db.query("UPDATE oauth_access_tokens SET resource=$1,scope='braino:mcp'", [
+      `${origin}/mcp`,
+    ]);
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses" });
+  });
+  it.each(["agent", "connect"])(
+    "skips %s straight to collections with no agent, prompts or model calls",
+    async (from) => {
+      if (from === "connect") {
+        await post("agent", { run: "cloud" });
+        await post("audience", { audience: "team" });
+      }
+      await post("skip", { from });
+      const p = await visit();
+      expect(p).toMatchObject({ step: "collections", selected: [] });
+      expect(p).not.toHaveProperty("answer");
+      expect(p).not.toHaveProperty("tools");
+      expect((await propose("Late draft")).isError).toBe(true);
+      expect(mocks.complete).not.toHaveBeenCalled();
+      expect((await db.query("SELECT 1 FROM oauth_access_tokens")).rows).toHaveLength(0);
+      await post("change");
+      expect(await visit()).toMatchObject({ step: "collections" });
+      await post("collections");
+      await post("apps");
+      await post("finish");
+      expect(await enter()).toMatchObject({ screen: "dashboard" });
+    },
+  );
+  it("shows confirmed tools on Continue, and matches only reviewed names even with an empty model result", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    const tools = [
+      { name: "GitHub", use: "Review changes" },
+      { name: "Slack", use: "Triage feedback" },
+    ];
+    for (const bad of [
+      null,
+      {},
+      [{}],
+      [{ name: "Slack", use: " " }],
+      tools.concat(tools),
+      [{ name: "x".repeat(81), use: "read" }],
+    ]) {
+      expect((await propose(undefined, "acme", ownerId, bad)).isError).toBe(true);
+    }
+    expect((await propose(undefined, "acme", ownerId, tools)).isError).toBeUndefined();
+    expect(location(await visit().catch((e) => e))).toBe("/workspaces/acme/agent?run=local");
+    expect((await propose("Overwrite")).isError).toBe(true);
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", tools });
+    expect(mocks.complete).not.toHaveBeenCalled();
+    mocks.complete.mockResolvedValue({ content: JSON.stringify({ ids: [], development: "none" }) });
+    await post("uses", { tool: "Slack", usage: "Collect feedback" });
+    const result = await visit();
+    expect(result).toMatchObject({ step: "collections", selected: ["braino.slack"] });
+    expect(JSON.stringify(mocks.complete.mock.calls)).not.toContain("Review changes");
+    expect(JSON.stringify(mocks.complete.mock.calls)).toContain("Collect feedback");
+    await post("change");
+    expect(await visit()).toMatchObject({
+      step: "uses",
+      tools: [{ name: "Slack", use: "Collect feedback" }],
+    });
+    await post("uses", { tool: "GitHub", usage: "Review changes" });
+    expect(await selectedGitHub()).toEqual(github);
+  });
+  it("accepts a late approved list while reviewing and drops it on Skip", async () => {
+    await post("agent", { run: "personal" });
+    await post("audience", { audience: "personal" });
+    const { accessToken } = await createMcpToken(db as unknown as PoolClient, {
+      userId: ownerId,
+      workspaceId: await workspaceId(),
+      label: "Test",
+    });
+    await mcp({
+      request: new Request(`${origin}/mcp`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      }),
+    });
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses" });
+    const tools = [{ name: "Slack", use: "Feedback" }];
+    expect((await propose(undefined, "acme", ownerId, tools)).isError).toBeUndefined();
+    expect(await visit()).toMatchObject({ step: "uses", tools });
+    await post("skip", { from: "uses" });
+    expect(await visit()).toMatchObject({ step: "collections", selected: [] });
+    expect(JSON.stringify((await db.query("SELECT data FROM users")).rows)).not.toContain(
+      "Feedback",
+    );
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
   it("offers the draft at agent connection only while this owner is waiting for one", async () => {
     const workspace = await workspaceId();
     const instructions = async (userId = ownerId) => {
@@ -164,14 +358,19 @@ describe("collection onboarding", () => {
     await post("agent", { run: "local" });
     await post("audience", { audience: "team" });
     const pending = await instructions();
-    expect(pending).toContain("start by drafting the summary");
+    expect(pending).toContain("start by listing the tools and their uses");
     expect(pending).toContain("Skip it for unrelated work");
     expect(pending).toContain("what they do with each");
+    expect(pending).toContain("standing rules");
+    expect(pending).toContain("approved_for_agents_chats");
+    expect(pending).toContain("anyone who can read Agents chats");
+    expect(pending).not.toContain("saying you're connected");
     expect(pending).toContain('braino_propose_setup with workspace "acme"');
     expect(pending).toContain("explicit approval");
     expect(pending).toContain("hook hasn't briefed");
     expect(await instructions("someone-else")).not.toContain("braino_propose_setup");
     expect((await propose("I plan lessons in Notion.")).isError).toBeUndefined();
+    expect(await chatLogs()).toEqual([]);
     const done = await instructions();
     expect(done).not.toContain("braino_propose_setup");
     expect(done).not.toContain("Notion");
@@ -201,7 +400,8 @@ describe("collection onboarding", () => {
     expect((await propose("Not mine", "elsewhere")).isError).toBe(true);
     expect((await propose("Not mine", "acme", "another")).isError).toBe(true);
     expect((await propose("  GitHub issues  ")).isError).toBeUndefined();
-    expect(await visit()).toMatchObject({ step: "uses", agent: true, answer: "GitHub issues" });
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", tools: [], answer: "GitHub issues" });
     expect((await propose("Overwrite")).isError).toBe(true);
     expect(mocks.complete).not.toHaveBeenCalled();
     mocks.complete.mockResolvedValue({
@@ -229,6 +429,7 @@ describe("collection onboarding", () => {
     await post("agent", { run: "personal" });
     await post("audience", { audience: "personal" });
     await propose("Plan projects and meetings");
+    await post("continue");
     await post("uses", { answer: "Plan projects and meetings" });
     const result = await visit();
     if (result.step !== "collections") throw Error("Expected collections");
@@ -236,43 +437,22 @@ describe("collection onboarding", () => {
     expect(result.selected).not.toContain("braino.meetings");
   });
   it("distinguishes using AI from evaluating it when the model is offline", async () => {
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "personal" });
+    await review("personal");
     await post("uses", { answer: "I use AI agents to write proposals" });
     expect(await visit()).toMatchObject({ selected: ["braino.documents"] });
     await post("change");
     await post("uses", { answer: "Track model evaluations and AI evals" });
     expect(await visit()).toMatchObject({ selected: ["braino.documents", "braino.evals"] });
   });
-  it("keeps team communication choices and accepts an edited or discarded summary", async () => {
-    await post("agent", { run: "cloud" });
-    await post("audience", { audience: "team" });
-    expect((await propose("Customer feedback")).isError).toBeUndefined();
-    expect(await visit()).toMatchObject({ step: "communication" });
-    await post("communication", {}, ["Slack"]);
-    expect(await visit()).toMatchObject({
-      step: "uses",
-      agent: true,
-      answer: "Customer feedback",
-      communication: ["Slack"],
-    });
-    await post("manual");
-    expect(await visit()).toEqual({ step: "uses", personal: false, communication: ["Slack"] });
-    expect((await propose("Late")).isError).toBe(true);
-    await post("uses", { answer: "Organize documents" });
-    expect(await visit()).toMatchObject({
-      step: "collections",
-      selected: expect.arrayContaining(["braino.slack"]),
-    });
-  });
-  it("honors a supplied audience and stops accepting drafts on switching to manual setup", async () => {
+  it("discards a submitted draft if the owner skips before Continue", async () => {
     await db.query(`UPDATE users SET data='{"collectionSetup":{"step":"agent","personal":true}}'`);
     await post("agent", { run: "personal" });
     expect(location(await visit().catch((e) => e))).toBe("/workspaces/acme/agent?run=personal");
-    await post("manual");
-    expect(await visit()).toEqual({ step: "uses", personal: true });
-    expect((await propose("Late draft")).isError).toBe(true);
-    await post("uses", { answer: "My notes" });
+    await propose("Customer feedback");
+    await post("skip", { from: "connect" });
+    expect(await visit()).toMatchObject({ step: "collections", personal: true, selected: [] });
+    expect((await propose("Late")).isError).toBe(true);
+    expect(mocks.complete).not.toHaveBeenCalled();
     await post("collections");
     await post("apps");
     expect(await enter()).toMatchObject({ screen: "dashboard" });
@@ -544,7 +724,7 @@ describe("collection onboarding", () => {
     await post("collections");
     expect(await visit()).toMatchObject({ step: "apps", apps: [{ app: "Notion" }] });
   });
-  it("allows manual onboarding while the gateway is starting", async () => {
+  it("allows onboarding while the gateway is starting", async () => {
     vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
     mocks.ready = false;
     expect(location(await enter())).toBe("/onboarding");
@@ -567,11 +747,9 @@ describe("collection onboarding", () => {
     expect(await addCollection({ request: request() })).toMatchObject({ canStartGuide: true });
     expect(location(await post("start"))).toBe("/onboarding");
     expect(await visit()).toMatchObject({ step: "agent" });
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
+    await review("team");
     await post("start");
-    expect(await visit()).toMatchObject({ step: "communication", personal: false });
-    await post("communication");
+    expect(await visit()).toMatchObject({ step: "uses", personal: false });
     await post("uses", { answer: "Notes" });
     await post("collections");
     await post("apps");
@@ -679,12 +857,12 @@ describe("collection onboarding", () => {
     await post("agent", { run: "local" });
     await post("audience", { audience: "team" });
     await propose(answer);
-    await post("communication", {}, ["Slack"]);
-    expect(await visit()).toMatchObject({ step: "uses", answer, agent: true });
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", answer });
     mocks.complete.mockResolvedValue({
       content: JSON.stringify({ development: "unspecified", ids: ["braino.notion"] }),
     });
-    await post("uses", { answer });
+    await post("uses", { answer }, ["Slack"]);
     expect(await visit()).toMatchObject({
       step: "collections",
       selected: ["braino.slack", ...github, "braino.notion"],
@@ -726,16 +904,16 @@ describe("collection onboarding", () => {
   ])(
     "respects the team's alternative host even if the model suggests GitHub (%s %s)",
     async (answer, other, development) => {
-      await post("agent", { run: "manual" });
-      await post("audience", { audience: "team" });
-      await post("communication", other ? { not_listed: "on", other_tools: other } : {}, ["Slack"]);
+      await review("team");
       mocks.complete.mockResolvedValue({
         content: JSON.stringify({ development, ids: [...github, "braino.notion"] }),
       });
-      await post("uses", { answer });
+      await post("uses", { answer }, other ? ["Slack", other] : ["Slack"]);
       expect(await visit()).toMatchObject({ selected: ["braino.slack", "braino.notion"] });
       if (other)
-        expect(JSON.parse(mocks.complete.mock.calls[0][0].messages[1].content).answer).toBe(answer);
+        expect(
+          JSON.parse(mocks.complete.mock.calls[0][0].messages[1].content).answer,
+        ).not.toContain(other);
     },
   );
   it("keeps all three when a team uses GitHub alongside another host, even after a partial model pick", async () => {
@@ -819,26 +997,12 @@ describe("collection onboarding", () => {
     ).toEqual([fields]);
     expect(location(await post("finish"))).toBe("/");
   });
-  it("saves tool names independently and suggests matching collections only at the collection step", async () => {
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    expect(await visit()).toEqual({ step: "communication", personal: false });
+  it("saves approved tool names independently until confirmation and ignores forged collections", async () => {
+    await review("team");
     expect(location(await navigate("/collections/add/braino.slack"))).toBe("/onboarding");
-    await post(
-      "communication",
-      {
-        not_listed: "on",
-        other_tools: " Signal, Mattermost , slack , Signal ",
-        collection: "braino.notion",
-      },
-      ["Slack", "Microsoft Teams", "Slack", "braino.notion"],
-    );
-    const saved = {
-      step: "uses",
-      communication: ["Slack", "Microsoft Teams", "Signal", "Mattermost"],
-    };
-    expect(await visit()).toEqual({ ...saved, personal: false });
-    await post("uses", { answer: "Track GitHub issues" });
+    const names = ["Slack", "Microsoft Teams", "Signal", "Mattermost"];
+    await post("uses", { answer: "Track GitHub issues", collection: "braino.notion" }, names);
+    const saved = { step: "uses", tools: names.map((name) => ({ name, use: "Share updates" })) };
     const picked = await visit();
     if (picked.step !== "collections") throw Error("Expected collections");
     expect(picked.selected[0]).toBe("braino.slack");
@@ -854,20 +1018,16 @@ describe("collection onboarding", () => {
       `UPDATE collections SET data = jsonb_set(data, '{template_handle}', '"design-decisions"')
         WHERE data->>'template_handle' = 'decisions'`,
     );
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    await post("communication", {}, ["Fireflies"]);
-    await post("uses", { answer: "Record product and design decisions" });
+    await review("team");
+    await post("uses", { answer: "Record product and design decisions" }, ["Fireflies"]);
     const page = await visit();
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.collections.filter((c) => c.id.endsWith("decisions"))).toEqual([]);
     expect(page.selected.filter((id) => id.endsWith("decisions"))).toEqual([]);
   });
   it("suggests Fireflies for a team that picks it under its published Meetings category", async () => {
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    await post("communication", {}, ["Fireflies"]);
-    await post("uses", { answer: "Track GitHub issues" });
+    await review("team");
+    await post("uses", { answer: "Track GitHub issues" }, ["Fireflies"]);
     const page = await visit();
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.included).toContain("Glossary");
@@ -884,17 +1044,16 @@ describe("collection onboarding", () => {
     });
   });
   it("accepts a custom tool alone and leaves unmatched names out of the catalog and model request", async () => {
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    for (const invalid of ["  ,  ", "x".repeat(201)]) {
-      expect(
-        (await post("communication", { not_listed: "on", other_tools: invalid })).init.status,
-      ).toBe(400);
-      expect(await visit()).toMatchObject({ step: "communication" });
+    await review("team");
+    for (const invalid of ["   ", "x".repeat(81)]) {
+      expect((await post("uses", { tool: invalid, usage: "Meetings" })).init.status).toBe(400);
+      expect(await visit()).toMatchObject({ step: "uses" });
     }
-    await post("communication", { not_listed: "on", other_tools: "  Team radio  " });
-    expect(await visit()).toMatchObject({ step: "uses", communication: ["Team radio"] });
-    await post("uses", { answer: "Track GitHub issues" });
+    await post("uses", {
+      tool: "  Team radio  ",
+      usage: "Check in",
+      answer: "Track GitHub issues",
+    });
     expect(JSON.stringify(mocks.complete.mock.calls)).not.toContain("Team radio");
     const picked = await visit();
     if (picked.step !== "collections") throw Error("Expected collections");
@@ -908,17 +1067,13 @@ describe("collection onboarding", () => {
     if (page.step !== "collections") throw Error("Expected collections");
     expect(page.selected).not.toContain("braino.slack");
   });
-  it("still asks how a team communicates when all available chat collections were added", async () => {
-    await start("team");
-    await post("collections", {}, ["braino.slack"]);
-    await post("apps");
-    await post("finish");
-    await post("start");
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    expect(await visit()).toEqual({ step: "communication", personal: false });
-    await post("communication", { other_tools: "Signal" }, ["Zoom"]);
-    expect(await visit()).toMatchObject({ step: "uses", communication: ["Zoom"] });
+  it("preserves a team’s saved answers when resuming a review after an upgrade", async () => {
+    await db.query(
+      `UPDATE users SET data='{"collectionSetup":{"step":"uses","personal":false,"communication":["Slack"],"answer":"Team meetings"}}'`,
+    );
+    expect(await visit()).toMatchObject({ step: "uses", answer: "Team meetings" });
+    await post("uses", { answer: "Team meetings" });
+    expect(await visit()).toMatchObject({ selected: expect.arrayContaining(["braino.slack"]) });
   });
   it("skips unused steps and clears the private answer when finished", async () => {
     await start("personal");
@@ -947,9 +1102,7 @@ describe("collection onboarding", () => {
     expect(mocks.complete).not.toHaveBeenCalled();
   });
   it("requires a real answer from a team and resumes the same step on return", async () => {
-    await post("agent", { run: "manual" });
-    await post("audience", { audience: "team" });
-    await post("communication");
+    await review("team");
     expect((await post("uses", { answer: "   " })).init.status).toBe(400);
     expect(location(await post("skip"))).toBe("/onboarding");
     expect(location(await enter())).toBe("/onboarding");

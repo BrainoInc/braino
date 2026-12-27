@@ -1054,6 +1054,22 @@ export async function applyChangeset(
   client: PoolClient,
   input: ApplyChangesetInput,
 ): Promise<ApplyChangesetResult> {
+  await client.query("BEGIN");
+  try {
+    const result = await applyChangesetInTransaction(client, input);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Apply the same policy, version and audit checks inside the caller's transaction. */
+export async function applyChangesetInTransaction(
+  client: PoolClient,
+  input: ApplyChangesetInput,
+): Promise<ApplyChangesetResult> {
   if (!Array.isArray(input.operations) || input.operations.length === 0) {
     throw new ChangesetError("operations must be a non-empty array.", "operations_required");
   }
@@ -1084,133 +1100,18 @@ export async function applyChangeset(
     prepareOperation(operation, index, collection, input.actorId, aliases),
   );
 
-  await client.query("BEGIN");
-  try {
-    await setWorkspaceUsageActor(client, input.actorId);
-    const txId = await createChangeset(client, {
-      collectionId: collection.id,
-      actor: input.actorId,
-      source: input.source ?? "api",
-      reason: input.reason ?? null,
-      metadata: input.metadata ?? null,
-    });
-    const results: ChangesetOperationResult[] = [];
-    for (const [index, operation] of prepared.entries()) {
-      if (operation.op === "relate") {
-        const applied = await applyRelation(
-          client,
-          txId,
-          collection,
-          input.actorId,
-          index,
-          operation,
-          input.reason ?? null,
-        );
-        results.push({
-          op_index: index,
-          op: "relate",
-          ok: true,
-          relation: applied.relation,
-          ...(applied.warnings.length > 0 ? { warnings: applied.warnings } : {}),
-        });
-        continue;
-      }
-      if (operation.op === "relate_many") {
-        const relations: RelationResult[] = [];
-        const warnings: { policy_id: string; reason: string }[] = [];
-        for (const relation of operation.relations) {
-          const applied = await applyRelation(
-            client,
-            txId,
-            collection,
-            input.actorId,
-            index,
-            relation,
-            input.reason ?? null,
-          );
-          relations.push(applied.relation);
-          warnings.push(...applied.warnings);
-        }
-        results.push({
-          op_index: index,
-          op: "relate_many",
-          ok: true,
-          relations,
-          ...(warnings.length > 0 ? { warnings } : {}),
-        });
-        continue;
-      }
-      if (operation.op === "activate" || operation.op === "queue" || operation.op === "retire") {
-        const applied = await applyTransition(
-          client,
-          txId,
-          collection,
-          input.actorId,
-          index,
-          operation,
-          input.reason ?? null,
-        );
-        results.push({
-          op_index: index,
-          op: operation.op,
-          ok: true,
-          id: applied.id,
-          ...(applied.skipped ? { skipped: true } : {}),
-          ...(applied.retiredEdges.length > 0 ? { retired_edges: applied.retiredEdges } : {}),
-          ...(applied.warnings.length > 0 ? { warnings: applied.warnings } : {}),
-        });
-        continue;
-      }
-      if (operation.op === "supersede") {
-        const created = await applyCreate(
-          client,
-          txId,
-          collection,
-          input.actorId,
-          index,
-          operation.replacement,
-          input.reason ?? null,
-        );
-        const retired = await applyTransition(
-          client,
-          txId,
-          collection,
-          input.actorId,
-          index,
-          {
-            op: "retire",
-            target: operation.target,
-            lifecycle: "retired",
-            retireActiveEdges: operation.retireActiveEdges,
-          },
-          input.reason ?? null,
-        );
-        const related = await applyRelation(
-          client,
-          txId,
-          collection,
-          input.actorId,
-          index,
-          operation.relation,
-          input.reason ?? null,
-        );
-        const warnings = [...created.warnings, ...retired.warnings, ...related.warnings];
-        results.push({
-          op_index: index,
-          op: "supersede",
-          ok: true,
-          id: created.id,
-          ...(operation.replacement.alias ? { alias: operation.replacement.alias } : {}),
-          relation: related.relation,
-          ...(retired.retiredEdges.length > 0 ? { retired_edges: retired.retiredEdges } : {}),
-          ...(warnings.length > 0 ? { warnings } : {}),
-        });
-        continue;
-      }
-      if (operation.op !== "create") {
-        throw new Error(`Unhandled prepared operation: ${operation.op}`);
-      }
-      const applied = await applyCreate(
+  await setWorkspaceUsageActor(client, input.actorId);
+  const txId = await createChangeset(client, {
+    collectionId: collection.id,
+    actor: input.actorId,
+    source: input.source ?? "api",
+    reason: input.reason ?? null,
+    metadata: input.metadata ?? null,
+  });
+  const results: ChangesetOperationResult[] = [];
+  for (const [index, operation] of prepared.entries()) {
+    if (operation.op === "relate") {
+      const applied = await applyRelation(
         client,
         txId,
         collection,
@@ -1221,23 +1122,131 @@ export async function applyChangeset(
       );
       results.push({
         op_index: index,
-        op: "create",
+        op: "relate",
         ok: true,
-        id: applied.id,
-        ...(operation.alias ? { alias: operation.alias } : {}),
+        relation: applied.relation,
         ...(applied.warnings.length > 0 ? { warnings: applied.warnings } : {}),
       });
+      continue;
     }
-    await client.query("COMMIT");
-    return {
+    if (operation.op === "relate_many") {
+      const relations: RelationResult[] = [];
+      const warnings: { policy_id: string; reason: string }[] = [];
+      for (const relation of operation.relations) {
+        const applied = await applyRelation(
+          client,
+          txId,
+          collection,
+          input.actorId,
+          index,
+          relation,
+          input.reason ?? null,
+        );
+        relations.push(applied.relation);
+        warnings.push(...applied.warnings);
+      }
+      results.push({
+        op_index: index,
+        op: "relate_many",
+        ok: true,
+        relations,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+      continue;
+    }
+    if (operation.op === "activate" || operation.op === "queue" || operation.op === "retire") {
+      const applied = await applyTransition(
+        client,
+        txId,
+        collection,
+        input.actorId,
+        index,
+        operation,
+        input.reason ?? null,
+      );
+      results.push({
+        op_index: index,
+        op: operation.op,
+        ok: true,
+        id: applied.id,
+        ...(applied.skipped ? { skipped: true } : {}),
+        ...(applied.retiredEdges.length > 0 ? { retired_edges: applied.retiredEdges } : {}),
+        ...(applied.warnings.length > 0 ? { warnings: applied.warnings } : {}),
+      });
+      continue;
+    }
+    if (operation.op === "supersede") {
+      const created = await applyCreate(
+        client,
+        txId,
+        collection,
+        input.actorId,
+        index,
+        operation.replacement,
+        input.reason ?? null,
+      );
+      const retired = await applyTransition(
+        client,
+        txId,
+        collection,
+        input.actorId,
+        index,
+        {
+          op: "retire",
+          target: operation.target,
+          lifecycle: "retired",
+          retireActiveEdges: operation.retireActiveEdges,
+        },
+        input.reason ?? null,
+      );
+      const related = await applyRelation(
+        client,
+        txId,
+        collection,
+        input.actorId,
+        index,
+        operation.relation,
+        input.reason ?? null,
+      );
+      const warnings = [...created.warnings, ...retired.warnings, ...related.warnings];
+      results.push({
+        op_index: index,
+        op: "supersede",
+        ok: true,
+        id: created.id,
+        ...(operation.replacement.alias ? { alias: operation.replacement.alias } : {}),
+        relation: related.relation,
+        ...(retired.retiredEdges.length > 0 ? { retired_edges: retired.retiredEdges } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+      continue;
+    }
+    if (operation.op !== "create") {
+      throw new Error(`Unhandled prepared operation: ${operation.op}`);
+    }
+    const applied = await applyCreate(
+      client,
+      txId,
+      collection,
+      input.actorId,
+      index,
+      operation,
+      input.reason ?? null,
+    );
+    results.push({
+      op_index: index,
+      op: "create",
       ok: true,
-      results,
-      aliases: Object.fromEntries(aliases),
-    };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
+      id: applied.id,
+      ...(operation.alias ? { alias: operation.alias } : {}),
+      ...(applied.warnings.length > 0 ? { warnings: applied.warnings } : {}),
+    });
   }
+  return {
+    ok: true,
+    results,
+    aliases: Object.fromEntries(aliases),
+  };
 }
 
 export const AUTHORABLE_NODE_TYPES = Object.keys(CAPTURE_SCHEMAS) as CatalogNodeType[];

@@ -37,14 +37,22 @@ it("elicits a personal workflow without seeding a particular job or tool", () =>
   expect(message).not.toMatch(/Slack|GitHub|Codex|Notion|pull requests/i);
 });
 
-it("asks for explicit approval of the exact setup text and provides a paste fallback", () => {
+it("asks for explicit approval of the exact setup text without a paste step", () => {
   const message = setupSummaryMessage("acme");
   expect(message).toContain("Leave out people’s names, secrets, private details and excerpts");
   expect(message).toContain(
     "Show the user the exact draft first and wait for their explicit approval",
   );
   expect(message).toContain('braino_propose_setup with workspace "acme"');
-  expect(message).toContain("paste into Braino");
+  expect(message).toContain("Agents chats");
+  expect(message).toContain("approved_for_agents_chats");
+  expect(message).toContain("recommend collections");
+  expect(message).toContain("Do not call braino_capture");
+  expect(message).not.toContain("paste");
+  expect(message).toContain("first message");
+  expect(message).toContain("tools");
+  expect(message).toContain("name");
+  expect(message).toContain("use");
 });
 
 describe("agentInstructions", () => {

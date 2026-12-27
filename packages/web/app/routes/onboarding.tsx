@@ -4,15 +4,13 @@ import {
   AppConnections,
   Card,
   CollectionChoices,
-  CommunicationChoices,
   InviteAddresses,
   PageMain,
   SetupStep,
-  UseAnswer,
   WorkspaceAudience,
 } from "@braino/ui";
 import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Form,
   Link,
@@ -21,27 +19,34 @@ import {
   useActionData,
   useLoaderData,
   useNavigation,
+  useRevalidator,
 } from "react-router";
 import { WhereTheyRun } from "~/components/agent-runs";
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
+import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
 import {
   advance,
   afterApps,
-  afterAudience,
   choices,
-  communicationPicked,
+  continueSetup,
   setupOwner,
   suggestions,
-  summaryStep,
 } from "~/lib/onboarding.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
+import {
+  MAX_TOOLS,
+  type SetupTool,
+  TOOL_NAME_LIMIT,
+  TOOL_USE_LIMIT,
+  readTools,
+} from "~/lib/setup-tools";
 import { canSendEmail } from "~/lib/workspace-email.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
@@ -62,6 +67,8 @@ export async function loader({ request }: { request: Request }) {
     };
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
+  if (p.step === "uses" || p.step === "communication")
+    return { ...p, step: "uses" as const, workspace: owner.workspace.handle };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -87,17 +94,23 @@ export async function action({ request }: { request: Request }) {
   const owner = await setupOwner(request, intent === "start");
   if (intent === "start") return redirect("/onboarding");
   const p = owner.progress;
-  if (p.step === "connect") {
-    if (intent === "manual" || intent === "paste")
-      return advance(owner, summaryStep(p.personal, intent === "paste" ? "" : undefined));
-    return redirect("/onboarding");
-  }
-  if (intent === "manual" && p.step === "uses" && p.agent)
+  if (
+    intent === "skip" &&
+    (form.get("from") === p.step || (p.step === "communication" && form.get("from") === "uses")) &&
+    (p.step === "agent" ||
+      p.step === "connect" ||
+      p.step === "uses" ||
+      p.step === "communication" ||
+      p.step === "audience")
+  ) {
     return advance(owner, {
-      step: "uses",
-      personal: p.personal,
-      ...(p.communication ? { communication: p.communication } : {}),
+      step: "collections",
+      personal: "personal" in p ? (p.personal ?? owner.personalUse) : owner.personalUse,
+      selected: [],
     });
+  }
+  if (p.step === "connect")
+    return intent === "continue" ? continueSetup(owner) : redirect("/onboarding");
   if (intent === "connect" && p.step === "apps")
     return connectApp(
       { workspaceId: owner.workspace.id, userId: owner.user.id },
@@ -105,48 +118,66 @@ export async function action({ request }: { request: Request }) {
       "/onboarding",
       request,
     );
-  if (intent === "change" && p.step === "collections")
+  if (intent === "change" && p.step === "collections" && (p.tools || p.answer))
     return advance(owner, {
       step: "uses",
       personal: p.personal,
       answer: p.answer,
-      ...(p.agent ? { agent: true } : {}),
+      tools: p.tools,
       ...(p.communication ? { communication: p.communication } : {}),
     });
   if (intent === "finish" && p.step === "invite") return advance(owner, null);
-  if (intent !== p.step) return redirect("/onboarding");
+  if (intent !== p.step && !(p.step === "communication" && intent === "uses"))
+    return redirect("/onboarding");
   switch (p.step) {
     case "agent": {
-      const run = form.get("run") === "manual" ? "manual" : RUNS.find((r) => r === form.get("run"));
+      const run = RUNS.find((r) => r === form.get("run"));
       if (!run) throw new Response("Invalid agent choice", { status: 400 });
       return advance(
         owner,
-        p.personal === null ? { step: "audience", run } : afterAudience(p.personal, run),
+        p.personal === null
+          ? { step: "audience", run }
+          : { step: "connect", run, personal: p.personal },
       );
     }
     case "audience": {
       const audience = form.get("audience");
       if (audience !== "personal" && audience !== "team")
         throw new Response("Invalid audience", { status: 400 });
-      return advance(owner, afterAudience(audience === "personal", p.run ?? "manual"));
+      return advance(owner, {
+        step: "connect",
+        personal: audience === "personal",
+        run: RUNS.includes(p.run) ? p.run : "local",
+      });
     }
-    case "communication": {
-      const communication = communicationPicked(form);
-      if (!communication) return data({ error: t("Enter the name of a tool.") }, { status: 400 });
-      return advance(owner, { ...p, step: "uses", communication });
-    }
+    case "communication":
     case "uses": {
       const answer = String(form.get("answer") ?? "").trim();
-      if (!answer || answer.length > 2000)
-        return data({ error: t("Write a few words about what you need.") }, { status: 400 });
-      const selected = await suggestions(owner, answer, p.personal, p.communication);
+      const names = form.getAll("tool");
+      const uses = form.getAll("usage");
+      const tools = readTools(
+        names
+          .map((name, i) => ({ name, use: uses[i] }))
+          .filter((row) => row.name !== "" || row.use !== ""),
+      );
+      if (!tools || names.length !== uses.length)
+        return data(
+          { error: t("Give each tool a different name and describe how you use it.") },
+          { status: 400 },
+        );
+      if ((!answer && !tools.length) || answer.length > 2000)
+        return data(
+          { error: t("Add a tool, describe your work, or choose Skip.") },
+          { status: 400 },
+        );
+      const selected = await suggestions(owner, answer, p.personal, tools, p.communication);
       return advance(owner, {
         step: "collections",
         personal: p.personal,
+        tools,
         answer,
         selected,
-        ...(p.agent ? { agent: true } : {}),
-        ...(p.communication ? { communication: p.communication } : {}),
+        communication: p.communication,
       });
     }
     case "collections":
@@ -183,12 +214,7 @@ export async function action({ request }: { request: Request }) {
 
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
-// A team is also asked how it communicates and whom to invite. Connecting an
-// agent happens on its own page, as the second half of the audience step.
-const order = (personal: boolean) =>
-  personal
-    ? ["agent", "audience", "uses", "collections", "apps"]
-    : ["agent", "audience", "communication", "uses", "collections", "apps", "invite"];
+const order = ["agent", "uses", "collections", "apps", "invite"];
 export default function Onboarding() {
   const t = useT();
   const p = useLoaderData<typeof loader>();
@@ -199,25 +225,19 @@ export default function Onboarding() {
   const title = {
     agent: t("Connect your agent"),
     audience: t("Set up"),
-    communication: t("How does your team communicate?"),
-    uses:
-      p.step === "uses" && p.agent
-        ? t("Review your agent’s summary")
-        : t("What will you use Braino for?"),
+    uses: t("How you work"),
     collections: t("Collections"),
     apps: t("Connect your apps"),
     invite: t("Invite your colleagues"),
   }[p.step];
   const forward = (
     <button className={primary} type="submit" disabled={busy}>
-      {p.step === "uses" && busy && navigation.formData?.get("intent") === "uses"
-        ? t("Finding collections…")
-        : t("Continue")}
+      {t("Continue")}
       <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
     </button>
   );
   const chosen = p.step === "audience" ? personal : p.personal;
-  const active = order(chosen ?? false).indexOf(p.step);
+  const active = Math.max(0, order.indexOf(p.step));
   return (
     <PageMain key={p.step} className="space-y-6 py-8 sm:py-12">
       <header className="space-y-4">
@@ -231,84 +251,59 @@ export default function Onboarding() {
       ) : null}
       {p.step === "agent" ? (
         <Form method="post" className="space-y-6">
-          <input type="hidden" name="intent" value="agent" />
           <p className="text-sm">
             {t(
-              "Your agent can summarize which tools you use and how you use them. Braino uses the summary you approve to suggest collections.",
+              "Your agent lists which tools you use and how you use them. Review the list to get recommendations, or skip to choose collections yourself.",
             )}
           </p>
           <WhereTheyRun />
-          <button
-            type="submit"
-            name="run"
-            value="manual"
-            className="neu-button rounded-lg px-4 py-2 text-sm text-primary"
-          >
-            {t("Set up manually")}
-          </button>
+          <SetupActions step="agent" />
         </Form>
       ) : null}
       {p.step === "audience" ? (
         <Form method="post" className="space-y-5">
-          <input type="hidden" name="intent" value="audience" />
           <WorkspaceAudience name="audience" personal={personal} onChoose={setPersonal} />
-          <div className="flex justify-end">{forward}</div>
-        </Form>
-      ) : null}
-      {p.step === "communication" ? (
-        <Form method="post" className="space-y-5">
-          <input type="hidden" name="intent" value="communication" />
-          <CommunicationChoices />
-          <div className="flex justify-end">{forward}</div>
+          <SetupActions step="audience" />
         </Form>
       ) : null}
       {p.step === "uses" ? (
-        <Form key={p.agent ? "agent" : "manual"} method="post" className="space-y-5">
-          <input type="hidden" name="intent" value="uses" />
-          <p className="text-sm">
-            {p.agent
-              ? t(
-                  "Paste or edit the summary. Check that it explains what you do with each tool before Braino suggests collections.",
-                )
-              : t("In your own words. Braino suggests collections from what you write.")}
-          </p>
-          <UseAnswer answer={p.answer ?? null} maxLength={2000} />
-          <div className="flex items-center justify-end gap-4">
-            {p.agent ? (
-              <button type="submit" form="manual" className="text-sm text-primary">
-                {t("Set up manually")}
-              </button>
-            ) : null}
-            {forward}
-          </div>
-        </Form>
-      ) : null}
-      {p.step === "uses" && p.agent ? (
-        <Form id="manual" method="post">
-          <input type="hidden" name="intent" value="manual" />
-        </Form>
+        <ToolReview workspace={p.workspace} tools={p.tools} answer={p.answer} busy={busy} />
       ) : null}
       {p.step === "collections" ? (
         <>
-          <div className="space-y-2">
-            <Form method="post" className="flex items-center justify-between gap-3">
-              <span className="text-xs text-muted-foreground">
-                {p.agent ? t("From your agent’s summary") : t("From what you wrote")}
-              </span>
-              <button
-                type="submit"
-                name="intent"
-                value="change"
-                disabled={busy}
-                className="text-sm text-primary hover:underline"
-              >
-                {t("Change")}
-              </button>
-            </Form>
-            <p className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-sm">
-              {p.answer}
-            </p>
-          </div>
+          {p.tools?.length || p.answer ? (
+            <div className="space-y-2">
+              <Form method="post" className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold">{t("How you work")}</span>
+                <button
+                  type="submit"
+                  name="intent"
+                  value="change"
+                  disabled={busy}
+                  className="text-sm text-primary hover:underline"
+                >
+                  {t("Change")}
+                </button>
+              </Form>
+              {p.tools?.length ? (
+                <ul className="flex flex-wrap gap-2">
+                  {p.tools.map((tool) => (
+                    <li
+                      className="rounded-md bg-muted px-3 py-1 text-sm break-words"
+                      key={tool.name}
+                    >
+                      {tool.name}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {p.answer && (
+                <p className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-sm">
+                  {p.answer}
+                </p>
+              )}
+            </div>
+          ) : null}
           <p className="text-sm text-muted-foreground">{t("Choose which collections to add.")}</p>
           {p.marketplaceUnavailable ? (
             <p className="text-sm">
@@ -395,5 +390,97 @@ export default function Onboarding() {
         </>
       ) : null}
     </PageMain>
+  );
+}
+
+// Continue can precede the agent's reply. The first edit gives control to
+// the owner, even when an outstanding revalidation finishes a moment later.
+function ToolReview({
+  workspace,
+  tools,
+  answer,
+  busy,
+}: { workspace: string; tools?: SetupTool[]; answer?: string; busy: boolean }) {
+  const t = useT();
+  const [edited, setEdited] = useState<{ rows: (SetupTool & { id: string })[]; notes: string }>();
+  const { revalidate, state } = useRevalidator();
+  const pending = !tools && answer === undefined && !edited;
+  useEffect(() => {
+    if (!pending || state !== "idle" || busy) return;
+    const id = setTimeout(() => revalidate(), 2500);
+    return () => clearTimeout(id);
+  }, [pending, state, busy, revalidate]);
+  const rows = edited?.rows ?? tools?.map((tool) => ({ ...tool, id: tool.name })) ?? [];
+  const notes = edited?.notes ?? answer ?? "";
+  const edit = (index: number, change: Partial<SetupTool>) =>
+    setEdited({ notes, rows: rows.map((r, i) => (index === i ? { ...r, ...change } : r)) });
+  const field =
+    "block w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary";
+  return (
+    <Form method="post" className="space-y-5">
+      <p className="text-sm" aria-live="polite">
+        {pending
+          ? t("Your agent’s list will appear here, or you can add tools yourself.")
+          : t("Edits here only affect your collection recommendations.")}
+      </p>
+      {pending ? <ToolListPrompt workspace={workspace} /> : null}
+      <Card className="space-y-4 p-5">
+        {rows.map((row, i) => (
+          <div key={row.id} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
+            <label className="space-y-1 text-sm">
+              <span>{t("Tool")}</span>
+              <input
+                name="tool"
+                className={field}
+                value={row.name}
+                required
+                maxLength={TOOL_NAME_LIMIT}
+                onChange={(e) => edit(i, { name: e.target.value })}
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span>{t("How you use it")}</span>
+              <input
+                name="usage"
+                className={field}
+                value={row.use}
+                required
+                maxLength={TOOL_USE_LIMIT}
+                onChange={(e) => edit(i, { use: e.target.value })}
+              />
+            </label>
+            <button
+              type="button"
+              className="min-h-10 text-sm text-primary"
+              onClick={() => setEdited({ notes, rows: rows.filter((_, j) => j !== i) })}
+            >
+              {t("Remove")}
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={rows.length >= MAX_TOOLS}
+          className="text-sm font-semibold text-primary"
+          onClick={() =>
+            setEdited({ notes, rows: [...rows, { id: crypto.randomUUID(), name: "", use: "" }] })
+          }
+        >
+          {t("Add tool")}
+        </button>
+        <label className="block space-y-2 text-sm">
+          <span>{t("What would you like Braino to remember? (optional)")}</span>
+          <textarea
+            className={field}
+            rows={2}
+            name="answer"
+            maxLength={2000}
+            value={notes}
+            onChange={(e) => setEdited({ rows, notes: e.target.value })}
+          />
+        </label>
+      </Card>
+      <SetupActions step="uses" disabled={!rows.length && !notes.trim()} />
+    </Form>
   );
 }

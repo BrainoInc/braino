@@ -1,5 +1,10 @@
-import { type PoolClient, withClient } from "@braino/db";
-import { getSingleWorkspaceState, resolveWorkspaceChatProvider } from "@braino/host";
+import { type PoolClient, withClient, withTransaction } from "@braino/db";
+import {
+  type McpPrincipal,
+  applyChangesetInTransaction,
+  getSingleWorkspaceState,
+  resolveWorkspaceChatProvider,
+} from "@braino/host";
 import {
   type CollectionRelease,
   addCollection,
@@ -7,35 +12,30 @@ import {
   providersManaged,
 } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
-import { collectionUseCase } from "@braino/plugin-runtime";
 import { LEGACY_DECISION_CATEGORIES, legacyDecisionCategory } from "@braino/shared";
-import {
-  COMMUNICATION_TOOLS,
-  GITHUB_COLLECTIONS,
-  OTHER_TOOLS_MAX_LENGTH,
-  catalogCollection,
-} from "@braino/ui";
+import { GITHUB_COLLECTIONS, catalogCollection } from "@braino/ui";
 import { redirect } from "react-router";
 import { agentOnboarding } from "./agent-onboarding.server";
 import type { Run } from "./agent-runs";
 import { type CurrentUser, getCurrentUser } from "./current-user.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
+import type { SetupTool } from "./setup-tools";
+
+type Review = {
+  personal: boolean;
+  tools?: SetupTool[];
+  answer?: string;
+  // Names picked before the tools review replaced the communication question.
+  communication?: string[];
+};
 
 type Progress =
   | { step: "agent"; personal: boolean | null }
-  | { step: "audience"; run: Run | "manual" }
-  | { step: "connect"; run: Run; personal: boolean }
-  | { step: "communication"; personal: false; agent?: true; answer?: string }
-  // Tool names stay with the use answer until the owner confirms collections.
-  | { step: "uses"; personal: boolean; agent?: true; answer?: string; communication?: string[] }
-  | {
-      step: "collections";
-      personal: boolean;
-      answer: string;
-      selected: string[];
-      agent?: true;
-      communication?: string[];
-    }
+  | { step: "audience"; run: Run }
+  | ({ step: "connect"; run: Run } & Review)
+  | ({ step: "communication" } & Review)
+  | ({ step: "uses" } & Review)
+  | ({ step: "collections"; selected: string[] } & Review)
   | { step: "apps"; personal: boolean }
   | { step: "invite"; personal: false };
 
@@ -43,6 +43,7 @@ type Owner = {
   user: { id: string; name: string };
   workspace: { id: string; name: string; handle: string };
   progress: Progress;
+  personalUse: boolean;
 };
 
 // addWorkspaceByHandle gives only the initial owner the workspace creation timestamp.
@@ -64,9 +65,11 @@ export async function memberSetup(
     role: string;
     step: Progress["step"] | null;
     enrolled: boolean;
+    proposed: boolean;
   }>(
     `SELECT wu.role,
       CASE WHEN wu.role='owner' AND wu.joined_at=w.created_at THEN u.data->'collectionSetup'->>'step' END AS step,
+      u.data->'collectionSetup' ? 'tools' AS proposed,
       o.user_id IS NOT NULL AS enrolled
     FROM workspace_users wu JOIN workspaces w ON w.id=wu.workspace_id
     JOIN users u ON u.id=wu.user_id
@@ -84,6 +87,14 @@ export async function memberSetup(
     reader: member.role === "reader",
     step,
     agent,
+    connection:
+      step === "connect"
+        ? member.proposed
+          ? ("ready" as const)
+          : (await agentConnected(client, workspace.id, user.id))
+            ? ("connected" as const)
+            : ("waiting" as const)
+        : undefined,
     workspaceHandle: workspace.handle,
   };
 }
@@ -160,57 +171,103 @@ WHERE id IN (${initialOwner}) AND deactivated_at IS NULL AND NOT (data ? 'collec
     }
     const {
       rows: [owner],
-    } = await client.query<{ progress: Progress | null }>(
-      `SELECT u.data->'collectionSetup' AS progress
+    } = await client.query<{ progress: Progress | null; personalUse: boolean }>(
+      `SELECT u.data->'collectionSetup' AS progress, (u.data->>'personalUse' IS NOT DISTINCT FROM 'true') AS "personalUse"
 FROM users u WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL`,
       [workspaceId, user.id],
     );
     if (!owner) throw new Response("Owner access required", { status: 403 });
     if (!owner.progress) throw redirect("/");
-    return { user, workspace: state.workspace, progress: owner.progress };
+    return {
+      user,
+      workspace: state.workspace,
+      progress: owner.progress,
+      personalUse: owner.personalUse,
+    };
   });
 }
 
-export function afterAudience(personal: boolean, run: Run | "manual"): Progress {
-  return run === "manual" ? summaryStep(personal) : { step: "connect", run, personal };
+// A generated key on its own does not prove that an agent used it.
+async function agentConnected(client: PoolClient, workspace: string, user: string) {
+  const result = await client.query(
+    `SELECT 1 FROM oauth_access_tokens WHERE user_id=$1 AND $2=ANY(granted_workspace_ids)
+     AND NOT revoked AND expires_at>now()
+     AND (last_used_at IS NOT NULL OR (resource IS NOT NULL AND scope='braino:mcp')) LIMIT 1`,
+    [user, workspace],
+  );
+  return result.rows.length > 0;
 }
 
-export function summaryStep(personal: boolean, draft?: string): Progress {
-  const details = draft === undefined ? {} : { agent: true as const, answer: draft };
-  return personal
-    ? { step: "uses", personal, ...details }
-    : { step: "communication", personal, ...details };
+export async function continueSetup(owner: Owner) {
+  const p = owner.progress;
+  if (p.step !== "connect") return redirect("/onboarding");
+  if (!p.tools && !(await withClient((c) => agentConnected(c, owner.workspace.id, owner.user.id))))
+    return redirect("/onboarding");
+  return advance(owner, { step: "uses", personal: p.personal, tools: p.tools, answer: p.answer });
 }
 
-// The connection instructions and the write must agree on who is waiting
-// for a draft. Never load an answer from a later step into an agent session.
+// An owner may click Continue before their agent finishes. Both screens
+// accept exactly one approved proposal. Skip and manual edits close it.
+const awaitingTools = `data->'collectionSetup'->>'step' IN ('connect','uses')
+  AND NOT (data->'collectionSetup' ?| ARRAY['tools','answer','communication'])`;
+
 export async function pendingSetup(client: PoolClient, workspaceId: string, userId: string) {
-  const { rows } = await client.query<{
-    handle: string;
-    progress: Extract<Progress, { step: "connect" }>;
-  }>(
-    `SELECT w.handle, u.data->'collectionSetup' AS progress
-     FROM users u JOIN workspaces w ON w.id=$1
+  const { rows } = await client.query<{ handle: string }>(
+    `SELECT (SELECT handle FROM workspaces WHERE id=$1) AS handle FROM users u
      WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL
-       AND u.data->'collectionSetup'->>'step'='connect'`,
+       AND ${awaitingTools}`,
     [workspaceId, userId],
   );
   return rows[0];
 }
 
-// Switching to manual setup or accepting another draft closes the request.
-export async function proposeSetup(workspaceId: string, userId: string, summary: string) {
-  return withClient(async (client) => {
-    const p = (await pendingSetup(client, workspaceId, userId))?.progress;
-    if (!p) return false;
+export async function proposeSetup(principal: McpPrincipal, tools: SetupTool[], answer: string) {
+  if (principal.role !== "owner") return null;
+  const { workspaceId, userId } = principal;
+  return withTransaction(async (client) => {
+    // Claim the pending request before writing. A retry or a second agent
+    // cannot log it twice, and a failed log leaves the request open.
     const saved = await client.query(
-      `
-      UPDATE users SET data=jsonb_set(data,'{collectionSetup}',$4::jsonb)
-      WHERE id IN (${initialOwner}) AND deactivated_at IS NULL
-        AND data->'collectionSetup'=$3::jsonb RETURNING id`,
-      [workspaceId, userId, JSON.stringify(p), JSON.stringify(summaryStep(p.personal, summary))],
+      `UPDATE users u SET data=jsonb_set(data,'{collectionSetup}',(data->'collectionSetup') || $3::jsonb)
+       WHERE id IN (${initialOwner}) AND deactivated_at IS NULL
+       AND ${awaitingTools} RETURNING id`,
+      [workspaceId, userId, JSON.stringify({ tools, answer })],
     );
-    return saved.rows.length === 1;
+    if (!saved.rows.length) return null;
+    // Goals are for recommendations only, even when there are no tools.
+    if (!tools.length) return { logId: null };
+    const {
+      rows: [chats],
+    } = await client.query<{ handle: string }>(
+      `SELECT handle FROM collections
+       WHERE workspace_id=$1 AND deleted_at IS NULL AND data->>'template_handle'='agents-chats'
+       ORDER BY created_at LIMIT 1 FOR SHARE`,
+      [workspaceId],
+    );
+    if (!chats) throw new Error("Agents chats is unavailable. No tools were saved.");
+    const result = await applyChangesetInTransaction(client, {
+      collectionHandle: chats.handle,
+      actorId: userId,
+      source: "mcp",
+      metadata: {
+        auth: "bearer",
+        client: principal.label ?? "MCP client",
+        tool: "braino_propose_setup",
+      },
+      operations: [
+        {
+          op: "create",
+          node_type: "log",
+          body: {
+            verb: "chatted",
+            happened_at: new Date().toISOString(),
+            prose: tools.map(({ name, use }) => `${name} — ${use}`).join(" · "),
+            outputs: { tools },
+          },
+        },
+      ],
+    });
+    return { logId: result.results[0]?.id };
   });
 }
 
@@ -356,27 +413,38 @@ export async function suggestions(
   owner: Owner,
   answer: string,
   personal: boolean,
+  reviewed: SetupTool[] = [],
   communication: string[] = [],
 ) {
   const { releases } = await collectionCatalog();
   return withClient(async (client) => {
     const open = await available(client, owner.workspace.id, releases);
-    // Only a matching app in the signed catalog can become a suggestion.
-    // Keep free-form tool names out of the model prompt.
-    const tools = new Set(communication.map((name) => name.toLowerCase()));
+    // An approved tool is a deterministic match, even if the model is
+    // offline or omits it. Only match applications in the signed catalog.
+    const names = [...reviewed.map((t) => t.name), ...communication];
+    const tools = new Set(names.map((name) => name.toLowerCase()));
+    // Match private and custom tool names locally. Only catalog names and
+    // the reviewed descriptions are needed for the model.
+    const apps = new Set(open.map((r) => r.collection.fillsFrom?.app.toLowerCase()));
+    const work = [
+      ...reviewed.map(({ name, use }) => (apps.has(name.toLowerCase()) ? `${name} — ${use}` : use)),
+      answer,
+    ]
+      .filter(Boolean)
+      .join("\n");
     const first = open
-      .filter(({ collection, listing }) =>
-        personal
-          ? collection.id === "braino.documents"
-          : collectionUseCase(listing.categories) === "Team communication and meetings" &&
-            collection.fillsFrom &&
-            tools.has(collection.fillsFrom.app.toLowerCase()),
+      .filter(
+        ({ collection: c }) =>
+          (personal && c.id === "braino.documents") ||
+          (c.fillsFrom &&
+            !GITHUB_COLLECTIONS.includes(c.id) &&
+            tools.has(c.fillsFrom.app.toLowerCase())),
       )
       .map(({ collection }) => collection.id);
-    const { ids, development } = await recommend(client, owner.workspace.id, answer, open);
+    const { ids, development } = await recommend(client, owner.workspace.id, work, open);
     // Choose the available GitHub set as one team default, independent of partial
     // model picks and outside the limit on personalized suggestions.
-    if (!personal && suggestGitHub(answer, communication, development)) {
+    if (tools.has("github") || (!personal && suggestGitHub(work, names, development))) {
       first.push(...GITHUB_COLLECTIONS.filter((id) => open.some((r) => r.collection.id === id)));
     }
     const picks = personal ? ids : ids.filter((id) => !GITHUB_COLLECTIONS.includes(id));
@@ -392,24 +460,6 @@ export async function choices(owner: Owner) {
     included: releases.filter((r) => !open.includes(r)).map((r) => r.collection.name),
     collections: open.map((r) => catalogCollection(r.collection, r.listing)),
   };
-}
-
-export function communicationPicked(form: FormData): string[] | null {
-  const selected = new Set(form.getAll("communication"));
-  const tools: string[] = COMMUNICATION_TOOLS.filter((tool) => selected.has(tool));
-  if (!form.has("not_listed")) return tools;
-
-  const raw = form.get("other_tools");
-  if (typeof raw !== "string" || raw.length > OTHER_TOOLS_MAX_LENGTH) return null;
-  const names = raw
-    .split(/[,،，、]/)
-    .map((name) => name.trim())
-    .filter(Boolean);
-  if (!names.length) return null;
-  for (const name of names) {
-    if (!tools.some((tool) => tool.toLowerCase() === name.toLowerCase())) tools.push(name);
-  }
-  return tools;
 }
 
 async function addPicked(

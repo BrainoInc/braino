@@ -1,4 +1,5 @@
 import { WhereTheyRun } from "~/components/agent-runs";
+import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { WaitForAgent } from "~/components/wait-for-agent";
 import { RUNS, type Run } from "~/lib/agent-runs";
 import { memberSetup } from "~/lib/onboarding.server";
@@ -78,7 +79,6 @@ import {
   PRIVATE_SUMMARY_MESSAGE,
   customInstructions,
   setupMessage,
-  setupSummaryMessage,
 } from "~/lib/agent-instructions";
 import { commitGateCommand } from "~/lib/braino-hook-install";
 import { cn } from "~/lib/cn";
@@ -131,17 +131,16 @@ export async function loader({
       ] as const,
   );
   const settingUp = progress?.step === "connect";
-  const summary = settingUp
-    ? setupSummaryMessage(workspace.handle)
-    : progress?.agent?.joinedAs === "invitee"
-      ? PRIVATE_SUMMARY_MESSAGE
-      : null;
-  const setup = progress?.reader ? null : setupMessage(workspace.handle, chats);
+  // First-run owners receive the request automatically on MCP initialize.
+  const summary = progress?.agent?.joinedAs === "invitee" ? PRIVATE_SUMMARY_MESSAGE : null;
+  const prompt = (via: "tools" | "connector") =>
+    settingUp || progress?.reader ? null : setupMessage(workspace.handle, chats, via);
   return {
     handle: workspace.handle,
     team: !personal,
     view: progress?.agent,
     settingUp,
+    connection: progress?.connection,
     summary,
     run: (RUNS.find((r) => r === run) ?? null) as Run | null,
     host,
@@ -149,10 +148,10 @@ export async function loader({
     // What an app, which runs no hook, keeps in its custom instructions.
     instructions: customInstructions(host, workspace.handle),
     // What a personal assistant is sent to set itself up.
-    setup: [setup, run === "personal" ? summary : null].filter(Boolean).join("\n\n"),
+    setup: [prompt("connector"), run === "personal" ? summary : null].filter(Boolean).join("\n\n"),
     // The same message for a local or cloud agent, which has Braino as tools.
     // A reader's agent can't write the Log it asks for, so a reader gets none.
-    agentSetup: progress?.reader ? null : setupMessage(workspace.handle, chats, "tools"),
+    agentSetup: prompt("tools"),
     reader: progress?.reader,
     agents: connected.agents,
     computers: connected.computers,
@@ -207,7 +206,8 @@ export function meta({
 }
 
 export default function ConnectAgents() {
-  const { handle, run, view, settingUp, team, summary } = useLoaderData<typeof loader>();
+  const { handle, run, view, settingUp, team, summary, connection } =
+    useLoaderData<typeof loader>();
   const t = useT();
   const hrefFor = useRunHref();
   const title: Record<Run, string> = {
@@ -258,23 +258,7 @@ export default function ConnectAgents() {
           )}
         </p>
       </PageHeader>
-      {settingUp ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <SetupStep step={2} personal={!team} />
-          <Form
-            method="post"
-            action="/onboarding"
-            className="flex flex-wrap gap-4 text-sm text-primary"
-          >
-            <button type="submit" name="intent" value="paste">
-              {t("Paste a summary")}
-            </button>
-            <button type="submit" name="intent" value="manual">
-              {t("Set up manually")}
-            </button>
-          </Form>
-        </div>
-      ) : null}
+      {settingUp && <SetupStep step={1} personal={!team} />}
       {view ? <WaitForAgent view={view} /> : null}
       {run ? (
         <>
@@ -308,6 +292,21 @@ export default function ConnectAgents() {
       ) : (
         <WhereTheyRun hrefFor={hrefFor} />
       )}
+      {settingUp && (
+        <Form method="post" action="/onboarding" className="sticky bottom-0 z-10">
+          <SetupActions
+            step="connect"
+            disabled={connection === "waiting"}
+            status={
+              connection === "ready"
+                ? t("Your tools are ready to review.")
+                : connection === "connected"
+                  ? t("Agent connected")
+                  : t("Waiting for your agent to connect…")
+            }
+          />
+        </Form>
+      )}
     </PageMain>
   );
 }
@@ -326,17 +325,10 @@ function useRunHref() {
 }
 
 function SummaryNotice() {
-  const { settingUp } = useLoaderData<typeof loader>();
   const t = useT();
   return (
     <p className="text-sm">
-      {settingUp
-        ? t(
-            "Send this message if your agent hasn’t offered a summary yet. Review the draft before sharing it with Braino.",
-          )
-        : t(
-            "Ask your agent for a private summary of how you use your tools. Keep it in your chat.",
-          )}
+      {t("Ask your agent for a private summary of how you use your tools. Keep it in your chat.")}
     </p>
   );
 }
@@ -928,16 +920,19 @@ function KeyMaker({ agent }: { agent: CloudAgent }) {
 
 /** The person's agents signed in to Braino for this workspace, and the computers their hooks run on. */
 function AgentStatus() {
-  const { agents, hooks, computers } = useLoaderData<typeof loader>();
+  const { agents, hooks, computers, settingUp, connection, handle } =
+    useLoaderData<typeof loader>();
   const t = useT();
   // It updates by itself: the person runs the command or signs an agent in elsewhere.
   const { revalidate, state } = useRevalidator();
   useEffect(() => {
+    if (connection === "ready") return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible" && state === "idle") revalidate();
     }, 5000);
     return () => clearInterval(timer);
-  }, [revalidate, state]);
+  }, [revalidate, state, connection]);
+  if (settingUp) return connection === "ready" ? null : <ToolListPrompt workspace={handle} />;
   const when = (at: string) =>
     new Date(at).toLocaleString(t.locale, { dateStyle: "medium", timeStyle: "short" });
   return (
