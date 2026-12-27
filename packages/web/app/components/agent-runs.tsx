@@ -40,7 +40,9 @@ export function WhereTheyRun({ hrefFor }: { hrefFor?: (run: Run) => string }) {
                 <span className="block text-base font-semibold">{label}</span>
                 <span className="block text-xs text-muted-foreground">{who}</span>
               </span>
-              <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {hrefFor && (
+                <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              )}
             </>
           );
           return (
@@ -53,9 +55,12 @@ export function WhereTheyRun({ hrefFor }: { hrefFor?: (run: Run) => string }) {
                   {content}
                 </Link>
               ) : (
-                <button type="submit" name="run" value={run} className={style}>
+                <label
+                  className={`${style} cursor-pointer has-checked:ring-2 has-checked:ring-primary`}
+                >
+                  <input type="radio" name="run" value={run} required className="accent-primary" />
                   {content}
-                </button>
+                </label>
               )}
             </Fragment>
           );

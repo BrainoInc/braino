@@ -24,12 +24,18 @@ it("keeps setup aligned with the wide page on each step", () => {
     try {
       const html = renderToStaticMarkup(createElement(RouterProvider, { router }));
       expect(html, step).toMatch(/^<main class="[^"]*max-w-6xl px-6/);
+      if (step === "uses") {
+        expect(html).toContain("How you work");
+        expect(html).toContain("Add tool");
+        expect(html).not.toContain("Paste");
+      }
       if (step === "agent") {
         expect(html).toContain("Connect your agent");
-        expect(html).toContain("Set up manually");
+        expect(html).not.toContain("Set up manually");
+        expect(html).toContain("Continue");
+        expect(html).toContain("Skip");
         expect(html).toContain("which tools you use and how you use them");
-        for (const run of ["local", "cloud", "personal", "manual"])
-          expect(html).toContain(`value="${run}"`);
+        for (const run of ["local", "cloud", "personal"]) expect(html).toContain(`value="${run}"`);
       }
     } finally {
       router.dispose();

@@ -13,11 +13,13 @@ import {
   unbriefedHookNote,
 } from "@braino/host";
 import { DECISION_CATEGORY_GUIDANCE, NODE_CATALOG } from "@braino/shared";
+import { MAX_TOOLS, TOOL_NAME_LIMIT, TOOL_USE_LIMIT, readTools } from "./setup-tools";
 
 import {
   PRIVATE_SUMMARY_MESSAGE,
   SETUP_SUMMARY_GUIDANCE,
   SETUP_SUMMARY_LIMIT,
+  setupMessage,
   setupSummaryMessage,
 } from "./agent-instructions";
 import { pendingSetup, proposeSetup } from "./onboarding.server";
@@ -72,19 +74,33 @@ const TOOLS = [
     name: "braino_propose_setup",
     ...additive("Suggest a workspace setup"),
     description:
-      "Only during the owner's requested setup. First show them how they use their tools in everyday tasks. Wait for explicit approval. Send only the exact text they approve. They review it in Braino before choosing collections. Never send chat history, credentials or private examples.",
+      "Only during the owner's requested setup. First show them how they use their tools in everyday tasks. Wait for explicit approval. Send only the exact text they approve. Submit the approved tool names and how they use each for review in Braino. Never send chat history, credentials or private examples.",
     inputSchema: {
       type: "object",
       properties: {
         workspace: { type: "string" },
+        tools: {
+          type: "array",
+          maxItems: MAX_TOOLS,
+          description: SETUP_SUMMARY_GUIDANCE,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["name", "use"],
+            properties: {
+              name: { type: "string", minLength: 1, maxLength: TOOL_NAME_LIMIT },
+              use: { type: "string", minLength: 1, maxLength: TOOL_USE_LIMIT },
+            },
+          },
+        },
         summary: {
           type: "string",
-          description: SETUP_SUMMARY_GUIDANCE,
+          description: "Optional approved goals. Required when the user uses no tools.",
           minLength: 1,
           maxLength: SETUP_SUMMARY_LIMIT,
         },
       },
-      required: ["workspace", "summary"],
+      required: ["workspace", "tools"],
       additionalProperties: false,
     },
     _meta: AUTH_META,
@@ -400,12 +416,15 @@ async function callTool(requested: string, rawArguments: unknown, principal: Mcp
   const args = object(rawArguments ?? {});
   if (name === "braino_propose_setup") {
     const workspace = await requireOwnWorkspace(principal, string(args.workspace, "workspace"));
-    const summary = string(args.summary, "summary");
+    const tools = readTools(args.tools);
+    if (!tools) throw new Error("Send distinct tool names and a short use for each.");
+    const summary =
+      args.summary === undefined && tools.length ? "" : string(args.summary, "summary");
     if (summary.length > SETUP_SUMMARY_LIMIT)
       throw new Error(`Keep the summary to ${SETUP_SUMMARY_LIMIT} characters or fewer.`);
     if (
       principal.role !== "owner" ||
-      !(await proposeSetup(principal.workspaceId, principal.userId, summary))
+      !(await proposeSetup(principal.workspaceId, principal.userId, tools, summary))
     )
       throw new Error("No pending setup request for this owner.");
     return toolResult({
@@ -692,7 +711,8 @@ async function connectionSummary(client: PoolClient, principal: McpPrincipal) {
   const { workspaceId, userId } = principal;
   if (principal.role === "owner") {
     const pending = await pendingSetup(client, workspaceId, userId);
-    if (pending) return setupSummaryMessage(pending.handle);
+    if (pending)
+      return setupMessage(pending.handle, null, "tools", setupSummaryMessage(pending.handle));
   }
   // Readers finish onboarding when they sign in. Offer the private request
   // on that first connection, before the setup page disappears.
@@ -743,7 +763,7 @@ export async function handleMcpMessage(
             const summary = await connectionSummary(client, principal);
             if (!summary) return note;
             return [
-              `Only in the user's interactive Braino setup conversation, start by drafting the summary or asking for missing context. Skip it for unrelated work, unattended tasks or a request already handled.\n${summary}`,
+              `Only in the user's interactive Braino setup conversation, start by listing the tools and their uses or asking for missing context. Skip it for unrelated work, unattended tasks or a request already handled.\n${summary}`,
               note,
             ]
               .filter(Boolean)
