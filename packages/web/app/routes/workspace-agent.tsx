@@ -1,5 +1,5 @@
 import { WhereTheyRun } from "~/components/agent-runs";
-import { SetupActions } from "~/components/setup-actions";
+import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { WaitForAgent } from "~/components/wait-for-agent";
 import { RUNS, type Run } from "~/lib/agent-runs";
 import { memberSetup } from "~/lib/onboarding.server";
@@ -325,15 +325,10 @@ function useRunHref() {
 }
 
 function SummaryNotice() {
-  const { settingUp } = useLoaderData<typeof loader>();
   const t = useT();
   return (
     <p className="text-sm">
-      {settingUp
-        ? t("Check the list in your agent’s chat before sharing it with Braino.")
-        : t(
-            "Ask your agent for a private summary of how you use your tools. Keep it in your chat.",
-          )}
+      {t("Ask your agent for a private summary of how you use your tools. Keep it in your chat.")}
     </p>
   );
 }
@@ -925,7 +920,8 @@ function KeyMaker({ agent }: { agent: CloudAgent }) {
 
 /** The person's agents signed in to Braino for this workspace, and the computers their hooks run on. */
 function AgentStatus() {
-  const { agents, hooks, computers, settingUp, connection } = useLoaderData<typeof loader>();
+  const { agents, hooks, computers, settingUp, connection, handle } =
+    useLoaderData<typeof loader>();
   const t = useT();
   // It updates by itself: the person runs the command or signs an agent in elsewhere.
   const { revalidate, state } = useRevalidator();
@@ -936,7 +932,7 @@ function AgentStatus() {
     }, 5000);
     return () => clearInterval(timer);
   }, [revalidate, state, connection]);
-  if (settingUp) return connection === "ready" ? null : <SummaryNotice />;
+  if (settingUp) return connection === "ready" ? null : <ToolListPrompt workspace={handle} />;
   const when = (at: string) =>
     new Date(at).toLocaleString(t.locale, { dateStyle: "medium", timeStyle: "short" });
   return (

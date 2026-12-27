@@ -3,10 +3,13 @@ import type { PoolClient } from "@braino/db";
 import { installTestDatabaseClient } from "@braino/db/test-support";
 import { initializeSingleWorkspace, recordHookBriefing } from "@braino/host";
 import type { PGlite } from "@electric-sql/pglite";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RouterProvider, createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db";
 import { createSessionCookie } from "../lib/session.server";
-import { action, loader } from "./workspace-agent";
+import ConnectAgents, { action, loader } from "./workspace-agent";
 
 const HOST = "https://knowledge.example";
 let db: PGlite;
@@ -89,7 +92,7 @@ describe("Connect your agents", () => {
   });
 
   it.each(["local", "cloud", "personal"])(
-    "does not require copying a setup message for %s agents",
+    "offers one optional first message for silent %s agents until the tools arrive",
     async (run) => {
       await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
         ownerId,
@@ -105,6 +108,22 @@ describe("Connect your agents", () => {
       expect(page.agentSetup).toBeNull();
       expect(page.summary).toBeNull();
       expect(page.connection).toBe("waiting");
+      const render = (connection: string) => {
+        const router = createMemoryRouter([{ path: "/", id: "agent", Component: ConnectAgents }], {
+          hydrationData: { loaderData: { agent: { ...page, connection } } },
+        });
+        try {
+          return renderToStaticMarkup(createElement(RouterProvider, { router }));
+        } finally {
+          router.dispose();
+        }
+      };
+      const html = render("connected");
+      expect(html).toContain("If your agent hasn’t replied");
+      expect(html).toContain("List the tools I use and how I use them");
+      expect(html).toContain("Agents chats");
+      expect(html).not.toContain("test Log");
+      expect(render("ready")).not.toContain("If your agent hasn’t replied");
     },
   );
 

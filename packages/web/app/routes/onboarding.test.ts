@@ -17,7 +17,15 @@ it("keeps setup aligned with the wide page on each step", () => {
     const router = createMemoryRouter([{ path: "/", id: "setup", Component: Onboarding }], {
       hydrationData: {
         loaderData: {
-          setup: { step, personal: false, collections: [], included: [], selected: [], apps: [] },
+          setup: {
+            step,
+            workspace: "acme",
+            personal: false,
+            collections: [],
+            included: [],
+            selected: [],
+            apps: [],
+          },
         },
       },
     });
@@ -27,6 +35,8 @@ it("keeps setup aligned with the wide page on each step", () => {
       if (step === "uses") {
         expect(html).toContain("How you work");
         expect(html).toContain("Add tool");
+        expect(html).toContain("Agents chats");
+        expect(html).toContain("If your agent hasn’t replied");
         expect(html).not.toContain("Paste");
       }
       if (step === "agent") {

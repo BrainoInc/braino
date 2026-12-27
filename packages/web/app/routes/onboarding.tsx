@@ -23,7 +23,7 @@ import {
 } from "react-router";
 import { WhereTheyRun } from "~/components/agent-runs";
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
-import { SetupActions } from "~/components/setup-actions";
+import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
@@ -67,7 +67,8 @@ export async function loader({ request }: { request: Request }) {
     };
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
-  if (p.step === "uses" || p.step === "communication") return { ...p, step: "uses" as const };
+  if (p.step === "uses" || p.step === "communication")
+    return { ...p, step: "uses" as const, workspace: owner.workspace.handle };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -265,7 +266,9 @@ export default function Onboarding() {
           <SetupActions step="audience" />
         </Form>
       ) : null}
-      {p.step === "uses" ? <ToolReview tools={p.tools} answer={p.answer} busy={busy} /> : null}
+      {p.step === "uses" ? (
+        <ToolReview workspace={p.workspace} tools={p.tools} answer={p.answer} busy={busy} />
+      ) : null}
       {p.step === "collections" ? (
         <>
           {p.tools?.length || p.answer ? (
@@ -393,10 +396,11 @@ export default function Onboarding() {
 // Continue can precede the agent's reply. The first edit gives control to
 // the owner, even when an outstanding revalidation finishes a moment later.
 function ToolReview({
+  workspace,
   tools,
   answer,
   busy,
-}: { tools?: SetupTool[]; answer?: string; busy: boolean }) {
+}: { workspace: string; tools?: SetupTool[]; answer?: string; busy: boolean }) {
   const t = useT();
   const [edited, setEdited] = useState<{ rows: (SetupTool & { id: string })[]; notes: string }>();
   const { revalidate, state } = useRevalidator();
@@ -416,13 +420,10 @@ function ToolReview({
     <Form method="post" className="space-y-5">
       <p className="text-sm" aria-live="polite">
         {pending
-          ? t(
-              "Your agent’s list will appear here once you approve it in chat. You can also add tools now.",
-            )
-          : t(
-              "Check the tools and how you use them. Braino uses your edits to suggest collections.",
-            )}
+          ? t("Your agent’s list will appear here, or you can add tools yourself.")
+          : t("Edits here only affect your collection recommendations.")}
       </p>
+      {pending ? <ToolListPrompt workspace={workspace} /> : null}
       <Card className="space-y-4 p-5">
         {rows.map((row, i) => (
           <div key={row.id} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
