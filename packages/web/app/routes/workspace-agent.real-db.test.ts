@@ -71,7 +71,7 @@ describe("Connect your agents", () => {
     expect(response.headers.get("location")).toBe("/workspaces/acme/agent?run=personal");
   });
 
-  it("gives a personal assistant one setup message with a one-time request for the owner's draft", async () => {
+  it("keeps the personal setup prompt out of the owner’s connection screen", async () => {
     await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [ownerId]);
     const assistant = () =>
       loader({
@@ -84,13 +84,12 @@ describe("Connect your agents", () => {
     );
     const page = await assistant();
     expect(page.settingUp).toBe(true);
-    expect(page.setup).toContain("standing rules");
-    expect(page.setup).toContain("wait for their explicit approval");
-    expect(page.setup).toContain('braino_propose_setup with workspace "acme"');
+    expect(page.setup).toBe("");
+    expect(page.connection).toBe("waiting");
   });
 
   it.each(["local", "cloud", "personal"])(
-    "asks for the same tool details with %s agents",
+    "does not require copying a setup message for %s agents",
     async (run) => {
       await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
         ownerId,
@@ -102,10 +101,10 @@ describe("Connect your agents", () => {
         request: request(`/workspaces/acme/agent?run=${run}`),
         params: { workspaceHandle: "acme" },
       });
-      const prompt = run === "personal" ? page.setup : page.summary;
-      expect(prompt).toContain("what they do with each");
-      expect(prompt).toContain("wait for their explicit approval");
-      expect(prompt).toContain("braino_propose_setup");
+      expect(page.setup).toBe("");
+      expect(page.agentSetup).toBeNull();
+      expect(page.summary).toBeNull();
+      expect(page.connection).toBe("waiting");
     },
   );
 

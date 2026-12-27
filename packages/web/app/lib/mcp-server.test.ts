@@ -38,8 +38,11 @@ describe("stateless MCP protocol", () => {
       description: expect.stringContaining("Send only the exact text they approve"),
       inputSchema: {
         properties: {
-          summary: {
-            maxLength: 500,
+          summary: { maxLength: 500 },
+          tools: {
+            type: "array",
+            maxItems: 20,
+            items: { required: ["name", "use"] },
             description: expect.stringContaining("what they do with each"),
           },
         },

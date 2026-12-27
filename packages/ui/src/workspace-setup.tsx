@@ -8,11 +8,10 @@ import {
   byUseCase,
 } from "./collection-catalog.js";
 /**
- * Every owner chooses how to set up, then answers who Braino is for. A team is
- * also asked how it communicates and whom to invite.
+ * Connection and tool review precede collections and apps. Teams can also invite people.
  */
 export function setupSteps(personal: boolean): number {
-  return personal ? 5 : 7;
+  return personal ? 4 : 5;
 }
 
 export function SetupStep({ step, personal }: { step: number; personal: boolean | null }) {

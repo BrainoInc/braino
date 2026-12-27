@@ -16,6 +16,7 @@ const owner = (step: Member["step"]): Member => ({
   reader: false,
   step,
   agent: null,
+  connection: undefined,
   workspaceHandle: "acme",
 });
 const blocked = (member: Member, path: string) => {

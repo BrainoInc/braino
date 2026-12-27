@@ -155,8 +155,8 @@ describe("shared setup", () => {
   );
 
   it("shares personal and team progress and multiple addresses", () => {
-    expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 5");
-    expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 7");
+    expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 4");
+    expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 5");
     expect(renderToStaticMarkup(<InviteAddresses />).match(/type="email"/g)).toHaveLength(3);
   });
   it("offers common tools without a catalog, connections or preselected answers", async () => {
