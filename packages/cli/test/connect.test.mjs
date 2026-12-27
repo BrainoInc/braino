@@ -235,6 +235,7 @@ describe("braino connect", () => {
     );
     // Codex reads a project's settings only once the project is trusted.
     expect(lines.join("\n")).toContain("trust this project in Codex, then Braino's hooks");
+    expect(lines.join("\n")).toContain("Start a new chat in this project");
   });
 
   it("says what is set up already, and asks for a commit only when something changed", async () => {
@@ -245,6 +246,7 @@ describe("braino connect", () => {
     expect(lines.join("\n")).not.toContain("Braino added");
     expect(lines.join("\n")).not.toContain("Commit");
     expect(lines.join("\n")).toContain("Nothing to change");
+    expect(lines.join("\n")).toContain("Start a new chat in this project");
   });
 
   it("asks for no commit in a folder that isn't a git checkout", async () => {

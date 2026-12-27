@@ -1,7 +1,12 @@
 // Exercise first run against Postgres, with only the remote catalog, mail and models offline.
 import type { PoolClient } from "@braino/db";
 import { installTestDatabaseClient } from "@braino/db/test-support";
-import { createMcpToken, initializeSingleWorkspace, isPersonalWorkspace } from "@braino/host";
+import {
+  COMPUTER_LABEL_PREFIX,
+  createMcpToken,
+  initializeSingleWorkspace,
+  isPersonalWorkspace,
+} from "@braino/host";
 import type { PGlite } from "@electric-sql/pglite";
 import { RouterContextProvider, createStaticHandler } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -241,6 +246,31 @@ describe("collection onboarding", () => {
     await post("apps");
     expect(await personalWorkspace()).toBe(true);
   });
+  it("lets a linked computer continue and the agent sign in while the owner waits for tools", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    await createMcpToken(db as unknown as PoolClient, {
+      userId: ownerId,
+      workspaceId: await workspaceId(),
+      label: `${COMPUTER_LABEL_PREFIX}Laptop`,
+    });
+    await db.query("UPDATE oauth_access_tokens SET revoked=true");
+    await post("continue");
+    expect(location(await visit().catch((e) => e))).toBe("/workspaces/acme/agent?run=local");
+    await db.query("UPDATE oauth_access_tokens SET revoked=false");
+    await post("continue");
+    expect(await visit()).toMatchObject({ step: "uses", connection: "computer" });
+    for (const path of ["/oauth/authorize", "/device"])
+      expect(location(await navigate(path))).toBeNull();
+    expect(location(await navigate("/admin"))).toBe("/onboarding");
+    expect(await chatLogs()).toEqual([]);
+    const tools = [{ name: "GitHub", use: "Review changes" }];
+    expect((await propose("Review changes", "acme", ownerId, tools)).isError).toBeUndefined();
+    expect(await visit()).toMatchObject({ step: "uses", tools });
+    expect(await chatLogs()).toHaveLength(1);
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
   it("accepts an OAuth connection before the first agent reply but does not treat making a key as connecting", async () => {
     await post("agent", { run: "local" });
     await post("audience", { audience: "personal" });

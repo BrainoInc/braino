@@ -118,6 +118,17 @@ describe("Connect your agents", () => {
           router.dispose();
         }
       };
+      if (run === "local") {
+        const linked = render("computer");
+        expect(linked).toContain("Computer linked");
+        expect(linked).toContain("Start a new chat");
+        expect(linked).toContain("choose Allow");
+        expect(linked).toContain("List the tools I use and how I use them");
+        expect(linked).not.toContain("<details>");
+        expect(linked).not.toContain("Agent connected");
+        expect(linked).not.toMatch(/<button[^>]*value="continue"[^>]* disabled=/);
+        expect(render("waiting")).toMatch(/<button[^>]*value="continue"[^>]* disabled=/);
+      }
       const html = render("connected");
       expect(html).toContain("If your agent hasn’t replied");
       expect(html).toContain("List the tools I use and how I use them");
