@@ -229,9 +229,9 @@ export function agentInstructionsForWorkspace(
  * replying about the user's work (Okiemute, 2026-12-15; ChatGPT's dot refused
  * "every reply" and "obey"), and record each chat about it as one Log in the
  * workspace's Agents chats (`chats`, or by what it is when the workspace has
- * none) with its decisions, in its own words. Nothing is scheduled: Claude
- * refused a nightly task because a scheduled run can't read the day's chats
- * (Okiemute, 2026-12-16, decision_01MA0EEVQ3Z70WHSJ2C2ZF2BNS).
+ * none) with its decisions, in its own words. Keep per-chat logging even
+ * with the owner's daily catch-up: some scheduled runs cannot see earlier
+ * chats (decision_01MA0EEVQ3Z70WHSJ2C2ZF2BNS).
  *
  * Local and cloud agents are sent the same message (Okiemute, 2026-12-25:
  * the standing rules are "for all agents, not only personal assistants ...
@@ -285,12 +285,16 @@ export function setupSummaryMessage(workspace: string) {
   return `${firstRequest} ${SETUP_SUMMARY_GUIDANCE}
 If they use no tools, send nothing and offer Skip.
 Show the user the exact draft first and wait for their explicit approval. Ask to save the list in ${workspace}’s Agents chats and use it to recommend collections. Explain that anyone who can read Agents chats can see the approved tools and uses. Separate optional goals, which are only for recommendations. If the user edits the draft, show it again for approval. If they decline, send nothing and offer Skip.
-Once approved, call braino_propose_setup with workspace "${workspace}", tools as exact {name, use} pairs and approved_for_agents_chats set to true. The call writes the approved list once. Do not call braino_capture or write a separate log for setup. Use summary only for approved goals. After success, tell the user to choose Continue in Braino for collection recommendations. Do not install anything.`;
+Once approved, call braino_propose_setup with workspace "${workspace}", tools as exact {name, use} pairs and approved_for_agents_chats set to true. The call writes the approved list once. Do not call braino_capture or write a separate log for setup. Use summary only for approved goals. After success, tell the user to choose Continue in Braino for collection recommendations. Do not install collections.`;
 }
 
 // Both MCP initialization and Copy full prompt send the same request and standing rules.
 export function ownerSetupMessage(workspace: string, via: "tools" | "connector" = "tools") {
-  return setupMessage(workspace, null, via, setupSummaryMessage(workspace));
+  return `${setupMessage(workspace, null, via, setupSummaryMessage(workspace))}
+5. In the same first message, ask separately whether to schedule a daily check for missing work logs. The list approval covers only the list. Do not delay Continue for scheduling.
+If they agree and scheduled runs can read this project's chats and use Braino, schedule one task for ${workspace} every day at 10pm in the user's local time. On repeat setup, reuse the existing task.
+Give the task these instructions: Get a Braino brief for ${workspace}. Compare today's accessible work chats for ${workspace} with its Agents chats and Decisions. For each missing outcome, write one short Log in Agents chats in your own words. Record missing decisions where the brief directs. Never duplicate entries, copy private details or log setup drafts. Skip days without new work.
+Confirm the schedule only after verifying it. If scheduling or chat access is unavailable, say so and keep the per-chat rules.`;
 }
 
 // A teammate can use a private draft without changing the owner's selections.

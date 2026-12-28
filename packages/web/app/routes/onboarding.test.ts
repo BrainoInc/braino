@@ -2,7 +2,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { expect, it } from "vitest";
-import Onboarding from "./onboarding";
+import Onboarding, { headers as onboardingHeaders } from "./onboarding";
+import { headers as agentHeaders } from "./workspace-agent";
+
+it.each([
+  ["onboarding", onboardingHeaders],
+  ["agent", agentHeaders],
+] as const)("never serves an earlier %s screen from the HTTP cache", (_, headers) => {
+  const parentHeaders = new Headers({ "X-Frame-Options": "DENY" });
+  const result = headers({ parentHeaders });
+  expect(result.get("Cache-Control")).toBe("private, no-store");
+  expect(result.get("X-Frame-Options")).toBe("DENY");
+});
 
 it("keeps setup aligned with the wide page on each step", () => {
   for (const step of ["agent", "audience", "communication", "collections", "apps", "invite"]) {
