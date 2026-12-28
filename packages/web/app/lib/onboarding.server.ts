@@ -138,11 +138,21 @@ export function requireSetup(
     if (path === "/onboarding") return;
     if (member.step === "collections" && /^\/collections\/add\/[^/]+$/.test(path)) return;
     if (member.step === "invite" && path === "/admin/defaults/email") return;
+    // The apps step sends each app that needs credentials to its own page.
+    if (member.step === "apps" && connectAppPage(path)) return;
     if (member.step !== "apps" || !githubSetup(path)) throw redirect("/onboarding");
   } else if (member.agent) {
-    if (member.owner && (path === "/collections/connect" || githubSetup(path))) return;
+    if (
+      member.owner &&
+      (path === "/collections/connect" || connectAppPage(path) || githubSetup(path))
+    )
+      return;
     throw redirect("/");
   }
+}
+
+function connectAppPage(path: string) {
+  return /^\/collections\/connect\/[^/]+$/.test(path);
 }
 
 function githubSetup(path: string) {
