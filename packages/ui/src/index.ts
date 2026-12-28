@@ -11,6 +11,7 @@ export * from "./plugin-manager.js";
 export * from "./plugin-marketplace.js";
 export * from "./times-edition.js";
 export * from "./agent-setup.js";
+export * from "./app-connection-page.js";
 export * from "./app-connections.js";
 export * from "./credential-help.js";
 export * from "./oauth-fields.js";

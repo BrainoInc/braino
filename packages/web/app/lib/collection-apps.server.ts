@@ -1,6 +1,11 @@
 import { connectorPlugin } from "@braino/connector-plugins";
 import { withClient } from "@braino/db";
-import { connectConnector, syncConnectorConnection } from "@braino/host";
+import {
+  connectConnector,
+  getSingleWorkspaceState,
+  getWorkspaceRole,
+  syncConnectorConnection,
+} from "@braino/host";
 import {
   collectionAppNeeds,
   collectionCatalog,
@@ -9,6 +14,7 @@ import {
 import { msg } from "@braino/shared/i18n";
 import { type AppWay, GITHUB_COLLECTIONS, type SetupApp } from "@braino/ui";
 import { data, redirect } from "react-router";
+import { getCurrentUser } from "./current-user.server";
 import { beginOAuth } from "./integration-oauth.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 
@@ -18,6 +24,21 @@ const native = [
   { template: "slack", provider: "slack", label: msg("Slack bot token") },
   { template: "google-drive", provider: "google_drive", label: msg("Google service-account JSON") },
 ] as const;
+
+/** The workspace owner behind a request to connect its apps; anyone else is turned away. */
+export async function collectionAppsOwner(request: Request) {
+  const user = await getCurrentUser(request);
+  if (!user?.hasSecondFactor || !user.hasName) throw redirect("/");
+  return withClient(async (client) => {
+    const state = await getSingleWorkspaceState(client);
+    if (
+      !state.initialized ||
+      (await getWorkspaceRole(client, state.workspace.id, user.id)) !== "owner"
+    )
+      throw new Response("Owner access required", { status: 403 });
+    return { workspaceId: state.workspace.id, userId: user.id };
+  });
+}
 
 export async function loadCollectionApps(workspaceId: string): Promise<SetupApp[]> {
   const { releases } = await collectionCatalog();
