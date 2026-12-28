@@ -16,6 +16,7 @@ it("previews two sentences but copies the complete agent request and standing ru
         createElement(ToolListPrompt, { workspace: "acme", personal: false, run: "local" }),
       ),
     );
+    expect(container.textContent).toContain("anyone with access to Agents chats");
     expect(container.textContent).toContain("preferences and recent tasks…");
     expect(container.textContent).not.toContain("standing rules");
     const button = container.querySelector("button");
