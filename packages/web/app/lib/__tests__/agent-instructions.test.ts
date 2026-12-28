@@ -48,6 +48,8 @@ it("asks for explicit approval of the exact setup text without a paste step", ()
   expect(message).toContain("approved_for_agents_chats");
   expect(message).toContain("recommend collections");
   expect(message).toContain("Do not call braino_capture");
+  expect(message).toContain("If they use no tools, send nothing and offer Skip");
+  expect(message).not.toContain("send an empty array");
   expect(message).not.toContain("paste");
   expect(message).toContain("first message");
   expect(message).toContain("tools");

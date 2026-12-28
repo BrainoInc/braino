@@ -7,21 +7,6 @@ import {
   UseCaseSection,
   byUseCase,
 } from "./collection-catalog.js";
-/**
- * Connection and tool review precede collections and apps. Teams can also invite people.
- */
-export function setupSteps(personal: boolean): number {
-  return personal ? 4 : 5;
-}
-
-export function SetupStep({ step, personal }: { step: number; personal: boolean | null }) {
-  const t = useT();
-  return (
-    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-      {t("Step {step} of {steps}", { step, steps: setupSteps(personal ?? false) })}
-    </p>
-  );
-}
 
 export function WorkspaceAudience({
   name,

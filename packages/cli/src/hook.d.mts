@@ -1,6 +1,7 @@
 // Types for the Braino hook script, which stays plain JavaScript so a project
 // runs it with node alone. The test imports its pure parts.
 export const INSTRUCTIONS_PATH: string;
+export function allowSlowConnections(): void;
 
 export interface HookConfig {
   root: string;

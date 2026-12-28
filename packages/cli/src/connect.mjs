@@ -64,7 +64,15 @@ export async function main(argv, deps = {}) {
     await connect({ workspace, host, ...(browser ? {} : { open: () => {} }), ...deps, say });
     return 0;
   } catch (error) {
-    say(`\n${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof TypeError && error.message === "fetch failed") {
+      const code = error.cause?.code;
+      const target = new URL(host).hostname || "Braino";
+      say(
+        `\nCould not reach ${target}${code ? ` (${code})` : ""}. Check your connection and try again.`,
+      );
+    } else {
+      say(`\n${error instanceof Error ? error.message : String(error)}`);
+    }
     return 1;
   }
 }
@@ -302,14 +310,14 @@ export async function connect({
       say(indented(skipped.add));
     }
   }
-  if (!changed) {
-    say("Nothing to change: Braino was set up here already.");
-    return { scope, root, agents: results };
-  }
-  say("The first time each agent uses Braino, it opens your browser: choose Allow.");
-  if (scope === "project" && git) {
+  if (!changed) say("Nothing to change: Braino was set up here already.");
+  if (changed && scope === "project" && git) {
     say("Commit .braino and the agents' settings so your team's agents have Braino here too.");
   }
+  const where = scope === "project" ? "in this project" : "in your agent";
+  say(
+    `Start a new chat ${where}. If you're setting up your workspace, send the message shown in Braino. Choose Allow if prompted.`,
+  );
   return { scope, root, agents: results };
 }
 

@@ -272,15 +272,27 @@ export const SETUP_SUMMARY_LIMIT = 500;
 
 // Keep the request neutral across professions. Example apps can bias the agent
 // toward tools the person has never used.
-export const SETUP_SUMMARY_GUIDANCE = `Use what you already know about the user from their conversations, preferences and recent tasks. Name the tools they actually use and explain what they do with each. Connect recurring tasks to outcomes and what they want to remember. Never guess based on a job title or a connected app. If a tool or its use is unknown, or there is too little context, ask one focused question before drafting. If they use no tools, describe the work itself.
+const firstRequest =
+  "In your first message to the user, list the tools they use and how they use each one.";
+const context =
+  "Use what you already know about the user from their conversations, preferences and recent tasks";
+export const SETUP_PROMPT_PREVIEW = `${firstRequest} ${context}…`;
+
+export const SETUP_SUMMARY_GUIDANCE = `${context}. Name the tools they actually use and explain what they do with each. Connect recurring tasks to outcomes and what they want to remember. Never guess based on a job title or a connected app. If a tool or its use is unknown, or there is too little context, ask one focused question before drafting.
 Use the user’s language throughout, including questions and approval. Keep any additional goals or work description within ${SETUP_SUMMARY_LIMIT} characters. Leave out people’s names, secrets, private details and excerpts. Never put the draft in a brief or log.`;
 
 export function setupSummaryMessage(workspace: string) {
-  return `In your first message to the user, list the tools they use and how they use each one. ${SETUP_SUMMARY_GUIDANCE}
+  return `${firstRequest} ${SETUP_SUMMARY_GUIDANCE}
+If they use no tools, send nothing and offer Skip.
 Show the user the exact draft first and wait for their explicit approval. Ask to save the list in ${workspace}’s Agents chats and use it to recommend collections. Explain that anyone who can read Agents chats can see the approved tools and uses. Separate optional goals, which are only for recommendations. If the user edits the draft, show it again for approval. If they decline, send nothing and offer Skip.
-Once approved, call braino_propose_setup with workspace "${workspace}", tools as exact {name, use} pairs and approved_for_agents_chats set to true. The call writes the approved list once. Do not call braino_capture or write a separate log for setup. Use summary only for approved goals or work without tools. If there are no tools, send an empty array with the approved summary and no log will be written. After success, tell the user to choose Continue in Braino for collection recommendations. Do not install anything.`;
+Once approved, call braino_propose_setup with workspace "${workspace}", tools as exact {name, use} pairs and approved_for_agents_chats set to true. The call writes the approved list once. Do not call braino_capture or write a separate log for setup. Use summary only for approved goals. After success, tell the user to choose Continue in Braino for collection recommendations. Do not install anything.`;
+}
+
+// Both MCP initialization and Copy full prompt send the same request and standing rules.
+export function ownerSetupMessage(workspace: string, via: "tools" | "connector" = "tools") {
+  return setupMessage(workspace, null, via, setupSummaryMessage(workspace));
 }
 
 // A teammate can use a private draft without changing the owner's selections.
 export const PRIVATE_SUMMARY_MESSAGE = `For this setup only, summarize how the user works. ${SETUP_SUMMARY_GUIDANCE}
-Keep the summary in this chat for the user to review. Do not send it to Braino or change any collections.`;
+If they use no tools, describe the work itself. Keep the summary in this chat for the user to review. Do not send it to Braino or change any collections.`;

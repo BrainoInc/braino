@@ -6,11 +6,10 @@ import {
   CollectionChoices,
   InviteAddresses,
   PageMain,
-  SetupStep,
   WorkspaceAudience,
 } from "@braino/ui";
 import { ArrowRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Form,
   Link,
@@ -19,22 +18,14 @@ import {
   useActionData,
   useLoaderData,
   useNavigation,
-  useRevalidator,
 } from "react-router";
 import { WhereTheyRun } from "~/components/agent-runs";
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
-import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
+import { SetupActions } from "~/components/setup-actions";
 import { RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
-import {
-  advance,
-  afterApps,
-  choices,
-  continueSetup,
-  setupOwner,
-  suggestions,
-} from "~/lib/onboarding.server";
+import { advance, afterApps, choices, setupOwner, suggestions } from "~/lib/onboarding.server";
 import {
   MAX_FORM_BODY_BYTES,
   RequestBodyError,
@@ -67,8 +58,7 @@ export async function loader({ request }: { request: Request }) {
     };
   if (p.step === "invite")
     return { ...p, canEmail: await canSendEmail(), managed: providersManaged() };
-  if (p.step === "uses" || p.step === "communication")
-    return { ...p, step: "uses" as const, workspace: owner.workspace.handle };
+  if (p.step === "uses" || p.step === "communication") return { ...p, step: "uses" as const };
   if (p.step !== "collections") return p;
   const catalog = await choices(owner);
   return {
@@ -109,8 +99,10 @@ export async function action({ request }: { request: Request }) {
       selected: [],
     });
   }
-  if (p.step === "connect")
-    return intent === "continue" ? continueSetup(owner) : redirect("/onboarding");
+  if (p.step === "connect") {
+    if (intent !== "continue" || !p.tools?.length) return redirect("/onboarding");
+    return advance(owner, { step: "uses", personal: p.personal, tools: p.tools, answer: p.answer });
+  }
   if (intent === "connect" && p.step === "apps")
     return connectApp(
       { workspaceId: owner.workspace.id, userId: owner.user.id },
@@ -214,7 +206,6 @@ export async function action({ request }: { request: Request }) {
 
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
-const order = ["agent", "uses", "collections", "apps", "invite"];
 export default function Onboarding() {
   const t = useT();
   const p = useLoaderData<typeof loader>();
@@ -236,14 +227,9 @@ export default function Onboarding() {
       <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
     </button>
   );
-  const chosen = p.step === "audience" ? personal : p.personal;
-  const active = Math.max(0, order.indexOf(p.step));
   return (
     <PageMain key={p.step} className="space-y-6 py-8 sm:py-12">
-      <header className="space-y-4">
-        <SetupStep step={active + 1} personal={chosen} />
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-      </header>
+      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
       {result && "error" in result ? (
         <p className="text-sm text-destructive" role="alert">
           {result.error}
@@ -266,9 +252,7 @@ export default function Onboarding() {
           <SetupActions step="audience" />
         </Form>
       ) : null}
-      {p.step === "uses" ? (
-        <ToolReview workspace={p.workspace} tools={p.tools} answer={p.answer} busy={busy} />
-      ) : null}
+      {p.step === "uses" ? <ToolReview {...p} /> : null}
       {p.step === "collections" ? (
         <>
           {p.tools?.length || p.answer ? (
@@ -393,37 +377,20 @@ export default function Onboarding() {
   );
 }
 
-// Continue can precede the agent's reply. The first edit gives control to
-// the owner, even when an outstanding revalidation finishes a moment later.
 function ToolReview({
-  workspace,
   tools,
   answer,
-  busy,
-}: { workspace: string; tools?: SetupTool[]; answer?: string; busy: boolean }) {
+}: Extract<Awaited<ReturnType<typeof loader>>, { step: "uses" }>) {
   const t = useT();
-  const [edited, setEdited] = useState<{ rows: (SetupTool & { id: string })[]; notes: string }>();
-  const { revalidate, state } = useRevalidator();
-  const pending = !tools && answer === undefined && !edited;
-  useEffect(() => {
-    if (!pending || state !== "idle" || busy) return;
-    const id = setTimeout(() => revalidate(), 2500);
-    return () => clearTimeout(id);
-  }, [pending, state, busy, revalidate]);
-  const rows = edited?.rows ?? tools?.map((tool) => ({ ...tool, id: tool.name })) ?? [];
-  const notes = edited?.notes ?? answer ?? "";
+  const [rows, setRows] = useState(() => (tools ?? []).map((tool) => ({ ...tool, id: tool.name })));
+  const [notes, setNotes] = useState(answer ?? "");
   const edit = (index: number, change: Partial<SetupTool>) =>
-    setEdited({ notes, rows: rows.map((r, i) => (index === i ? { ...r, ...change } : r)) });
+    setRows(rows.map((r, i) => (index === i ? { ...r, ...change } : r)));
   const field =
     "block w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-primary";
   return (
     <Form method="post" className="space-y-5">
-      <p className="text-sm" aria-live="polite">
-        {pending
-          ? t("Your agent’s list will appear here, or you can add tools yourself.")
-          : t("Edits here only affect your collection recommendations.")}
-      </p>
-      {pending ? <ToolListPrompt workspace={workspace} /> : null}
+      <p className="text-sm">{t("Edits here only affect your collection recommendations.")}</p>
       <Card className="space-y-4 p-5">
         {rows.map((row, i) => (
           <div key={row.id} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
@@ -452,7 +419,7 @@ function ToolReview({
             <button
               type="button"
               className="min-h-10 text-sm text-primary"
-              onClick={() => setEdited({ notes, rows: rows.filter((_, j) => j !== i) })}
+              onClick={() => setRows(rows.filter((_, j) => j !== i))}
             >
               {t("Remove")}
             </button>
@@ -462,9 +429,7 @@ function ToolReview({
           type="button"
           disabled={rows.length >= MAX_TOOLS}
           className="text-sm font-semibold text-primary"
-          onClick={() =>
-            setEdited({ notes, rows: [...rows, { id: crypto.randomUUID(), name: "", use: "" }] })
-          }
+          onClick={() => setRows([...rows, { id: crypto.randomUUID(), name: "", use: "" }])}
         >
           {t("Add tool")}
         </button>
@@ -476,7 +441,7 @@ function ToolReview({
             name="answer"
             maxLength={2000}
             value={notes}
-            onChange={(e) => setEdited({ rows, notes: e.target.value })}
+            onChange={(e) => setNotes(e.target.value)}
           />
         </label>
       </Card>

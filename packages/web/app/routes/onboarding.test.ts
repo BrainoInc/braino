@@ -35,8 +35,8 @@ it("keeps setup aligned with the wide page on each step", () => {
       if (step === "uses") {
         expect(html).toContain("How you work");
         expect(html).toContain("Add tool");
-        expect(html).toContain("Agents chats");
-        expect(html).toContain("If your agent hasn’t replied");
+        expect(html).not.toContain("Copy full prompt");
+        expect(html).not.toContain("If your agent hasn’t replied");
         expect(html).not.toContain("Paste");
       }
       if (step === "agent") {

@@ -107,6 +107,14 @@ async function rpc(bearer: string, method: string, params: unknown, agent?: stri
 
 describe("braino connect against Open Braino", () => {
   it("signs in through the browser and sets up every agent in a team's project", async () => {
+    await db.exec(`INSERT INTO authenticator_apps(user_id,secret) SELECT id,'test' FROM users;
+      UPDATE users SET data='{"collectionSetup":{"step":"connect","run":"local","personal":false}}'`);
+    const onboarding = () =>
+      connectYourAgents({
+        request: new Request(`${HOST}/workspaces/acme/agent?run=local`, { headers: { cookie } }),
+        params: { workspaceHandle: "acme" },
+      });
+    expect((await onboarding()).connection).toBe("waiting");
     const home = dir();
     const project = dir();
     let approved: Promise<void> = Promise.resolve();
@@ -137,6 +145,9 @@ describe("braino connect against Open Braino", () => {
     });
     expect(said.join("\n")).toContain("for acme, for every agent");
 
+    // Only the command has run. No agent has made a request yet.
+    expect((await onboarding()).connection).toBe("computer");
+
     // The hook's token is the computer's, out of the project, and reads the workspace.
     const tokens = JSON.parse(readFileSync(join(home, ".braino", "hook-tokens.json"), "utf8"));
     expect(tokens.acme).toMatch(/^braino_at_/);
@@ -163,10 +174,8 @@ describe("braino connect against Open Braino", () => {
       "SELECT token_name FROM oauth_access_tokens WHERE NOT revoked",
     );
     expect(named.rows).toEqual([{ token_name: expect.stringMatching(/^braino connect · .+/) }]);
-    const page = await connectYourAgents({
-      request: new Request(`${HOST}/workspaces/acme/agent?run=local`, { headers: { cookie } }),
-      params: { workspaceHandle: "acme" },
-    });
+    const page = await onboarding();
+    expect(page.connection).toBe("connected");
     expect(page.computers).toEqual([expect.objectContaining({ lastUsedAt: expect.any(String) })]);
   });
 
