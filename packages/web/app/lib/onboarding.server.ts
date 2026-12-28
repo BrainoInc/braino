@@ -397,6 +397,12 @@ async function recommend(
   return { ids: match(answer, releases), development: undefined };
 }
 
+export function afterAgent(owner: Owner, profile: Profile) {
+  if (profile.personal) return showCollections(owner, profile);
+  const { tools, answer } = profile;
+  return advance(owner, { step: "communication", personal: false, tools, answer });
+}
+
 export function suggestedChannels(profile: Profile) {
   return (
     profile.communication ??
