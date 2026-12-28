@@ -100,6 +100,7 @@ export async function signedIn(
     passwordGiven = false,
     recoveryCodes = null,
     central = false,
+    offerPasskey = false,
   }: {
     rememberDevice?: boolean;
     passwordGiven?: boolean;
@@ -107,11 +108,16 @@ export async function signedIn(
     /** The central accounts service vouched for this sign-in, second factor
      *  included ("Log in with Braino"). */
     central?: boolean;
+    offerPasskey?: boolean;
   } = {},
 ): Promise<Response> {
   const account = await accountById(userId);
   if (!account) throw new Error(`No account ${userId} to sign in.`);
-  const identity = { userId, stamp: account.stamp, ...(central ? { via: "braino" as const } : {}) };
+  const identity = {
+    userId,
+    stamp: account.stamp,
+    ...(central ? { via: "braino" as const, offerPasskey } : {}),
+  };
   const headers = new Headers();
   headers.append("Set-Cookie", createPassCookie("session", identity));
   if (rememberDevice) headers.append("Set-Cookie", createPassCookie("device", identity));

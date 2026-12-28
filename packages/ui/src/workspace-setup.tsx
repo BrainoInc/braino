@@ -285,13 +285,8 @@ export function CollectionChoices({
         </div>
       ) : null}
       <ul className="space-y-3">{[...suggested, ...more].map(section)}</ul>
-      <footer className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card py-3">
-        {submit(
-          t("{count, plural, =0 {Continue} one {Add # collection} other {Add # collections}}", {
-            count: chosen.length,
-          }),
-        )}
-        <span className="text-[11px] text-muted-foreground">
+      <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-border bg-card py-3">
+        <span className="me-auto empty:hidden text-[11px] text-muted-foreground">
           {apps > 0
             ? t(
                 "{count, plural, one {You'll connect # app next.} other {You'll connect # apps next.}}",
@@ -301,6 +296,11 @@ export function CollectionChoices({
               )
             : null}
         </span>
+        {submit(
+          t("{count, plural, =0 {Continue} one {Add # collection} other {Add # collections}}", {
+            count: chosen.length,
+          }),
+        )}
       </footer>
     </>
   );

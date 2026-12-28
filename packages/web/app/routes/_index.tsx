@@ -15,8 +15,9 @@ import { NarrowPageMain, PageMain } from "@braino/ui";
 import { useEffect, useRef, useState } from "react";
 import { Form, Link, redirect, useActionData, useLoaderData } from "react-router";
 import { Orbit } from "~/components/orbit";
+import { PasskeyOffer } from "~/components/passkey-offer";
 import { SetupComplete, WaitForAgent } from "~/components/wait-for-agent";
-import { centralSignIn } from "~/lib/central-sign-in.server";
+import { centralSignIn, registrationIssuer } from "~/lib/central-sign-in.server";
 import { applyManagedModels, managedModels } from "~/lib/configured-models.server";
 import { getCurrentUser } from "~/lib/current-user.server";
 import { MARKETPLACE_URL } from "~/lib/marketplace";
@@ -32,7 +33,7 @@ import {
 } from "~/lib/request-body.server";
 import { safeReturnPath } from "~/lib/safe-return-path";
 import { accountById, afterPassword, signedIn } from "~/lib/second-factor.server";
-import { clearSessionCookie } from "~/lib/session.server";
+import { clearSessionCookie, readPass } from "~/lib/session.server";
 import { type SetupLink, readSetupLink, setupAudience } from "~/lib/setup-link";
 import { setupTokenError } from "~/lib/setup-token.server";
 import { passwordAttemptBuckets } from "~/lib/sign-in.server";
@@ -61,6 +62,7 @@ type LoaderData =
   | { screen: "signin"; workspaceName: string; next: string; central: boolean }
   | {
       screen: "dashboard";
+      passkeyUrl?: string;
       workspace: WorkspaceView;
       user: { id: string; email: string; username: string; name: string };
       collections: DashboardCollection[];
@@ -126,6 +128,9 @@ export async function loader({ request }: { request: Request }): Promise<LoaderD
     ]);
     return {
       screen: "dashboard",
+      ...(readPass(request, "session")?.offerPasskey && providersManaged()
+        ? { passkeyUrl: `${registrationIssuer()}/secure-account?change=passkey` }
+        : {}),
       workspace,
       user,
       collections,
@@ -618,6 +623,7 @@ function WorkspaceHome({ data }: { data: Extract<LoaderData, { screen: "dashboar
         <p className="font-mono text-xs text-muted-foreground">{data.workspace.id}</p>
       </PageHeader>
 
+      {data.passkeyUrl && <PasskeyOffer userId={data.user.id} url={data.passkeyUrl} />}
       <section>
         <Orbit
           workspace={data.workspace}

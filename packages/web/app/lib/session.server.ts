@@ -36,6 +36,7 @@ interface PassPayload {
   exp: number;
   /** Set on a session the central accounts service vouched for. */
   via?: "braino";
+  offerPasskey?: boolean;
 }
 
 export interface SessionIdentity {
@@ -48,6 +49,7 @@ export interface SessionIdentity {
    * Sealed in the pass with the rest, so only this server can set it.
    */
   via?: "braino";
+  offerPasskey?: boolean;
 }
 
 function key(env: SessionEnvironment): string {
@@ -86,7 +88,9 @@ export function createPassCookie(
     exp: Math.floor(now.getTime() / 1000) + seconds,
     // Only a session says how it began: a remembered device or a password
     // step is this instance's own.
-    ...(kind === "session" && identity.via === "braino" ? { via: "braino" as const } : {}),
+    ...(kind === "session" && identity.via === "braino"
+      ? { via: "braino" as const, ...(identity.offerPasskey ? { offerPasskey: true } : {}) }
+      : {}),
   };
   const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
   return `${cookie}=${payload}.${signature(payload, env)}; ${cookieAttributes(env)}; Max-Age=${seconds}`;
@@ -131,7 +135,12 @@ export function readPass(
     return {
       userId: parsed.sub,
       stamp: parsed.stamp,
-      ...(kind === "session" && parsed.via === "braino" ? { via: "braino" as const } : {}),
+      ...(kind === "session" && parsed.via === "braino"
+        ? {
+            via: "braino" as const,
+            ...(parsed.offerPasskey === true ? { offerPasskey: true } : {}),
+          }
+        : {}),
     };
   } catch {
     return null;

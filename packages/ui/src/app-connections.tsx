@@ -158,9 +158,8 @@ export function AppConnections({
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        {next}
-        <span className="text-[11px] text-muted-foreground">
+      <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+        <span className="me-auto empty:hidden text-[11px] text-muted-foreground">
           {!apps.length
             ? null
             : left > 0
@@ -170,7 +169,8 @@ export function AppConnections({
                 )
               : t("Imports keep going after you leave.")}
         </span>
-      </div>
+        {next}
+      </footer>
     </>
   );
 }

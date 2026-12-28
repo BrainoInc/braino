@@ -130,3 +130,30 @@ it.each([
     }
   },
 );
+
+it("offers faster sign-in on the workspace without blocking access and remembers dismissal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { PasskeyOffer } = await import("../components/passkey-offer");
+  const container = document.createElement("div");
+  const page = createElement(PasskeyOffer, {
+    userId: "returning",
+    url: "https://accounts.braino.dev/secure-account?change=passkey",
+  });
+  container.innerHTML = renderToString(page);
+  let root!: Root;
+  await act(async () => {
+    root = hydrateRoot(container, page);
+  });
+  expect(container.textContent).toContain("Sign in faster next time");
+  expect(container.querySelector("a")?.getAttribute("href")).toBe(
+    "https://accounts.braino.dev/secure-account?change=passkey",
+  );
+  await act(async () => container.querySelector("button")?.click());
+  expect(container.textContent).toBe("");
+  act(() => root.unmount());
+  await act(async () => {
+    root = hydrateRoot(container, page);
+  });
+  expect(container.textContent).toBe("");
+  act(() => root.unmount());
+});
