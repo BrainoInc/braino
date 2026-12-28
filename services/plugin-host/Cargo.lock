@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "braino-plugin-host"
-version = "0.1.95"
+version = "0.1.96"
 dependencies = [
  "axum",
  "base64 0.22.1",

@@ -7,6 +7,7 @@ import {
   UseCaseSection,
   byUseCase,
 } from "./collection-catalog.js";
+import { LOGOS } from "./logos.js";
 
 export function WorkspaceAudience({
   name,
@@ -83,9 +84,20 @@ export const COMMUNICATION_TOOLS = [
 ] as const;
 export const OTHER_TOOLS_MAX_LENGTH = 200;
 
-export function CommunicationChoices() {
+const channelLogo = {
+  Slack: "channel-slack",
+  "Microsoft Teams": "channel-teams",
+  "Google Chat": "channel-chat",
+  WhatsApp: "channel-whatsapp",
+  Discord: "channel-discord",
+  "Google Meet": "channel-meet",
+  Zoom: "channel-zoom",
+  Fireflies: "fireflies-logo",
+};
+export function CommunicationChoices({ selected = [] }: { selected?: string[] }) {
   const t = useT();
-  const [other, setOther] = useState(false);
+  const custom = selected.filter((name) => !COMMUNICATION_TOOLS.some((tool) => tool === name));
+  const [other, setOther] = useState(custom.length > 0);
   const choice =
     "neu-button flex min-h-12 cursor-pointer items-center gap-3 rounded-md px-4 py-3 text-sm has-checked:bg-primary/10 has-checked:ring-1 has-checked:ring-primary";
   return (
@@ -98,11 +110,22 @@ export function CommunicationChoices() {
               type="checkbox"
               name="communication"
               value={tool}
+              defaultChecked={selected.includes(tool)}
               className="size-4 shrink-0 accent-primary"
             />
-            {tool === "Fireflies" ? (
-              <span aria-hidden="true" className="fireflies-logo size-5 shrink-0" />
-            ) : null}
+            {tool === "Email" ? (
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-6 shrink-0 fill-current">
+                <path d={LOGOS.mail.path} />
+              </svg>
+            ) : (
+              <span
+                aria-hidden="true"
+                className={classes(
+                  "size-6 shrink-0 bg-contain bg-center bg-no-repeat",
+                  channelLogo[tool],
+                )}
+              />
+            )}
             <span dir="auto">{tool === "Email" ? t("Email") : tool}</span>
           </label>
         ))}
@@ -119,10 +142,11 @@ export function CommunicationChoices() {
       </div>
       {other ? (
         <label className="block space-y-2 text-sm">
-          <span>{t("Other tools")}</span>
+          <span>{t("Other channels")}</span>
           <input
             type="text"
             name="other_tools"
+            defaultValue={custom.join(", ")}
             dir="auto"
             required
             maxLength={OTHER_TOOLS_MAX_LENGTH}
@@ -135,24 +159,6 @@ export function CommunicationChoices() {
   );
 }
 
-export function UseAnswer({ answer, maxLength }: { answer?: string | null; maxLength: number }) {
-  const t = useT();
-  return (
-    <label className="block">
-      <span className="sr-only">{t("What will you use Braino for?")}</span>
-      <textarea
-        name="answer"
-        rows={5}
-        required
-        maxLength={maxLength}
-        defaultValue={answer ?? ""}
-        // biome-ignore lint/a11y/noAutofocus: answering is the whole page
-        autoFocus
-        className="w-full rounded-md px-3 py-2 text-sm leading-relaxed text-foreground outline-none focus:border-primary"
-      />
-    </label>
-  );
-}
 export function InviteAddresses({ emails }: { emails?: string[] }) {
   const t = useT();
   const [rows, setRows] = useState(() =>

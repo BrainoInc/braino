@@ -3,8 +3,7 @@ export const MAX_TOOLS = 20;
 export const TOOL_NAME_LIMIT = 80;
 export const TOOL_USE_LIMIT = 240;
 
-// Both the agent and the review form submit the same list. Never turn
-// arbitrary tool input into collection ids or installation instructions.
+// Never turn agent input into collection ids or installation instructions.
 export function readTools(value: unknown): SetupTool[] | null {
   if (!Array.isArray(value) || value.length > MAX_TOOLS) return null;
   const tools: SetupTool[] = [];

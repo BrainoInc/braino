@@ -437,9 +437,9 @@ async function callTool(requested: string, rawArguments: unknown, principal: Mcp
     return toolResult({
       workspace,
       log_id: saved.logId,
-      review: "/onboarding",
+      onboarding: "/onboarding",
       message:
-        "The approved list is saved in Agents chats. Review it in Braino and choose Continue for collection recommendations.",
+        "The approved list is saved in Agents chats. Choose Continue in Braino for collection recommendations.",
     });
   }
   if (name === "braino_profile") {
