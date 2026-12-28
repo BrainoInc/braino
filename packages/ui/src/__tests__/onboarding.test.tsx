@@ -151,6 +151,15 @@ describe("shared setup", () => {
   it("offers multiple invitation addresses", () => {
     expect(renderToStaticMarkup(<InviteAddresses />).match(/type="email"/g)).toHaveLength(3);
   });
+  it("preselects only saved channels and restores other channel names", async () => {
+    const form = document.createElement("form");
+    const root = createRoot(form);
+    await act(async () => root.render(<CommunicationChoices selected={["Slack", "Signal"]} />));
+    const data = new FormData(form);
+    expect(data.getAll("communication")).toEqual(["Slack"]);
+    expect(data.get("other_tools")).toBe("Signal");
+    await act(async () => root.unmount());
+  });
   it("offers common tools without a catalog, connections or preselected answers", async () => {
     const form = document.createElement("form");
     const root = createRoot(form);
@@ -169,6 +178,11 @@ describe("shared setup", () => {
         "Google Chat",
       ]),
     );
+    for (const choice of choices)
+      expect(
+        choice.closest("label")?.querySelector('[aria-hidden="true"]'),
+        choice.value,
+      ).toBeTruthy();
     const fireflies = choices.find((choice) => choice.value === "Fireflies");
     expect(fireflies?.closest("label")?.querySelector(".fireflies-logo")).toBeTruthy();
     expect(form.querySelector("a, input:checked, input[name=collection]")).toBeNull();

@@ -60,7 +60,7 @@ export function SetupActions({
   disabled,
   status,
 }: {
-  step: "agent" | "audience" | "connect" | "uses";
+  step: "agent" | "audience" | "connect" | "communication";
   disabled?: boolean;
   status?: string;
 }) {
@@ -75,7 +75,7 @@ export function SetupActions({
           {status}
         </span>
       )}
-      {/* Keep Continue as the default when pressing Enter in a tool field. */}
+      {/* Keep Continue as the default when pressing Enter in a custom channel field. */}
       <button
         name="intent"
         type="submit"
@@ -83,7 +83,7 @@ export function SetupActions({
         disabled={disabled || busy}
         className="neu-button order-last inline-flex min-h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
       >
-        {busy && navigation.formData?.get("intent") === "uses"
+        {busy && navigation.formData?.get("intent") === "communication"
           ? t("Finding collections…")
           : t("Continue")}
         <ArrowRight className="size-4 rtl:rotate-180" aria-hidden />
