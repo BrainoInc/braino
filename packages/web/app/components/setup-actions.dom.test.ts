@@ -28,6 +28,8 @@ it.each(["local", "cloud", "personal"] as const)(
       expect(write.mock.calls[0]?.[0]).toContain("standing rules for every chat");
       const message = write.mock.calls[0]?.[0];
       expect(message).toContain("approved_for_agents_chats");
+      expect(message).toContain("ask separately whether to schedule");
+      expect(message).toContain("If they agree and scheduled runs can read");
       expect(message).toContain("every day at 10pm");
       expect(message).toContain("local time");
       expect(message).toContain("reuse the existing task");
