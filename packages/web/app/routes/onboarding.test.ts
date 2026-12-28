@@ -57,7 +57,9 @@ it("keeps setup aligned with the wide page on each step", () => {
         expect(html).toContain("Continue");
         expect(html).toContain("Skip");
         expect(html).toContain("which tools you use and how you use them");
-        for (const run of ["local", "cloud", "personal"]) expect(html).toContain(`value="${run}"`);
+        expect(html).toContain('value="local"');
+        expect(html).toContain('value="personal"');
+        expect(html).not.toContain('value="cloud"');
       }
     } finally {
       router.dispose();

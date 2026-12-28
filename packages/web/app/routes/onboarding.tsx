@@ -23,7 +23,7 @@ import {
 import { WhereTheyRun } from "~/components/agent-runs";
 import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
 import { SetupActions } from "~/components/setup-actions";
-import { RUNS } from "~/lib/agent-runs";
+import { ONBOARDING_RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { connectAppHref } from "~/lib/connect-app-href";
 import { sendInvitation } from "~/lib/invitation.server";
@@ -53,8 +53,11 @@ export function meta({ matches }: { matches: Parameters<typeof metaTranslator>[0
 export async function loader({ request }: { request: Request }) {
   const owner = await setupOwner(request);
   const p = owner.progress;
-  if (p.step === "connect")
-    throw redirect(`/workspaces/${owner.workspace.handle}/agent?run=${p.run}`);
+  if (p.step === "connect") {
+    const path = `/workspaces/${owner.workspace.handle}/agent`;
+    const run = ONBOARDING_RUNS.find((r) => r === p.run);
+    throw redirect(run ? `${path}?run=${run}` : path);
+  }
   if (p.step === "apps")
     return {
       step: p.step,
@@ -136,8 +139,8 @@ export async function action({ request }: { request: Request }) {
   if (intent !== p.step || p.step === "uses") return redirect("/onboarding");
   switch (p.step) {
     case "agent": {
-      const run = RUNS.find((r) => r === form.get("run"));
-      if (!run) throw new Response("Invalid agent choice", { status: 400 });
+      const run = ONBOARDING_RUNS.find((r) => r === form.get("run"));
+      if (!run) return redirect("/onboarding");
       return advance(
         owner,
         p.personal === null
@@ -152,7 +155,7 @@ export async function action({ request }: { request: Request }) {
       return advance(owner, {
         step: "connect",
         personal: audience === "personal",
-        run: RUNS.includes(p.run) ? p.run : "local",
+        run: p.run,
       });
     }
     case "collections":
@@ -227,7 +230,7 @@ export default function Onboarding() {
             {t("Your agent lists which tools you use and how you use them.")}{" "}
             {t("Approve the list in your agent’s chat to get recommendations, or skip this step.")}
           </p>
-          <WhereTheyRun />
+          <WhereTheyRun runs={ONBOARDING_RUNS} />
           <SetupActions step="agent" />
         </Form>
       ) : null}
