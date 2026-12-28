@@ -417,6 +417,11 @@ describe("collection onboarding", () => {
     expect(pending).toContain("Skip it for unrelated work");
     expect(pending).toContain("what they do with each");
     expect(pending).toContain("standing rules");
+    expect(pending).toContain("every day at 10pm");
+    expect(pending).toContain("acme's Agents chats");
+    expect(pending.indexOf("braino_propose_setup")).toBeLessThan(
+      pending.indexOf("every day at 10pm"),
+    );
     expect(pending).toContain("approved_for_agents_chats");
     expect(pending).toContain("anyone who can read Agents chats");
     expect(pending).not.toContain("saying you're connected");
@@ -432,6 +437,7 @@ describe("collection onboarding", () => {
     const done = await instructions();
     expect(done).not.toContain("braino_propose_setup");
     expect(done).not.toContain("Notion");
+    expect(done).not.toContain("every day at 10pm");
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 

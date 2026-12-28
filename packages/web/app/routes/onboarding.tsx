@@ -40,6 +40,7 @@ import {
   RequestBodyError,
   readBoundedUrlEncodedForm,
 } from "~/lib/request-body.server";
+import { useRefreshOnRestore } from "~/lib/setup-navigation";
 import { canSendEmail } from "~/lib/workspace-email.server";
 import { metaTranslator, requestTranslator } from "~/locales/catalog";
 
@@ -193,7 +194,10 @@ export async function action({ request }: { request: Request }) {
 
 const primary =
   "neu-button inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60";
+export { setupHeaders as headers } from "~/lib/setup-navigation";
+
 export default function Onboarding() {
+  useRefreshOnRestore();
   const t = useT();
   const p = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
