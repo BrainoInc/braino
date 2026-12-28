@@ -19,8 +19,7 @@ import {
   PRIVATE_SUMMARY_MESSAGE,
   SETUP_SUMMARY_GUIDANCE,
   SETUP_SUMMARY_LIMIT,
-  setupMessage,
-  setupSummaryMessage,
+  ownerSetupMessage,
 } from "./agent-instructions";
 import { pendingSetup, proposeSetup } from "./onboarding.server";
 
@@ -82,10 +81,11 @@ const TOOLS = [
         approved_for_agents_chats: {
           type: "boolean",
           description:
-            "Required for nonempty tools. Set true only after the owner explicitly approves saving the exact list in Agents chats.",
+            "Set true only after the owner explicitly approves saving the exact list in Agents chats.",
         },
         tools: {
           type: "array",
+          minItems: 1,
           maxItems: MAX_TOOLS,
           description: SETUP_SUMMARY_GUIDANCE,
           items: {
@@ -101,12 +101,12 @@ const TOOLS = [
         summary: {
           type: "string",
           description:
-            "Optional approved goals for recommendations only. Required when the user uses no tools. Never logged in Agents chats.",
+            "Optional approved goals for recommendations only. Never logged in Agents chats.",
           minLength: 1,
           maxLength: SETUP_SUMMARY_LIMIT,
         },
       },
-      required: ["workspace", "tools"],
+      required: ["workspace", "tools", "approved_for_agents_chats"],
       additionalProperties: false,
     },
     _meta: AUTH_META,
@@ -424,12 +424,12 @@ async function callTool(requested: string, rawArguments: unknown, principal: Mcp
     const workspace = await requireOwnWorkspace(principal, string(args.workspace, "workspace"));
     const tools = readTools(args.tools);
     if (!tools) throw new Error("Send distinct tool names and a short use for each.");
-    if (tools.length && args.approved_for_agents_chats !== true)
+    if (!tools.length) throw new Error("No tools to save. Offer Skip in Braino.");
+    if (args.approved_for_agents_chats !== true)
       throw new Error(
         "Ask the owner to approve saving the exact tool list in Agents chats before submitting it.",
       );
-    const summary =
-      args.summary === undefined && tools.length ? "" : string(args.summary, "summary");
+    const summary = args.summary === undefined ? "" : string(args.summary, "summary");
     if (summary.length > SETUP_SUMMARY_LIMIT)
       throw new Error(`Keep the summary to ${SETUP_SUMMARY_LIMIT} characters or fewer.`);
     const saved = await proposeSetup(principal, tools, summary);
@@ -438,9 +438,8 @@ async function callTool(requested: string, rawArguments: unknown, principal: Mcp
       workspace,
       log_id: saved.logId,
       review: "/onboarding",
-      message: saved.logId
-        ? "The approved list is saved in Agents chats. Review it in Braino and choose Continue for collection recommendations."
-        : "Review the goals in Braino and choose Continue for collection recommendations.",
+      message:
+        "The approved list is saved in Agents chats. Review it in Braino and choose Continue for collection recommendations.",
     });
   }
   if (name === "braino_profile") {
@@ -720,8 +719,7 @@ async function connectionSummary(client: PoolClient, principal: McpPrincipal) {
   const { workspaceId, userId } = principal;
   if (principal.role === "owner") {
     const pending = await pendingSetup(client, workspaceId, userId);
-    if (pending)
-      return setupMessage(pending.handle, null, "tools", setupSummaryMessage(pending.handle));
+    if (pending) return ownerSetupMessage(pending.handle);
   }
   // Readers finish onboarding when they sign in. Offer the private request
   // on that first connection, before the setup page disappears.

@@ -1,55 +1,57 @@
 import { useT } from "@braino/shared/i18n/react";
 import { ArrowRight } from "lucide-react";
 import { useNavigation } from "react-router";
+import { SETUP_PROMPT_PREVIEW, ownerSetupMessage } from "~/lib/agent-instructions";
+import type { Run } from "~/lib/agent-runs";
 import { CopyButton } from "./agent-instructions-block";
 
-// Some clients receive the setup instructions but wait for a user message.
+// Material 3 title medium, in Braino's text face.
+export function ConnectionHeading({ step }: { step: 1 | 2 }) {
+  const t = useT();
+  const Heading = step === 1 ? "h1" : "h2";
+  return (
+    <Heading className="text-base font-medium leading-6 tracking-[0.15px]">
+      <span className="text-primary">
+        {step.toLocaleString(t.locale)}
+        {"."}
+      </span>{" "}
+      {step === 1 ? t("Connect agent") : t("Test connection")}
+    </Heading>
+  );
+}
+
 export function ToolListPrompt({
   workspace,
-  connection,
+  run,
   personal,
 }: {
   workspace: string;
-  connection?: "waiting" | "computer" | "connected";
+  run: Run;
   personal: boolean;
 }) {
   const t = useT();
-  const message = t(
-    "List the tools I use and how I use them, then ask me before saving the list in Agents chats to recommend collections for {workspace}.",
-    { workspace },
-  );
-  const prompt = (
-    <div className="neu-well mt-2 flex items-center gap-3 rounded-md bg-input p-3">
-      <p className="min-w-0 flex-1 break-words">{message}</p>
-      <CopyButton text={message} />
-    </div>
-  );
+  const message = ownerSetupMessage(workspace, run === "personal" ? "connector" : "tools");
   return (
-    <div className="space-y-2 text-sm">
-      {connection === "computer" ? (
-        <>
-          <p className="font-semibold">
-            {personal
-              ? t("Start a new chat in your agent.")
-              : t("Start a new chat in the project where you ran the command.")}
-          </p>
-          <p>{t("Send this message and choose Allow if prompted.")}</p>
-          {prompt}
-        </>
-      ) : (
-        <details open={connection === "connected"}>
-          <summary className="cursor-pointer text-primary">
-            {t("If your agent hasn’t replied, send this message")}
-          </summary>
-          {prompt}
-        </details>
-      )}
+    <section className="space-y-3 pt-2">
+      <ConnectionHeading step={2} />
+      <p className="text-sm text-muted-foreground">
+        {run === "local" && !personal
+          ? t("Copy the full prompt and send it in a new chat in the same project.")
+          : t("Copy the full prompt and send it in a new chat with your agent.")}{" "}
+        {t("Choose Allow if prompted.")}
+      </p>
+      <div className="neu-well flex flex-col items-start gap-3 rounded-md bg-input p-4 sm:flex-row sm:items-center sm:gap-5">
+        <p dir="ltr" className="min-w-0 flex-1 text-start text-sm leading-relaxed">
+          {SETUP_PROMPT_PREVIEW}
+        </p>
+        <CopyButton text={message} label={t("Copy full prompt")} />
+      </div>
       <p className="text-xs text-muted-foreground">
         {t(
           "Once you approve the list in your agent’s chat, anyone with access to Agents chats can read it.",
         )}
       </p>
-    </div>
+    </section>
   );
 }
 

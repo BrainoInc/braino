@@ -3,13 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import {
-  AgentSteps,
-  AppConnections,
-  CommunicationChoices,
-  InviteAddresses,
-  SetupStep,
-} from "../index";
+import { AgentSteps, AppConnections, CommunicationChoices, InviteAddresses } from "../index";
 describe("shared setup", () => {
   it("keeps both agent steps visible while it waits for a note", () => {
     const html = renderToStaticMarkup(
@@ -154,9 +148,7 @@ describe("shared setup", () => {
     },
   );
 
-  it("shares personal and team progress and multiple addresses", () => {
-    expect(renderToStaticMarkup(<SetupStep step={4} personal />)).toContain("Step 4 of 4");
-    expect(renderToStaticMarkup(<SetupStep step={4} personal={false} />)).toContain("Step 4 of 5");
+  it("offers multiple invitation addresses", () => {
     expect(renderToStaticMarkup(<InviteAddresses />).match(/type="email"/g)).toHaveLength(3);
   });
   it("offers common tools without a catalog, connections or preselected answers", async () => {

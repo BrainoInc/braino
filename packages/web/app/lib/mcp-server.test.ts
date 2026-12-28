@@ -45,6 +45,7 @@ describe("stateless MCP protocol", () => {
           summary: { maxLength: 500 },
           tools: {
             type: "array",
+            minItems: 1,
             maxItems: 20,
             items: { required: ["name", "use"] },
             description: expect.stringContaining("what they do with each"),
