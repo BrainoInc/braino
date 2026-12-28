@@ -25,6 +25,7 @@ import { RoleSelect, WriteTypeSelect } from "~/components/invitation-fields";
 import { SetupActions } from "~/components/setup-actions";
 import { RUNS } from "~/lib/agent-runs";
 import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
+import { connectAppHref } from "~/lib/connect-app-href";
 import { sendInvitation } from "~/lib/invitation.server";
 import {
   advance,
@@ -285,6 +286,7 @@ export default function Onboarding() {
         <AppConnections
           apps={p.apps}
           githubHref="/integrations/github-app"
+          connectHref={(id) => connectAppHref(id, "/onboarding")}
           FormComponent={Form}
           failure={result && "failed" in result ? result : undefined}
           next={

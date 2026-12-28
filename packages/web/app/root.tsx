@@ -18,6 +18,7 @@ import {
 } from "react-router";
 import { AgentSidebar } from "~/components/agent-sidebar";
 import { SiteHeader } from "~/components/site-header";
+import { connectionScreen } from "~/lib/connection-screen";
 import { enabledProviders } from "~/lib/integration-oauth.server";
 import { pageAccess, pageAccessContext } from "~/lib/page-access.server";
 import { securityHeaders } from "~/lib/security-headers.server";
@@ -26,12 +27,6 @@ import { catalogs } from "~/locales/catalog";
 import "./app.css";
 
 type RootData = Awaited<ReturnType<typeof loader>>;
-
-function connectionScreen(path: string) {
-  return /^\/(onboarding|integrations|collections\/(connect|add\/[^/]+)|extensions\/installed|admin\/defaults\/email)\/?$/.test(
-    path,
-  );
-}
 
 export const shouldRevalidate: ShouldRevalidateFunction = ({
   currentUrl,

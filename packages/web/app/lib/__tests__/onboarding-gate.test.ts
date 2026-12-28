@@ -45,3 +45,19 @@ it("still keeps the GitHub page for the apps step among the later steps", () => 
   expect(blocked(owner("apps"), "/integrations/github-app")).toBeNull();
   expect(blocked(owner("uses"), "/integrations/github-app")).toBe("/onboarding");
 });
+
+// Each app that needs credentials is connected on its own page, which the apps
+// step and the later Connect your apps page both link to.
+it("opens an app's connection page from the apps step and no other", () => {
+  expect(blocked(owner("apps"), "/collections/connect/collection_1")).toBeNull();
+  expect(blocked(owner("uses"), "/collections/connect/collection_1")).toBe("/onboarding");
+  expect(blocked(owner("apps"), "/collections/connect/collection_1/more")).toBe("/onboarding");
+  expect(blocked(owner("apps"), "/collections/connect")).toBe("/onboarding");
+});
+
+it("opens an app's connection page for an owner still setting up an agent", () => {
+  const member = { ...owner(null), agent: {} as NonNullable<Member["agent"]> };
+  expect(blocked(member, "/collections/connect")).toBeNull();
+  expect(blocked(member, "/collections/connect/collection_1")).toBeNull();
+  expect(blocked({ ...member, owner: false }, "/collections/connect/collection_1")).toBe("/");
+});

@@ -27,6 +27,7 @@ export function AppConnections({
   apps,
   githubHref,
   sourceAction,
+  connectHref,
   here,
   next,
   failure,
@@ -35,6 +36,8 @@ export function AppConnections({
   apps: SetupApp[];
   githubHref: string;
   sourceAction?: string;
+  /** Where an app that needs credentials is connected. Without it the form opens in the row. */
+  connectHref?: (collectionId: string) => string;
   here?: string;
   next: ReactNode;
   failure?: { failed: string; runtime: boolean } | undefined;
@@ -105,6 +108,13 @@ export function AppConnections({
                   >
                     {t("Set up GitHub")}
                   </a>
+                ) : connectHref ? (
+                  <a
+                    href={connectHref(way.collectionId)}
+                    className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold no-underline"
+                  >
+                    {t("Connect {app}", { app })}
+                  </a>
                 ) : (
                   <button
                     type="button"
@@ -116,6 +126,7 @@ export function AppConnections({
                 )}
               </div>
               {(!connected || status === "failed") &&
+              !connectHref &&
               way.kind === "keys" &&
               opened === way.collectionId ? (
                 <Form method="post" className="space-y-2 border-t border-border pt-3">
@@ -175,7 +186,7 @@ export function AppConnections({
   );
 }
 
-function ConnectionField({
+export function ConnectionField({
   field,
 }: { field: Extract<AppWay, { kind: "keys" }>["fields"][number] }) {
   const t = useT();

@@ -1,9 +1,12 @@
 import { useT } from "@braino/shared/i18n/react";
-import type { ReactNode } from "react";
+import { type ReactNode, createContext, useContext } from "react";
+
+const Open = createContext(false);
 
 function Guide({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
+  const open = useContext(Open);
   return (
-    <details className="text-xs leading-relaxed text-muted-foreground">
+    <details open={open} className="text-xs leading-relaxed text-muted-foreground">
       <summary className="w-fit cursor-pointer text-primary hover:underline">{title}</summary>
       <ol className="mt-2 list-decimal space-y-1 ps-5">{children}</ol>
       {note ? <p className="mt-2">{note}</p> : null}
@@ -232,4 +235,13 @@ export function CredentialHelp({ provider }: { provider: string | undefined }) {
     default:
       return null;
   }
+}
+
+/** The same guide, already open: for a page whose whole purpose is these steps. */
+export function CredentialSteps({ provider }: { provider: string | undefined }) {
+  return (
+    <Open value={true}>
+      <CredentialHelp provider={provider} />
+    </Open>
+  );
 }

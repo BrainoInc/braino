@@ -14,6 +14,7 @@ export default [
     route("extensions/installed", "routes/extensions.installed.tsx"),
     route("extensions/install", "routes/extensions.install.tsx"),
     route("collections/connect", "routes/collections.connect.tsx"),
+    route("collections/connect/:collectionId", "routes/collections.connect.$collectionId.tsx"),
     route("collections/add", "routes/collections.add.tsx"),
     route("collections/add/:listingId", "routes/collections.add.$listingId.tsx"),
     route("times", "routes/times._index.tsx"),
