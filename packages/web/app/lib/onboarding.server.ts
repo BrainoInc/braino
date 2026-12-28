@@ -70,7 +70,7 @@ export async function memberSetup(
   }>(
     `SELECT wu.role,
       CASE WHEN wu.role='owner' AND wu.joined_at=w.created_at THEN u.data->'collectionSetup'->>'step' END AS step,
-      u.data->'collectionSetup' ? 'tools' AS proposed,
+      u.data->'collectionSetup'->'tools'->0 IS NOT NULL AS proposed,
       o.user_id IS NOT NULL AS enrolled
     FROM workspace_users wu JOIN workspaces w ON w.id=wu.workspace_id
     JOIN users u ON u.id=wu.user_id
@@ -120,7 +120,7 @@ export function requireSetup(
       throw redirect("/admin/defaults");
     return;
   }
-  // The agent may first request browser approval after Continue.
+  // Allow sign-in callbacks while setup is in progress.
   if (
     (member.step === "connect" || member.step === "uses" || member.agent) &&
     ["/device", "/oauth/authorize"].includes(path)
@@ -192,21 +192,10 @@ FROM users u WHERE u.id IN (${initialOwner}) AND u.deactivated_at IS NULL`,
   });
 }
 
-export function setupConnection(owner: Owner) {
-  return withClient((client) => getAgentConnection(client, owner.workspace.id, owner.user.id));
-}
-
-export async function continueSetup(owner: Owner) {
-  const p = owner.progress;
-  if (p.step !== "connect") return redirect("/onboarding");
-  if (!p.tools && (await setupConnection(owner)) === "waiting") return redirect("/onboarding");
-  return advance(owner, { step: "uses", personal: p.personal, tools: p.tools, answer: p.answer });
-}
-
-// An owner may click Continue before their agent finishes. Both screens
-// accept exactly one approved proposal. Skip and manual edits close it.
-const awaitingTools = `data->'collectionSetup'->>'step' IN ('connect','uses')
-  AND NOT (data->'collectionSetup' ?| ARRAY['tools','answer','communication'])`;
+// Only an authenticated agent can populate this list during connection. The
+// list and its Agents chats log commit together. Skip closes the request.
+const awaitingTools = `data->'collectionSetup'->>'step' = 'connect'
+  AND data->'collectionSetup'->'tools'->0 IS NULL`;
 
 export async function pendingSetup(client: PoolClient, workspaceId: string, userId: string) {
   const { rows } = await client.query<{ handle: string }>(
@@ -219,7 +208,7 @@ export async function pendingSetup(client: PoolClient, workspaceId: string, user
 }
 
 export async function proposeSetup(principal: McpPrincipal, tools: SetupTool[], answer: string) {
-  if (principal.role !== "owner") return null;
+  if (principal.role !== "owner" || !tools.length) return null;
   const { workspaceId, userId } = principal;
   return withTransaction(async (client) => {
     // Claim the pending request before writing. A retry or a second agent
@@ -231,8 +220,6 @@ export async function proposeSetup(principal: McpPrincipal, tools: SetupTool[], 
       [workspaceId, userId, JSON.stringify({ tools, answer })],
     );
     if (!saved.rows.length) return null;
-    // Goals are for recommendations only, even when there are no tools.
-    if (!tools.length) return { logId: null };
     const {
       rows: [chats],
     } = await client.query<{ handle: string }>(
@@ -264,7 +251,9 @@ export async function proposeSetup(principal: McpPrincipal, tools: SetupTool[], 
         },
       ],
     });
-    return { logId: result.results[0]?.id };
+    const logId = result.results[0]?.id;
+    if (!logId) throw new Error("Agents chats did not confirm the write. No tools were saved.");
+    return { logId };
   });
 }
 

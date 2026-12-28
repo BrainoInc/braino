@@ -28,7 +28,7 @@ export function AgentInstructionsBlock({
   );
 }
 
-export function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text, label }: { text: string; label?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   return (
@@ -41,7 +41,7 @@ export function CopyButton({ text }: { text: string }) {
       }}
       className="neu-button shrink-0 rounded-md bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
     >
-      {copied ? t("Copied!") : t("Copy")}
+      {copied ? t("Copied!") : (label ?? t("Copy"))}
     </button>
   );
 }

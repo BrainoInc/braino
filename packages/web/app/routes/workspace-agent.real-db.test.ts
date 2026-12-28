@@ -92,7 +92,7 @@ describe("Connect your agents", () => {
   });
 
   it.each(["local", "cloud", "personal"])(
-    "offers one optional first message for silent %s agents until the tools arrive",
+    "shows two instructions and waits for an approved write from a %s agent",
     async (run) => {
       await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
         ownerId,
@@ -118,23 +118,22 @@ describe("Connect your agents", () => {
           router.dispose();
         }
       };
-      if (run === "local") {
-        const linked = render("computer");
-        expect(linked).toContain("Computer linked");
-        expect(linked).toContain("Start a new chat");
-        expect(linked).toContain("choose Allow");
-        expect(linked).toContain("List the tools I use and how I use them");
-        expect(linked).not.toContain("<details>");
-        expect(linked).not.toContain("Agent connected");
-        expect(linked).not.toMatch(/<button[^>]*value="continue"[^>]* disabled=/);
-        expect(render("waiting")).toMatch(/<button[^>]*value="continue"[^>]* disabled=/);
+      for (const state of ["waiting", "computer", "connected", "ready"]) {
+        const html = render(state);
+        const text = html.replace(/<[^>]*>/g, "");
+        expect(text).toContain("1. Connect agent");
+        expect(text).toContain("2. Test connection");
+        expect(text).not.toMatch(/Step 1 of|Computer linked|Continue to tools/);
+        if (run === "local") expect(html).toContain("npx braino connect acme");
+        expect(text).toContain("In your first message to the user, list the tools");
+        expect(text).toContain("preferences and recent tasks…");
+        expect(text).not.toContain("braino_propose_setup");
+        expect(text.match(/Copy full prompt/g)).toHaveLength(1);
+        expect(text).toContain("Agents chats");
+        expect(html).toMatch(/<button[^>]*value="skip"(?![^>]*disabled)[^>]*>Skip/);
+        expect(html).toMatch(/<button[^>]*value="continue"[^>]*>Continue</);
+        expect(/<button[^>]*value="continue"[^>]* disabled=/.test(html)).toBe(state !== "ready");
       }
-      const html = render("connected");
-      expect(html).toContain("If your agent hasn’t replied");
-      expect(html).toContain("List the tools I use and how I use them");
-      expect(html).toContain("Agents chats");
-      expect(html).not.toContain("test Log");
-      expect(render("ready")).not.toContain("If your agent hasn’t replied");
     },
   );
 

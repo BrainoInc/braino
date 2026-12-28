@@ -1,5 +1,5 @@
 import { WhereTheyRun } from "~/components/agent-runs";
-import { SetupActions, ToolListPrompt } from "~/components/setup-actions";
+import { ConnectionHeading, SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { WaitForAgent } from "~/components/wait-for-agent";
 import { RUNS, type Run } from "~/lib/agent-runs";
 import { memberSetup } from "~/lib/onboarding.server";
@@ -53,15 +53,7 @@ import {
   listConnectedAgents,
 } from "@braino/host";
 import { useT } from "@braino/shared/i18n/react";
-import {
-  Card,
-  CardContent,
-  type LogoId,
-  PageHeader,
-  PageMain,
-  PluginLogo,
-  SetupStep,
-} from "@braino/ui";
+import { Card, CardContent, type LogoId, PageHeader, PageMain, PluginLogo } from "@braino/ui";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -131,7 +123,7 @@ export async function loader({
       ] as const,
   );
   const settingUp = progress?.step === "connect";
-  // First-run owners receive the request automatically on MCP initialize.
+  // First-run owners get one prompt, shared with MCP initialization, below installation.
   const summary = progress?.agent?.joinedAs === "invitee" ? PRIVATE_SUMMARY_MESSAGE : null;
   const prompt = (via: "tools" | "connector") =>
     settingUp || progress?.reader ? null : setupMessage(workspace.handle, chats, via);
@@ -225,40 +217,44 @@ export default function ConnectAgents() {
     cloud: t("Set up cloud agents"),
     personal: t("Set up a personal assistant"),
   };
+  const breadcrumb = (
+    <nav className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+      <Link to="/" className="hover:underline">
+        {"Braino"}
+      </Link>
+      <span aria-hidden>›</span>
+      <span>{handle}</span>
+      <span aria-hidden>›</span>
+      {run ? (
+        <>
+          <Link to={hrefFor(null)} className="hover:underline">
+            {t("Connect your agents")}
+          </Link>
+          <span aria-hidden>›</span>
+          <span>{label[run]}</span>
+        </>
+      ) : (
+        <span>{t("Connect your agents")}</span>
+      )}
+    </nav>
+  );
   return (
     <PageMain className="space-y-4 py-6">
-      <PageHeader
-        breadcrumb={
-          <nav className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <Link to="/" className="hover:underline">
-              {"Braino"}
-            </Link>
-            <span aria-hidden>›</span>
-            <span>{handle}</span>
-            <span aria-hidden>›</span>
-            {run ? (
-              <>
-                <Link to={hrefFor(null)} className="hover:underline">
-                  {t("Connect your agents")}
-                </Link>
-                <span aria-hidden>›</span>
-                <span>{label[run]}</span>
-              </>
-            ) : (
-              <span>{t("Connect your agents")}</span>
+      {settingUp && run ? (
+        <header className="space-y-4">
+          {breadcrumb}
+          <ConnectionHeading step={1} />
+        </header>
+      ) : (
+        <PageHeader breadcrumb={breadcrumb} title={run ? title[run] : t("Connect your agents")}>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "Braino briefs your agents before they act and keeps what they decide in {workspace}.",
+              { workspace: handle },
             )}
-          </nav>
-        }
-        title={run ? title[run] : t("Connect your agents")}
-      >
-        <p className="text-xs text-muted-foreground">
-          {t(
-            "Braino briefs your agents before they act and keeps what they decide in {workspace}.",
-            { workspace: handle },
-          )}
-        </p>
-      </PageHeader>
-      {settingUp && <SetupStep step={1} personal={!team} />}
+          </p>
+        </PageHeader>
+      )}
       {view ? <WaitForAgent view={view} /> : null}
       {run ? (
         <>
@@ -276,6 +272,7 @@ export default function ConnectAgents() {
               </CardContent>
             </Card>
           ) : null}
+          {settingUp && <ToolListPrompt workspace={handle} run={run} personal={!team} />}
           <AgentStatus />
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <Link to="/mcp-tokens" className="text-primary">
@@ -296,14 +293,14 @@ export default function ConnectAgents() {
         <Form method="post" action="/onboarding" className="sticky bottom-0 z-10">
           <SetupActions
             step="connect"
-            disabled={connection === "waiting"}
+            disabled={connection !== "ready"}
             status={
               connection === "ready"
-                ? t("Your tools are ready to review.")
+                ? t("Your agent saved the list in Agents chats.")
                 : connection === "connected"
-                  ? t("Agent connected")
+                  ? t("Agent connected. Approve the list in your agent’s chat to continue.")
                   : connection === "computer"
-                    ? t("Computer linked")
+                    ? t("Signed in from your terminal. Waiting for your agent to connect…")
                     : t("Waiting for your agent to connect…")
             }
           />
@@ -335,7 +332,7 @@ function SummaryNotice() {
   );
 }
 
-/** Something to paste, with a Copy button; prose wraps, in a box that scrolls. */
+/** Wrap long commands without changing what gets copied. */
 function Code({ text, prose = false }: { text: string; prose?: boolean }) {
   return (
     <div className="neu-well flex items-center gap-2 rounded-md bg-input px-3 py-2">
@@ -343,8 +340,8 @@ function Code({ text, prose = false }: { text: string; prose?: boolean }) {
       <code
         dir="ltr"
         className={cn(
-          "min-w-0 flex-1 text-left font-mono text-xs",
-          prose ? "max-h-40 overflow-y-auto whitespace-pre-wrap" : "overflow-x-auto whitespace-pre",
+          "min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-start font-mono text-xs",
+          prose && "max-h-40 overflow-y-auto",
         )}
       >
         {text}
@@ -355,11 +352,14 @@ function Code({ text, prose = false }: { text: string; prose?: boolean }) {
 }
 
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  const { settingUp } = useLoaderData<typeof loader>();
   return (
     <li className="flex gap-3">
-      <span className="neu-surface flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold">
-        {n}
-      </span>
+      {!settingUp && (
+        <span className="neu-surface flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold">
+          {n}
+        </span>
+      )}
       <div className="min-w-0 flex-1 space-y-2">
         <h3 className="text-sm font-semibold">{title}</h3>
         {children}
@@ -922,8 +922,7 @@ function KeyMaker({ agent }: { agent: CloudAgent }) {
 
 /** The person's agents signed in to Braino for this workspace, and the computers their hooks run on. */
 function AgentStatus() {
-  const { agents, hooks, computers, settingUp, connection, handle, team } =
-    useLoaderData<typeof loader>();
+  const { agents, hooks, computers, settingUp, connection } = useLoaderData<typeof loader>();
   const t = useT();
   // It updates by itself: the person runs the command or signs an agent in elsewhere.
   const { revalidate, state } = useRevalidator();
@@ -934,10 +933,24 @@ function AgentStatus() {
     }, 5000);
     return () => clearInterval(timer);
   }, [revalidate, state, connection]);
-  if (settingUp)
-    return connection === "ready" ? null : (
-      <ToolListPrompt workspace={handle} connection={connection} personal={!team} />
+  if (settingUp) {
+    const names = [...new Set([...agents.map((a) => a.name), ...hooks.map((h) => h.agent)])];
+    if (!names.length || (connection !== "connected" && connection !== "ready")) return null;
+    return (
+      <ul className="divide-y divide-border">
+        {names.map((name) => (
+          <li key={name} className="flex items-center gap-3 py-2 text-sm">
+            <PluginLogo brand={agentLogo(name)} />
+            <span className="min-w-0 flex-1 break-words font-semibold">{name}</span>
+            <span className="inline-flex items-center gap-1 text-xs text-primary">
+              <CheckCircle2 className="size-4" aria-hidden="true" />
+              {t("Connected")}
+            </span>
+          </li>
+        ))}
+      </ul>
     );
+  }
   const when = (at: string) =>
     new Date(at).toLocaleString(t.locale, { dateStyle: "medium", timeStyle: "short" });
   return (
