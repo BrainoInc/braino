@@ -359,6 +359,28 @@ describe("a sign-in, out and back", () => {
         },
       ]);
       expect((await start(token)).headers.get("location")).toBe("/");
+      expect(readPass(request, "session")?.offerPasskey).toBeUndefined();
+      // A later login keeps the user's destination. The signed session
+      // carries the offer only after an emailed sign-in code.
+      const returning = await begun();
+      tokenAnswer.body = {
+        id_token: statement({
+          nonce: returning.pending.nonce,
+          amr: amr.includes("email_signup") ? ["pwd", "email_otp"] : amr,
+          email: "Ada.Lovelace+Team@Else.test",
+        }),
+      };
+      const result = await callback({
+        request: back(returning.cookie, { code: "return-code", state: returning.pending.state }),
+      });
+      if (!(result instanceof Response)) throw Error("Expected returning sign-in");
+      expect(result.headers.get("location")).toBe("/times");
+      const cookies = result.headers
+        .getSetCookie()
+        .map((value) => value.split(";")[0])
+        .join("; ");
+      const again = readPass(new Request(origin, { headers: { cookie: cookies } }), "session");
+      expect(Boolean(again?.offerPasskey)).toBe(amr.includes("email_signup"));
     } finally {
       restore();
       vi.unstubAllEnvs();

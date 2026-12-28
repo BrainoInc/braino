@@ -105,8 +105,7 @@ export async function signedIn(
     rememberDevice?: boolean;
     passwordGiven?: boolean;
     recoveryCodes?: string[] | null;
-    /** The central accounts service vouched for this sign-in, second factor
-     *  included ("Log in with Braino"). */
+    /** Accounts verified the methods this deployment requires. */
     central?: boolean;
     offerPasskey?: boolean;
   } = {},

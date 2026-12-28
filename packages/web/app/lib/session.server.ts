@@ -43,9 +43,8 @@ export interface SessionIdentity {
   userId: string;
   stamp: string;
   /**
-   * "braino" when the person signed in with "Log in with Braino": their second
-   * factor was checked by the accounts service at that sign-in, so this
-   * instance asks for none of its own (decision_01MAB1F8K4R3NJ1BG2QWSSST09).
+   * "braino" for sign-ins verified by Accounts. Only managed workspaces
+   * support the password and email challenge in place of enrolled MFA.
    * Sealed in the pass with the rest, so only this server can set it.
    */
   via?: "braino";
