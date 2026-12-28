@@ -80,15 +80,16 @@ The flag hides manual provider setup and protects the managed installations.
 It does not install providers. Keep it unset on self-hosted deployments.
 Team chat and source extensions remain available in either mode.
 
-The first owner can connect an agent or set up manually. Braino asks the
-agent to describe the tools the owner uses, what they do with each and what
-they want to remember. The agent draws on what it already knows and asks
-about gaps. If the agent misses the request on connection, the owner can
-copy the message from the setup page.
+The first owner can connect an agent or choose **Skip** to pick collections
+directly. Under **Connect agent**, run the setup command or add Braino to
+one agent. Under **Test connection**, use **Copy full prompt** to send the
+complete request and standing instructions in a new chat.
 
-The agent asks for approval before sharing the draft. The owner can edit or
-replace it before Braino suggests collections. When the summary or manual
-answer describes a software development team, Braino preselects GitHub
+The agent drafts a list of the tools the owner uses and how they use them.
+**Continue** becomes available once the agent saves the approved list in
+Agents chats. Anyone with access to that collection can read the list.
+Braino uses optional goals and edits during review only for recommendations.
+For a software development team, Braino preselects GitHub
 codebase, pull requests and issues together unless the team uses GitLab or
 Bitbucket instead. The owner can choose each collection separately. One
 GitHub connection fills all the GitHub collections they select.
