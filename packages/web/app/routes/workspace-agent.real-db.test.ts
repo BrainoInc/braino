@@ -51,6 +51,17 @@ async function thrown(promise: Promise<unknown>): Promise<Response> {
   throw new Error("Expected a redirect.");
 }
 
+function renderAgent(page: Awaited<ReturnType<typeof loader>>) {
+  const router = createMemoryRouter([{ path: "/", id: "agent", Component: ConnectAgents }], {
+    hydrationData: { loaderData: { agent: page } },
+  });
+  try {
+    return renderToStaticMarkup(createElement(RouterProvider, { router }));
+  } finally {
+    router.dispose();
+  }
+}
+
 describe("Connect your agents", () => {
   it("sends a signed-out visitor to sign in and back", async () => {
     const response = await thrown(
@@ -91,7 +102,31 @@ describe("Connect your agents", () => {
     expect(page.connection).toBe("waiting");
   });
 
-  it.each(["local", "cloud", "personal"])(
+  it("offers Cloud after onboarding, but shows the two setup choices for an old Cloud link", async () => {
+    await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [ownerId]);
+    const open = (query = "") =>
+      loader({
+        request: request(`/workspaces/acme/agent${query}`),
+        params: { workspaceHandle: "acme" },
+      });
+    await db.query(
+      `UPDATE users SET data='{"collectionSetup":{"step":"connect","run":"cloud","personal":false}}'`,
+    );
+    for (const query of ["", "?run=cloud"]) {
+      const html = renderAgent(await open(query));
+      expect(html).toContain("?run=local");
+      expect(html).toContain("?run=personal");
+      expect(html).not.toContain("?run=cloud");
+      expect(html).not.toContain("Give each agent a key");
+      expect(html).toContain("Skip");
+    }
+    await db.query("UPDATE users SET data=data-'collectionSetup'");
+    expect(renderAgent(await open())).toContain("?run=cloud");
+    expect(renderAgent(await open("?run=local"))).toContain("Set up cloud agents");
+    expect(renderAgent(await open("?run=cloud"))).toContain("Give each agent a key");
+  });
+
+  it.each(["local", "personal"])(
     "shows two instructions and waits for an approved write from a %s agent",
     async (run) => {
       await db.query("INSERT INTO authenticator_apps(user_id,secret) VALUES ($1,'test')", [
@@ -108,19 +143,11 @@ describe("Connect your agents", () => {
       expect(page.agentSetup).toBeNull();
       expect(page.summary).toBeNull();
       expect(page.connection).toBe("waiting");
-      const render = (connection: string) => {
-        const router = createMemoryRouter([{ path: "/", id: "agent", Component: ConnectAgents }], {
-          hydrationData: { loaderData: { agent: { ...page, connection } } },
-        });
-        try {
-          return renderToStaticMarkup(createElement(RouterProvider, { router }));
-        } finally {
-          router.dispose();
-        }
-      };
-      for (const state of ["waiting", "computer", "connected", "ready"]) {
-        const html = render(state);
+      for (const state of ["waiting", "computer", "connected", "ready"] as const) {
+        const html = renderAgent({ ...page, connection: state });
         const text = html.replace(/<[^>]*>/g, "");
+        expect(html).not.toContain("?run=cloud");
+        expect(text).not.toContain("Set up cloud agents");
         expect(text).toContain("1. Connect agent");
         expect(text).toContain("2. Test connection");
         expect(text).not.toMatch(/Step 1 of|Computer linked|Continue to tools/);
@@ -151,7 +178,8 @@ describe("Connect your agents", () => {
           request: request(`/workspaces/acme/agent?run=${run}`),
           params: { workspaceHandle: "acme" },
         });
-      for (const run of ["local", "cloud", "personal"]) {
+      expect((await connect("cloud")).run).toBeNull();
+      for (const run of ["local", "personal"]) {
         const page = await connect(run);
         expect(page.settingUp).toBe(false);
         const prompt = run === "personal" ? page.setup : page.summary;

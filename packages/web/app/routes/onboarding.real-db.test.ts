@@ -184,6 +184,11 @@ async function chatLogs() {
   ).rows;
 }
 describe("collection onboarding", () => {
+  it("keeps the owner on agent selection if a stale form submits Cloud", async () => {
+    expect(location(await post("agent", { run: "cloud" }))).toBe("/onboarding");
+    expect(await visit()).toMatchObject({ step: "agent" });
+  });
+
   it("records one approved tool list in Agents chats and recommends from the same list", async () => {
     await post("agent", { run: "local" });
     await post("audience", { audience: "team" });
@@ -304,7 +309,7 @@ describe("collection onboarding", () => {
   it.each(["agent", "audience", "connect"])(
     "lets a team skip %s and then skip communication without an agent or model call",
     async (from) => {
-      if (from !== "agent") await post("agent", { run: "cloud" });
+      if (from !== "agent") await post("agent", { run: "personal" });
       if (from === "connect") await post("audience", { audience: "team" });
       await post("skip", { from });
       expect(await visit()).toMatchObject({

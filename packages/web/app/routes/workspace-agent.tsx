@@ -1,14 +1,13 @@
 import { WhereTheyRun } from "~/components/agent-runs";
 import { ConnectionHeading, SetupActions, ToolListPrompt } from "~/components/setup-actions";
 import { WaitForAgent } from "~/components/wait-for-agent";
-import { RUNS, type Run } from "~/lib/agent-runs";
+import { ONBOARDING_RUNS, RUNS, type Run } from "~/lib/agent-runs";
 import { memberSetup } from "~/lib/onboarding.server";
 import { useRefreshOnRestore } from "~/lib/setup-navigation";
 // Connecting a person's agents to a workspace (Mutay, 2026-12-02/03: "the
 // way we connect agents seems too cumbersome … come up with a cleaner and
-// simpler UX … without losing any functionality"). One question, local,
-// cloud or a personal assistant, on a page of its own: the words people
-// already pick their agents by.
+// simpler UX … without losing any functionality"). Onboarding offers a local
+// agent or personal assistant. Cloud setup is available afterwards.
 // Team or individual isn't asked: the workspace says it (hosted
 // personal_use_workspaces). Each answer has one main action:
 // - Local: `braino connect <workspace>` (the braino package) adds Braino, with its
@@ -124,6 +123,7 @@ export async function loader({
       ] as const,
   );
   const settingUp = progress?.step === "connect";
+  const runs = settingUp || progress?.agent ? ONBOARDING_RUNS : RUNS;
   // First-run owners get one prompt, shared with MCP initialization, below installation.
   const summary = progress?.agent?.joinedAs === "invitee" ? PRIVATE_SUMMARY_MESSAGE : null;
   const prompt = (via: "tools" | "connector") =>
@@ -135,7 +135,8 @@ export async function loader({
     settingUp,
     connection: progress?.connection,
     summary,
-    run: (RUNS.find((r) => r === run) ?? null) as Run | null,
+    runs,
+    run: runs.find((r) => r === run) ?? null,
     host,
     mcp: `${host}${MCP_PATH}`,
     // What an app, which runs no hook, keeps in its custom instructions.
@@ -202,7 +203,7 @@ export { setupHeaders as headers } from "~/lib/setup-navigation";
 
 export default function ConnectAgents() {
   useRefreshOnRestore();
-  const { handle, run, view, settingUp, team, summary, connection } =
+  const { handle, runs, run, view, settingUp, team, summary, connection } =
     useLoaderData<typeof loader>();
   const t = useT();
   const hrefFor = useRunHref();
@@ -283,15 +284,17 @@ export default function ConnectAgents() {
               {t("Agent access")}
             </Link>
             {t("Use more agents?")}
-            {RUNS.filter((r) => r !== run).map((r) => (
-              <Link key={r} to={hrefFor(r)} className="text-primary">
-                {setUp[r]}
-              </Link>
-            ))}
+            {runs
+              .filter((r) => r !== run)
+              .map((r) => (
+                <Link key={r} to={hrefFor(r)} className="text-primary">
+                  {setUp[r]}
+                </Link>
+              ))}
           </p>
         </>
       ) : (
-        <WhereTheyRun hrefFor={hrefFor} />
+        <WhereTheyRun runs={runs} hrefFor={hrefFor} />
       )}
       {settingUp && (
         <Form method="post" action="/onboarding" className="sticky bottom-0 z-10">
