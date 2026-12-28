@@ -28,6 +28,7 @@ import { connectApp, loadCollectionApps } from "~/lib/collection-apps.server";
 import { sendInvitation } from "~/lib/invitation.server";
 import {
   advance,
+  afterAgent,
   afterApps,
   choices,
   communicationPicked,
@@ -99,21 +100,14 @@ export async function action({ request }: { request: Request }) {
     form.get("from") === p.step &&
     (p.step === "agent" || p.step === "connect" || p.step === "audience")
   ) {
-    return advance(owner, {
-      step: "collections",
-      personal: "personal" in p ? (p.personal ?? owner.personalUse) : owner.personalUse,
-      selected: [],
+    // Skip discards any pending agent suggestions, even after a successful write.
+    return afterAgent(owner, {
+      personal: p.step === "audience" ? owner.personalUse : (p.personal ?? owner.personalUse),
     });
   }
   if (p.step === "connect") {
     if (intent !== "continue" || !p.tools?.length) return redirect("/onboarding");
-    if (p.personal) return showCollections(owner, p);
-    return advance(owner, {
-      step: "communication",
-      personal: false,
-      tools: p.tools,
-      answer: p.answer,
-    });
+    return afterAgent(owner, p);
   }
   if (intent === "connect" && p.step === "apps")
     return connectApp(
@@ -229,9 +223,8 @@ export default function Onboarding() {
       {p.step === "agent" ? (
         <Form method="post" className="space-y-6">
           <p className="text-sm">
-            {t(
-              "Your agent lists which tools you use and how you use them. Approve the list in your agent’s chat for recommendations, or skip to choose collections yourself.",
-            )}
+            {t("Your agent lists which tools you use and how you use them.")}{" "}
+            {t("Approve the list in your agent’s chat to get recommendations, or skip this step.")}
           </p>
           <WhereTheyRun />
           <SetupActions step="agent" />

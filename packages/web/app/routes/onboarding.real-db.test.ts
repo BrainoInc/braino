@@ -301,19 +301,25 @@ describe("collection onboarding", () => {
     await post("skip", { from: "connect" });
     expect(await visit()).toMatchObject({ step: "collections", selected: [] });
   });
-  it.each(["agent", "connect"])(
-    "skips %s straight to collections with no agent, prompts or model calls",
+  it.each(["agent", "audience", "connect"])(
+    "lets a team skip %s and then skip communication without an agent or model call",
     async (from) => {
-      if (from === "connect") {
-        await post("agent", { run: "cloud" });
-        await post("audience", { audience: "team" });
-      }
+      if (from !== "agent") await post("agent", { run: "cloud" });
+      if (from === "connect") await post("audience", { audience: "team" });
       await post("skip", { from });
+      expect(await visit()).toMatchObject({
+        step: "communication",
+        personal: false,
+        communication: [],
+      });
+      expect((await propose("Late draft")).isError).toBe(true);
+      await post("skip", { from }); // A repeated click must not also skip communication.
+      expect(await visit()).toMatchObject({ step: "communication" });
+      await post("skip", { from: "communication" });
       const p = await visit();
       expect(p).toMatchObject({ step: "collections", selected: [] });
       expect(p).not.toHaveProperty("answer");
       expect(p).not.toHaveProperty("tools");
-      expect((await propose("Late draft")).isError).toBe(true);
       expect(mocks.complete).not.toHaveBeenCalled();
       expect((await db.query("SELECT 1 FROM oauth_access_tokens")).rows).toHaveLength(0);
       await post("change");
@@ -324,16 +330,28 @@ describe("collection onboarding", () => {
       expect(await enter()).toMatchObject({ screen: "dashboard" });
     },
   );
-  it("lets a team choose channels from collections after skipping the agent, without asking for tools", async () => {
-    await post("agent", { run: "local" });
-    await post("audience", { audience: "team" });
-    await post("skip", { from: "connect" });
-    await post("channels");
+  it("uses a managed team's channels for recommendations when the owner skips agent selection", async () => {
+    vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+    await db.query(`UPDATE users SET data='{"collectionSetup":{"step":"agent","personal":false}}'`);
+    await post("skip", { from: "agent" });
     expect(await visit()).toMatchObject({ step: "communication", communication: [] });
     await post("communication", {}, ["Slack"]);
     expect(await visit()).toMatchObject({ step: "collections", selected: ["braino.slack"] });
+    await post("channels");
+    expect(await visit()).toMatchObject({ step: "communication", communication: ["Slack"] });
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(await chatLogs()).toEqual([]);
+  });
+  it("discards a skipped team draft before asking for channels", async () => {
+    await post("agent", { run: "local" });
+    await post("audience", { audience: "team" });
+    const tools = [{ name: "Slack", use: "Read feedback" }];
+    expect((await propose("Review pull requests", "acme", ownerId, tools)).isError).toBeUndefined();
+    await post("skip", { from: "connect" });
+    expect(await visit()).toMatchObject({ step: "communication", communication: [] });
+    await post("communication", {}, ["Fireflies"]);
+    expect(await visit()).toMatchObject({ step: "collections", selected: ["braino.meetings"] });
+    expect(mocks.complete).not.toHaveBeenCalled();
   });
   it("prefills channels from the agent and honors deselection even when the model suggests Slack", async () => {
     await post("agent", { run: "local" });
