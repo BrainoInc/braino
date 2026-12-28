@@ -189,6 +189,15 @@ describe("collection onboarding", () => {
     expect(await visit()).toMatchObject({ step: "agent" });
   });
 
+  it("resumes an old Cloud selection at the agent picker without losing the team step", async () => {
+    await db.query(
+      `UPDATE users SET data='{"collectionSetup":{"step":"connect","run":"cloud","personal":false}}'`,
+    );
+    expect(location(await visit().catch((e) => e))).toBe("/workspaces/acme/agent");
+    await post("skip", { from: "connect" });
+    expect(await visit()).toMatchObject({ step: "communication", personal: false });
+  });
+
   it("records one approved tool list in Agents chats and recommends from the same list", async () => {
     await post("agent", { run: "local" });
     await post("audience", { audience: "team" });
