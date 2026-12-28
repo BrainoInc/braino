@@ -187,6 +187,35 @@ describe("the accounts service's signed statement", () => {
     );
   });
 
+  it("only accepts verified email and password on managed clients, offering a passkey on return", async () => {
+    try {
+      for (const method of ["email_signup", "email_otp"]) {
+        const amr = ["pwd", method];
+        vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "0");
+        expect(await failure(verifyStatement(statement({ amr }), CLIENT, NONCE))).toBe(
+          "no_second_factor",
+        );
+        vi.stubEnv("BRAINO_MANAGED_PROVIDERS", "1");
+        expect(
+          await failure(
+            verifyStatement(statement({ amr }), { ...CLIENT, source: "registration" }, NONCE),
+          ),
+        ).toBe("no_second_factor");
+        expect(await failure(verifyStatement(statement({ amr: [method] }), CLIENT, NONCE))).toBe(
+          "no_second_factor",
+        );
+        expect(
+          await failure(verifyStatement(statement({ amr, email_verified: false }), CLIENT, NONCE)),
+        ).toBe("email_unverified");
+        const account = await verifyStatement(statement({ amr }), CLIENT, NONCE);
+        expect(account.emailProof).toBe(method);
+      }
+      expect((await verifyStatement(statement(), CLIENT, NONCE)).emailProof).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("is refused unless a second factor was used at that sign-in", async () => {
     for (const amr of [["pwd"], [], undefined, "mfa", ["pwd", "hwk"]]) {
       expect(await failure(verifyStatement(statement({ amr }), CLIENT, NONCE))).toBe(
@@ -244,6 +273,9 @@ describe("a sign-in, out and back", () => {
       CLIENT,
       intent,
     );
+    expect(new URL(start.location).searchParams.get("braino_email")).toBe(
+      process.env.BRAINO_MANAGED_PROVIDERS === "1" ? "1" : null,
+    );
     const cookie = start.cookie.split(";")[0] ?? "";
     const pending = readPending(new Request("https://acme.braino.test/", { headers: { cookie } }));
     if (!pending) throw new Error("no pending sign-in");
@@ -257,7 +289,10 @@ describe("a sign-in, out and back", () => {
     );
   }
 
-  it("takes the Console setup link through Accounts to the owner's first onboarding question", async () => {
+  it.each([
+    ["pwd", "otp", "mfa"],
+    ["pwd", "email_signup"],
+  ])("takes the Console setup link to onboarding with %s / %s", async (...amr) => {
     const db = await freshDb();
     const restore = installTestDatabaseClient(db);
     const token = "a".repeat(64);
@@ -288,11 +323,13 @@ describe("a sign-in, out and back", () => {
       const location = redirect.headers.get("location") ?? "";
       expect(location).toMatch(/^https:\/\/accounts\.braino\.test\/authorize\?/);
       expect(location).not.toContain(token);
+      expect(new URL(location).searchParams.get("braino_email")).toBe("1");
       const cookie = redirect.headers.get("set-cookie")?.split(";")[0] ?? "";
       const { searchParams } = new URL(location);
       tokenAnswer.body = {
         id_token: statement({
           nonce: searchParams.get("nonce"),
+          amr,
           email: "Ada.Lovelace+Team@Else.test",
         }),
       };
@@ -322,6 +359,28 @@ describe("a sign-in, out and back", () => {
         },
       ]);
       expect((await start(token)).headers.get("location")).toBe("/");
+      expect(readPass(request, "session")?.offerPasskey).toBeUndefined();
+      // A later login keeps the user's destination. The signed session
+      // carries the offer only after an emailed sign-in code.
+      const returning = await begun();
+      tokenAnswer.body = {
+        id_token: statement({
+          nonce: returning.pending.nonce,
+          amr: amr.includes("email_signup") ? ["pwd", "email_otp"] : amr,
+          email: "Ada.Lovelace+Team@Else.test",
+        }),
+      };
+      const result = await callback({
+        request: back(returning.cookie, { code: "return-code", state: returning.pending.state }),
+      });
+      if (!(result instanceof Response)) throw Error("Expected returning sign-in");
+      expect(result.headers.get("location")).toBe("/times");
+      const cookies = result.headers
+        .getSetCookie()
+        .map((value) => value.split(";")[0])
+        .join("; ");
+      const again = readPass(new Request(origin, { headers: { cookie: cookies } }), "session");
+      expect(Boolean(again?.offerPasskey)).toBe(amr.includes("email_signup"));
     } finally {
       restore();
       vi.unstubAllEnvs();
@@ -467,6 +526,15 @@ describe("a session begun with Log in with Braino", () => {
     const cookie = setCookie.split(";")[0] ?? "";
     return readPass(new Request("https://acme.braino.test/", { headers: { cookie } }), kind);
   }
+
+  it("keeps the passkey offer on a returning central session only", () => {
+    const returning = { ...identity, via: "braino" as const, offerPasskey: true };
+    expect(carried("session", createPassCookie("session", returning))).toEqual(returning);
+    expect(
+      carried("session", createPassCookie("session", { ...identity, offerPasskey: true })),
+    ).toEqual(identity);
+    expect(carried("device", createPassCookie("device", returning))).toEqual(identity);
+  });
 
   it("says so, and no other pass does", () => {
     expect(carried("session", createPassCookie("session", { ...identity, via: "braino" }))).toEqual(

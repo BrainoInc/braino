@@ -38,6 +38,11 @@ it("keeps setup aligned with the wide page on each step", () => {
       expect(html).not.toContain("Add tool");
       expect(html).not.toContain("How you work");
       expect(html).not.toContain('name="usage"');
+      if (step === "collections" || step === "apps") {
+        expect(html, step).toMatch(
+          /<footer class="[^"]*justify-end[^"]*">.*Continue.*<\/button>(?:<\/form>)?<\/footer>/,
+        );
+      }
       if (step === "communication") {
         expect(html).toContain("How does your team communicate?");
         expect(html).toContain('name="communication"');

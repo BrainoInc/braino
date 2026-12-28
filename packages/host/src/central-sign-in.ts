@@ -12,13 +12,13 @@
 // owner invites them again (decision_01MACB7S1RQTRYE8KM4D9KGAZG).
 //
 // The caller has already checked the service's signed statement: that it was
-// made for this instance, that the email in it is verified, and that a second
-// factor was used.
+// made for this instance, with a verified email and the required sign-in methods.
 import { createHash } from "node:crypto";
 import type { PoolClient } from "@braino/db";
 import { generateUlid, makeEntityId } from "@braino/shared";
 
 export type CentralSignInRefusal =
+  | "no_second_factor"
   /** Nobody here invited this person, and no email ending lets them in. */
   | "not_invited"
   /** The invitation they opened is for another email. */
@@ -45,6 +45,8 @@ export interface CentralAccount {
   /** An email the service verified. */
   email: string;
   name: string;
+  /** Only a managed client can accept these proofs instead of enrolled MFA. */
+  emailProof?: "email_signup" | "email_otp";
 }
 
 export type CentralAdmission =
@@ -308,6 +310,17 @@ export async function admitCentralAccount(
       [issuer, subject, input.workspaceId],
     );
     const link = known.rows[0];
+    // Email verification must never bypass a factor set up on the instance,
+    // including the very first time the central identity would be linked.
+    if (input.account.emailProof) {
+      const protectedMember = await client.query(
+        `SELECT 1 FROM users u WHERE (u.id=$1 OR lower(u.email)=$2)
+         AND (EXISTS (SELECT 1 FROM passkeys WHERE user_id=u.id)
+          OR EXISTS (SELECT 1 FROM authenticator_apps WHERE user_id=u.id)) LIMIT 1`,
+        [link?.user_id ?? null, email],
+      );
+      if (protectedMember.rows.length) throw new CentralSignInError("no_second_factor");
+    }
     if (link?.member && link.active) {
       await client.query(
         "UPDATE external_identities SET last_sign_in_at = $3 WHERE issuer = $1 AND subject = $2",

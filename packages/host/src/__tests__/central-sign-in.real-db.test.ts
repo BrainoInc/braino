@@ -401,3 +401,29 @@ describe("setting up a Braino with a central account", () => {
     ).rejects.toThrow("Owner password hash is required.");
   });
 });
+
+it("never substitutes an email code for an existing local authenticator", async () => {
+  await db.query(
+    "INSERT INTO authenticator_apps(user_id, secret) SELECT id,'test' FROM users WHERE email='owner@acme.test'",
+  );
+  const person = account("acc_protected", "owner@acme.test");
+  for (const emailProof of ["email_signup", "email_otp"] as const) {
+    expect(
+      await refusal(
+        admitCentralAccount(client(), { workspaceId, account: { ...person, emailProof } }),
+      ),
+    ).toBe("no_second_factor");
+  }
+  expect((await db.query("SELECT subject FROM external_identities")).rows).toEqual([]);
+  expect((await admitCentralAccount(client(), { workspaceId, account: person })).admission).toBe(
+    "linked",
+  );
+  expect(
+    await refusal(
+      admitCentralAccount(client(), {
+        workspaceId,
+        account: { ...person, emailProof: "email_otp" },
+      }),
+    ),
+  ).toBe("no_second_factor");
+});
