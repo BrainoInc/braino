@@ -27,6 +27,7 @@ export function AppConnections({
   apps,
   githubHref,
   sourceAction,
+  connectHref,
   here,
   next,
   failure,
@@ -35,6 +36,8 @@ export function AppConnections({
   apps: SetupApp[];
   githubHref: string;
   sourceAction?: string;
+  /** Where an app that needs credentials is connected. Without it the form opens in the row. */
+  connectHref?: (collectionId: string) => string;
   here?: string;
   next: ReactNode;
   failure?: { failed: string; runtime: boolean } | undefined;
@@ -105,6 +108,13 @@ export function AppConnections({
                   >
                     {t("Set up GitHub")}
                   </a>
+                ) : connectHref ? (
+                  <a
+                    href={connectHref(way.collectionId)}
+                    className="neu-button rounded-md px-3 py-1.5 text-xs font-semibold no-underline"
+                  >
+                    {t("Connect {app}", { app })}
+                  </a>
                 ) : (
                   <button
                     type="button"
@@ -116,6 +126,7 @@ export function AppConnections({
                 )}
               </div>
               {(!connected || status === "failed") &&
+              !connectHref &&
               way.kind === "keys" &&
               opened === way.collectionId ? (
                 <Form method="post" className="space-y-2 border-t border-border pt-3">
@@ -158,9 +169,8 @@ export function AppConnections({
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        {next}
-        <span className="text-[11px] text-muted-foreground">
+      <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+        <span className="me-auto empty:hidden text-[11px] text-muted-foreground">
           {!apps.length
             ? null
             : left > 0
@@ -170,12 +180,13 @@ export function AppConnections({
                 )
               : t("Imports keep going after you leave.")}
         </span>
-      </div>
+        {next}
+      </footer>
     </>
   );
 }
 
-function ConnectionField({
+export function ConnectionField({
   field,
 }: { field: Extract<AppWay, { kind: "keys" }>["fields"][number] }) {
   const t = useT();

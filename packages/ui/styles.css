@@ -315,6 +315,37 @@ a:focus-visible {
     drop-shadow(-7px -7px 16px var(--neu-highlight));
 }
 
+.channel-slack {
+  background-image: url("./src/channels/slack.png");
+}
+
+.channel-teams {
+  background-image: url("./src/channels/teams.png");
+}
+
+.channel-chat {
+  background-image: url("./src/channels/chat.svg");
+}
+
+.channel-whatsapp {
+  background-image: url("./src/channels/whatsapp.svg");
+}
+
+.channel-discord {
+  background-image: url("./src/channels/discord.svg");
+  background-color: #5865f2;
+  background-size: 72%;
+  border-radius: 50%;
+}
+
+.channel-meet {
+  background-image: url("./src/channels/meet.svg");
+}
+
+.channel-zoom {
+  background-image: url("./src/channels/zoom.png");
+}
+
 .fireflies-logo {
   background-image: url("./src/fireflies.svg");
   background-position: center;

@@ -120,7 +120,10 @@ export async function loader({ request }: { request: Request }) {
         invitationToken: pending.invitation ?? null,
       }),
     );
-    const response = await signedIn(admitted.userId, pending.next, { central: true });
+    const response = await signedIn(admitted.userId, pending.next, {
+      central: true,
+      offerPasskey: identity.emailProof === "email_otp",
+    });
     response.headers.append("Set-Cookie", clearPendingCookie());
     return response;
   } catch (error) {

@@ -41,6 +41,9 @@ const names = {
   resend: "Resend",
   openrouter: "OpenRouter",
 };
+export function oauthProviderName(provider: string): string | undefined {
+  return names[provider as keyof typeof names];
+}
 export function OAuthFields({
   id,
   modelProvider,

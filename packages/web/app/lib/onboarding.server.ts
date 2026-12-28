@@ -14,7 +14,12 @@ import {
 } from "@braino/host/marketplace";
 import { getWorkspaceModelPluginReadiness } from "@braino/host/model-plugins";
 import { LEGACY_DECISION_CATEGORIES, legacyDecisionCategory } from "@braino/shared";
-import { GITHUB_COLLECTIONS, catalogCollection } from "@braino/ui";
+import {
+  COMMUNICATION_TOOLS,
+  GITHUB_COLLECTIONS,
+  OTHER_TOOLS_MAX_LENGTH,
+  catalogCollection,
+} from "@braino/ui";
 import { redirect } from "react-router";
 import { agentOnboarding } from "./agent-onboarding.server";
 import type { Run } from "./agent-runs";
@@ -22,21 +27,21 @@ import { type CurrentUser, getCurrentUser } from "./current-user.server";
 import { pluginHostConnection, pluginSecretsKey } from "./model-setup.server";
 import type { SetupTool } from "./setup-tools";
 
-type Review = {
+type Profile = {
   personal: boolean;
   tools?: SetupTool[];
   answer?: string;
-  // Names picked before the tools review replaced the communication question.
   communication?: string[];
 };
 
 type Progress =
   | { step: "agent"; personal: boolean | null }
   | { step: "audience"; run: Run }
-  | ({ step: "connect"; run: Run } & Review)
-  | ({ step: "communication" } & Review)
-  | ({ step: "uses" } & Review)
-  | ({ step: "collections"; selected: string[] } & Review)
+  | ({ step: "connect"; run: Run } & Profile)
+  | ({ step: "communication" } & Profile)
+  // Owners upgrading while the retired tool form was open.
+  | ({ step: "uses" } & Profile)
+  | ({ step: "collections"; selected: string[] } & Profile)
   | { step: "apps"; personal: boolean }
   | { step: "invite"; personal: false };
 
@@ -121,10 +126,7 @@ export function requireSetup(
     return;
   }
   // Allow sign-in callbacks while setup is in progress.
-  if (
-    (member.step === "connect" || member.step === "uses" || member.agent) &&
-    ["/device", "/oauth/authorize"].includes(path)
-  )
+  if ((member.step === "connect" || member.agent) && ["/device", "/oauth/authorize"].includes(path))
     return;
   if (member.step === "connect" || member.agent) {
     if (path === `/workspaces/${member.workspaceHandle}/agent`) return;
@@ -136,11 +138,21 @@ export function requireSetup(
     if (path === "/onboarding") return;
     if (member.step === "collections" && /^\/collections\/add\/[^/]+$/.test(path)) return;
     if (member.step === "invite" && path === "/admin/defaults/email") return;
+    // The apps step sends each app that needs credentials to its own page.
+    if (member.step === "apps" && connectAppPage(path)) return;
     if (member.step !== "apps" || !githubSetup(path)) throw redirect("/onboarding");
   } else if (member.agent) {
-    if (member.owner && (path === "/collections/connect" || githubSetup(path))) return;
+    if (
+      member.owner &&
+      (path === "/collections/connect" || connectAppPage(path) || githubSetup(path))
+    )
+      return;
     throw redirect("/");
   }
+}
+
+function connectAppPage(path: string) {
+  return /^\/collections\/connect\/[^/]+$/.test(path);
 }
 
 function githubSetup(path: string) {
@@ -395,19 +407,69 @@ async function recommend(
   return { ids: match(answer, releases), development: undefined };
 }
 
-export async function suggestions(
+export function afterAgent(owner: Owner, profile: Profile) {
+  if (profile.personal) return showCollections(owner, profile);
+  const { tools, answer } = profile;
+  return advance(owner, { step: "communication", personal: false, tools, answer });
+}
+
+export function suggestedChannels(profile: Profile) {
+  return (
+    profile.communication ??
+    COMMUNICATION_TOOLS.filter((channel) =>
+      profile.tools?.some((tool) => tool.name.toLowerCase() === channel.toLowerCase()),
+    )
+  );
+}
+
+export function communicationPicked(form: FormData): string[] | null {
+  const selected = new Set(form.getAll("communication"));
+  const channels: string[] = COMMUNICATION_TOOLS.filter((name) => selected.has(name));
+  if (!form.has("not_listed")) return channels;
+  const raw = form.get("other_tools");
+  if (typeof raw !== "string" || raw.length > OTHER_TOOLS_MAX_LENGTH) return null;
+  const names = raw
+    .split(/[,،，、]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  if (!names.length) return null;
+  for (const name of names) {
+    if (!channels.some((channel) => channel.toLowerCase() === name.toLowerCase()))
+      channels.push(name);
+  }
+  return channels;
+}
+
+export async function showCollections(
   owner: Owner,
-  answer: string,
-  personal: boolean,
-  reviewed: SetupTool[] = [],
-  communication: string[] = [],
+  { personal, tools, answer, communication }: Profile,
+) {
+  const profile = { personal, tools, answer, communication };
+  const selected =
+    tools?.length || answer || communication?.length ? await suggestions(owner, profile) : [];
+  return advance(owner, { step: "collections", ...profile, selected });
+}
+
+async function suggestions(
+  owner: Owner,
+  { personal, tools: approved = [], answer, communication }: Profile,
 ) {
   const { releases } = await collectionCatalog();
   return withClient(async (client) => {
-    const open = await available(client, owner.workspace.id, releases);
+    // Explicit channel choices override both the agent and model. Only filter
+    // recommendations, so all channels remain available in the catalog.
+    const excluded = new Set(
+      communication ? COMMUNICATION_TOOLS.map((channel) => channel.toLowerCase()) : [],
+    );
+    for (const name of communication ?? []) excluded.delete(name.toLowerCase());
+    const reviewed = approved.filter((tool) => !excluded.has(tool.name.toLowerCase()));
+    const open = (await available(client, owner.workspace.id, releases)).filter(
+      ({ collection }) =>
+        !collection.fillsFrom || !excluded.has(collection.fillsFrom.app.toLowerCase()),
+    );
     // An approved tool is a deterministic match, even if the model is
     // offline or omits it. Only match applications in the signed catalog.
-    const names = [...reviewed.map((t) => t.name), ...communication];
+    const names = [...reviewed.map((t) => t.name), ...(communication ?? [])];
     const tools = new Set(names.map((name) => name.toLowerCase()));
     // Match private and custom tool names locally. Only catalog names and
     // the reviewed descriptions are needed for the model.
@@ -427,7 +489,9 @@ export async function suggestions(
             tools.has(c.fillsFrom.app.toLowerCase())),
       )
       .map(({ collection }) => collection.id);
-    const { ids, development } = await recommend(client, owner.workspace.id, work, open);
+    const { ids, development } = work
+      ? await recommend(client, owner.workspace.id, work, open)
+      : { ids: [], development: undefined };
     // Choose the available GitHub set as one team default, independent of partial
     // model picks and outside the limit on personalized suggestions.
     if (tools.has("github") || (!personal && suggestGitHub(work, names, development))) {

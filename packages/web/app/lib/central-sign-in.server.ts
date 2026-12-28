@@ -5,8 +5,8 @@
 // The person is sent to the service, signs in there with both steps, and comes
 // back with a one-use code. This server trades the code for a signed statement
 // of who they are and checks it was signed by the service, made for this
-// instance alone, for this very sign-in, with a verified email and a second
-// factor used. Only then does the instance apply its own rules for who gets in
+// instance alone, for this very sign-in, with a verified email and the
+// required authentication methods. Only then does the instance apply its own rules for who gets in
 // (@braino/host central-sign-in, decision_01MAC2EM1BEMA53057E774418H).
 //
 // Nothing is shared between instances: each keeps its own session
@@ -19,6 +19,7 @@ import {
   getCentralSignInSettings,
   getSingleWorkspaceState,
 } from "@braino/host";
+import { providersManaged } from "@braino/host/marketplace";
 import { publicOrigin } from "./public-origin.server";
 import { decryptSecret, openToken, sealToken } from "./secret-box.server";
 import { cookieAttributes, readCookie } from "./session.server";
@@ -47,6 +48,10 @@ export interface CentralClient {
   /** Named by the deployment's environment (a Braino made in the Console), or
    *  registered by the owner from this instance (a self-hosted one). */
   source: "environment" | "registration";
+}
+
+function managedEmail(client: Pick<CentralClient, "source">) {
+  return client.source === "environment" && providersManaged();
 }
 
 /** Why a sign-in through the service didn't finish, for the page that says so. */
@@ -306,6 +311,7 @@ export async function beginCentralSignIn(
   const url = new URL(discovery.authorization_endpoint);
   url.search = new URLSearchParams({
     response_type: "code",
+    ...(managedEmail(client) ? { braino_email: "1" } : {}),
     client_id: client.clientId,
     redirect_uri: callbackUrl(request),
     scope: "openid email profile",
@@ -324,6 +330,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 export interface CentralIdentity {
+  emailProof?: "email_signup" | "email_otp";
   issuer: string;
   subject: string;
   email: string;
@@ -349,7 +356,7 @@ function segment(value: string | undefined): Record<string, unknown> {
  */
 export async function verifyStatement(
   token: string,
-  client: Pick<CentralClient, "issuer" | "clientId">,
+  client: Pick<CentralClient, "issuer" | "clientId" | "source">,
   nonce: string,
   now = Date.now(),
 ): Promise<CentralIdentity> {
@@ -409,10 +416,17 @@ export async function verifyStatement(
   if (typeof claims.sub !== "string" || !claims.sub) {
     throw new CentralSignInFailure("untrusted", "the statement names no account");
   }
-  // The second factor lives on the central account, and this instance skips
-  // its own second step on the strength of this claim alone
-  // (decision_01MAB1F8K4R3NJ1BG2QWSSST09).
-  if (!Array.isArray(claims.amr) || !claims.amr.includes("mfa")) {
+  // Only the fleet client accepts managed email verification. A verified
+  // address by itself says nothing about how this sign-in was completed.
+  const amr = Array.isArray(claims.amr) ? claims.amr : [];
+  const emailProof =
+    managedEmail(client) && amr.includes("pwd") && !amr.includes("mfa")
+      ? amr.find(
+          (method): method is "email_signup" | "email_otp" =>
+            method === "email_signup" || method === "email_otp",
+        )
+      : undefined;
+  if (!amr.includes("mfa") && !emailProof) {
     throw new CentralSignInFailure("no_second_factor");
   }
   if (typeof claims.email !== "string" || !claims.email.includes("@")) {
@@ -422,6 +436,7 @@ export async function verifyStatement(
   return {
     issuer: client.issuer,
     subject: claims.sub,
+    ...(emailProof ? { emailProof } : {}),
     email: claims.email.trim().toLowerCase(),
     name: typeof claims.name === "string" ? claims.name.trim() : "",
   };

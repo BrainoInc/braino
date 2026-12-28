@@ -3,6 +3,7 @@ import { ConnectionHeading, SetupActions, ToolListPrompt } from "~/components/se
 import { WaitForAgent } from "~/components/wait-for-agent";
 import { RUNS, type Run } from "~/lib/agent-runs";
 import { memberSetup } from "~/lib/onboarding.server";
+import { useRefreshOnRestore } from "~/lib/setup-navigation";
 // Connecting a person's agents to a workspace (Mutay, 2026-12-02/03: "the
 // way we connect agents seems too cumbersome … come up with a cleaner and
 // simpler UX … without losing any functionality"). One question, local,
@@ -197,7 +198,10 @@ export function meta({
   ];
 }
 
+export { setupHeaders as headers } from "~/lib/setup-navigation";
+
 export default function ConnectAgents() {
+  useRefreshOnRestore();
   const { handle, run, view, settingUp, team, summary, connection } =
     useLoaderData<typeof loader>();
   const t = useT();
