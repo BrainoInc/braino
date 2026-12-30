@@ -84,7 +84,9 @@ async function publish() {
       );
     if (result.delivery.delivered > 0 || result.delivery.failed > 0) {
       console.log(
-        `[times] delivered ${result.delivery.delivered}, failed ${result.delivery.failed}`,
+        `[times] delivered ${result.delivery.delivered}, failed ${result.delivery.failed}${
+          result.delivery.reasons ? ` (${result.delivery.reasons.join(", ")})` : ""
+        }`,
       );
     }
   } catch (error) {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "../../../db/src/__tests__/fresh-db.js";
 import { initializeSingleWorkspace } from "../single-workspace.js";
 import {
+  TIMES_DELIVERY_ATTEMPTS,
   deliverDueTimesEdition,
   editionDay,
   latestTimesEditionDay,
@@ -589,7 +590,11 @@ describe("Braino Times", () => {
         teamChat: null,
       });
 
-    await expect(delivery(at)).resolves.toEqual({ delivered: 0, failed: 1 });
+    await expect(delivery(at)).resolves.toEqual({
+      delivered: 0,
+      failed: 1,
+      reasons: ["email delivery_failed"],
+    });
     await expect(delivery(new Date(at.getTime() + 4 * 60_000))).resolves.toEqual({
       delivered: 0,
       failed: 0,
@@ -599,5 +604,52 @@ describe("Braino Times", () => {
       failed: 0,
     });
     expect(emailSend).toHaveBeenCalledTimes(2);
+  });
+
+  it("records why a destination failed and gives up after five tries", async () => {
+    const initialized = await initializedWorkspace();
+    await db.query(
+      `UPDATE workspaces
+          SET times_timezone = 'UTC', created_at = '2026-11-10T00:00:00.000Z'
+        WHERE id = $1`,
+      [initialized.workspace.id],
+    );
+    const at = new Date("2026-11-12T00:05:00.000Z");
+    await publishTimesEdition(client(), {
+      workspaceId: initialized.workspace.id,
+      at,
+      baseUrl: "https://braino.example",
+      chat: null,
+    });
+    // A plugin failure carries a code and a status; its message may name an address.
+    const refused = Object.assign(new Error("Refused owner@example.com"), {
+      code: "execution_failed",
+      status: 400,
+    });
+    const emailSend = vi.fn().mockRejectedValue(refused);
+    const delivery = (tick: number) =>
+      deliverDueTimesEdition(client(), {
+        workspaceId: initialized.workspace.id,
+        at: new Date(at.getTime() + tick * 5 * 60_000),
+        baseUrl: "https://braino.example",
+        email: { send: emailSend },
+        teamChat: null,
+      });
+
+    for (let tick = 0; tick < TIMES_DELIVERY_ATTEMPTS; tick += 1) {
+      await expect(delivery(tick)).resolves.toEqual({
+        delivered: 0,
+        failed: 1,
+        reasons: ["email execution_failed:400"],
+      });
+    }
+    await expect(delivery(TIMES_DELIVERY_ATTEMPTS)).resolves.toEqual({ delivered: 0, failed: 0 });
+    expect(emailSend).toHaveBeenCalledTimes(TIMES_DELIVERY_ATTEMPTS);
+    const stored = await db.query<{ attempts: number; last_error: string }>(
+      "SELECT attempts, last_error FROM times_deliveries",
+    );
+    expect(stored.rows).toEqual([
+      { attempts: TIMES_DELIVERY_ATTEMPTS, last_error: "execution_failed:400" },
+    ]);
   });
 });
