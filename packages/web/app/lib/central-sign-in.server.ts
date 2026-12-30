@@ -25,7 +25,7 @@ import { decryptSecret, openToken, sealToken } from "./secret-box.server";
 import { cookieAttributes, readCookie } from "./session.server";
 
 /** Where the accounts service lives unless the deployment names another. */
-export const DEFAULT_ISSUER = "https://accounts.braino.dev";
+export const DEFAULT_ISSUER = "https://accounts.braino.xyz";
 export const CALLBACK_PATH = "/sign-in/braino/callback";
 
 const STATE_COOKIE = "braino_central";

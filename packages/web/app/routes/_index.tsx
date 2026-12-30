@@ -386,7 +386,7 @@ function Setup({
           breadcrumb={<Breadcrumb>{t("Setup")}</Breadcrumb>}
           title={t("Create your Braino")}
         />
-        <a className="inline-block text-primary hover:underline" href="https://console.braino.dev/">
+        <a className="inline-block text-primary hover:underline" href="https://console.braino.xyz/">
           {t("Open the Braino Console to continue setup")}
         </a>
       </NarrowPageMain>

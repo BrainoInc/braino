@@ -8,14 +8,14 @@
     "team_chat.connect": 1,
     "team_chat.send": 1
   },
-  "permissions": { "network": ["*.braino.dev"] },
+  "permissions": { "network": ["*.braino.dev", "plugins.braino.xyz"] },
   "configurationSchema": {
     "type": "object",
     "properties": {
       "gateway_url": {
         "type": "string",
         "title": "Braino plugin gateway",
-        "default": "https://plugins.braino.dev"
+        "default": "https://plugins.braino.xyz"
       },
       "installation_id": { "type": "string", "title": "Gateway installation" }
     },

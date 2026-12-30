@@ -69,7 +69,7 @@ it.each(["", "#setup=", "#setup=refused"])(
     try {
       expect(container.querySelector("form")).toBeNull();
       expect(container.textContent).not.toContain("Setup token");
-      expect(container.querySelector('a[href="https://console.braino.dev/"]')).not.toBeNull();
+      expect(container.querySelector('a[href="https://console.braino.xyz/"]')).not.toBeNull();
     } finally {
       close();
     }

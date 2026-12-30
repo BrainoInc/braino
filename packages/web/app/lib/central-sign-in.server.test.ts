@@ -15,9 +15,17 @@ import {
   issuerOrigin,
   readPending,
   registerWithCentralService,
+  registrationIssuer,
   verifyStatement,
 } from "./central-sign-in.server";
 import { createPassCookie, readPass } from "./session.server";
+
+it("registers new clients on braino.xyz and keeps explicit issuers", () => {
+  expect(registrationIssuer({})).toBe("https://accounts.braino.xyz");
+  expect(registrationIssuer({ BRAINO_ACCOUNTS_ISSUER: "https://accounts.braino.dev" })).toBe(
+    "https://accounts.braino.dev",
+  );
+});
 
 const ISSUER = "https://accounts.braino.test";
 const CLIENT: CentralClient = {

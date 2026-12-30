@@ -3,9 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // The hook is a dependency-free script shared by every supported agent client.
-import { main } from "../src/hook.mjs";
+import { main, resolveConfig } from "../src/hook.mjs";
 
 describe("Open Braino hook transport", () => {
+  it("uses the hosted origin when no workspace or host has been configured", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "braino-default-"));
+    try {
+      expect(resolveConfig({ BRAINO_HOME: cwd }, cwd).origin).toBe("https://braino.xyz");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   afterEach(() => vi.unstubAllGlobals());
 
   it("falls back to the instance MCP brief when hosted HTTP hook routes are absent", async () => {

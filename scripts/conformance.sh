@@ -245,7 +245,7 @@ grep -q 'Ollama Chat' "$runtime/management-defaults.html"
 grep -q 'Ollama Embeddings' "$runtime/management-defaults.html"
 plugins_home=$(curl --silent --show-error -o /dev/null -w '%{http_code} %{redirect_url}' \
   -b "$cookies" "$origin/extensions")
-[[ "$plugins_home" == "301 https://marketplace.braino.dev/" ]]
+[[ "$plugins_home" == "301 https://marketplace.braino.xyz/" ]]
 curl --fail --silent --show-error -b "$cookies" \
   "$origin/extensions/installed" >"$runtime/management-extensions.html"
 grep -q 'Installed extensions' "$runtime/management-extensions.html"

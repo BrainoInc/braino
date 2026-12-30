@@ -16,6 +16,17 @@ import { parse } from "yaml";
 
 const root = resolve(import.meta.dirname, "../../../../../");
 
+it.each(["github", "slack"])("sends new %s installations to the scoped gateway", (name) => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(root, "plugins", name, "manifest.json"), "utf8"),
+  );
+  expect(manifest.configurationSchema.properties.gateway_url.default).toBe(
+    "https://plugins.braino.xyz",
+  );
+  expect(manifest.permissions.network).toContain("plugins.braino.xyz");
+  expect(manifest.permissions.network).not.toContain("*.braino.xyz");
+});
+
 function runUpgradeWithImages(
   appImage: string,
   codeLinkerImage = "ghcr.io/brainoinc/braino-codelinker:0.1.14",
@@ -288,11 +299,19 @@ describe("the supported self-hosted stack", () => {
     );
 
     expect(chatManifest.capabilities).toEqual({ "chat.complete": 1 });
-    expect(chatManifest.permissions.network).toEqual(["api.anthropic.com", "*.braino.dev"]);
+    expect(chatManifest.permissions.network).toEqual([
+      "api.anthropic.com",
+      "*.braino.dev",
+      "plugins.braino.xyz",
+    ]);
     expect(chatManifest.configurationSchema.properties.model.default).toBe("claude-sonnet-4-6");
     expect(chatManifest.secretSchema.required).toEqual(["api_key"]);
     expect(embeddingManifest.capabilities).toEqual({ "embedding.embed": 1 });
-    expect(embeddingManifest.permissions.network).toEqual(["api.voyageai.com", "*.braino.dev"]);
+    expect(embeddingManifest.permissions.network).toEqual([
+      "api.voyageai.com",
+      "*.braino.dev",
+      "plugins.braino.xyz",
+    ]);
     expect(embeddingManifest.configurationSchema.properties.model.default).toBe("voyage-4");
     expect(embeddingManifest.secretSchema.required).toEqual(["api_key"]);
     expect(chatSource).toContain("https://api.anthropic.com/v1/messages");
@@ -325,7 +344,7 @@ describe("the supported self-hosted stack", () => {
       "team_chat.connect": 1,
       "team_chat.send": 1,
     });
-    expect(manifest.permissions.network).toEqual(["*.braino.dev"]);
+    expect(manifest.permissions.network).toEqual(["*.braino.dev", "plugins.braino.xyz"]);
     expect(manifest.configurationSchema.required).toEqual(["gateway_url", "installation_id"]);
     expect(manifest.secretSchema.required).toEqual(["gateway_secret"]);
     expect(workflow).toContain("plugins/slack/Cargo.toml");
@@ -345,7 +364,11 @@ describe("the supported self-hosted stack", () => {
 
     expect(manifest.capabilities).toEqual({ "email.send": 1 });
     // Its own API, and Braino's gateway when Braino hosts the instance.
-    expect(manifest.permissions.network).toEqual(["api.resend.com", "*.braino.dev"]);
+    expect(manifest.permissions.network).toEqual([
+      "api.resend.com",
+      "*.braino.dev",
+      "plugins.braino.xyz",
+    ]);
     expect(manifest.configurationSchema.required).toEqual(["sender"]);
     expect(manifest.secretSchema.required).toEqual(["api_key"]);
     expect(source).toContain("https://api.resend.com/emails");
@@ -814,7 +837,7 @@ describe("the supported self-hosted stack", () => {
     expect(script).toContain('-X POST "$origin/admin/defaults/chat"');
     expect(script).toContain('-X POST "$origin/admin/defaults/embedding"');
     expect(script).toContain("grep -q 'Ollama Chat' \"$runtime/management-defaults.html\"");
-    expect(script).toContain('[[ "$plugins_home" == "301 https://marketplace.braino.dev/" ]]');
+    expect(script).toContain('[[ "$plugins_home" == "301 https://marketplace.braino.xyz/" ]]');
     expect(script).toContain('"$origin/extensions/installed"');
     expect(script).toContain("grep -q 'Sources' \"$runtime/management-sources.html\"");
     expect(script).toContain(

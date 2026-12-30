@@ -105,7 +105,7 @@ describe("workspace-bound plugin secrets", () => {
         ]),
       ).toEqual(
         ["a", "b"].map((c) => [
-          "https://plugins.braino.dev/v1/connections/resend/revoke",
+          "https://plugins.braino.xyz/v1/connections/resend/revoke",
           `Bearer brn_oauth_resend_${c.repeat(43)}`,
         ]),
       );

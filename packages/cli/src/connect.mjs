@@ -30,7 +30,7 @@ import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AGENTS, brainoFiles } from "./agents.mjs";
 
-const DEFAULT_HOST = "https://braino.dev";
+const DEFAULT_HOST = "https://braino.xyz";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 const USAGE = `Usage: braino connect <workspace> [--host <url>] [--no-browser]

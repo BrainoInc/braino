@@ -27,7 +27,7 @@ it.each([
       throw Error(doc.title);
     expect(fetcher.mock.calls.length).toBeGreaterThan(1);
     for (const [url, init] of fetcher.mock.calls) {
-      expect(String(url)).toBe(`https://plugins.braino.dev/v1/connections/${provider}/request`);
+      expect(String(url)).toBe(`https://plugins.braino.xyz/v1/connections/${provider}/request`);
       expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${credential}`);
       expect(init.body).not.toContain(credential);
     }
