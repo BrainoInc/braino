@@ -50,7 +50,7 @@ describe("SiteHeader", () => {
     // Extensions are found on the marketplace alone, which sends installs back
     // to the instance it was opened from.
     expect(markup).toMatch(
-      /<a[^>]*href="https:\/\/marketplace\.braino\.dev\/\?workspace=https%3A%2F%2Fbraino\.example\.org"[^>]*>Extensions<\/a>/,
+      /<a[^>]*href="https:\/\/marketplace\.braino\.xyz\/\?workspace=https%3A%2F%2Fbraino\.example\.org"[^>]*>Extensions<\/a>/,
     );
     expect(markup).toMatch(/<a[^>]*href="\/admin"[^>]*>Admin<\/a>/);
     expect(markup).toMatch(
@@ -111,7 +111,7 @@ describe("SiteHeader", () => {
 
   it("leaves out an address the marketplace can't send installs back to", () => {
     expect(render("/", true, "http://localhost:3000")).toMatch(
-      /<a[^>]*href="https:\/\/marketplace\.braino\.dev\/"[^>]*>Extensions<\/a>/,
+      /<a[^>]*href="https:\/\/marketplace\.braino\.xyz\/"[^>]*>Extensions<\/a>/,
     );
   });
 
