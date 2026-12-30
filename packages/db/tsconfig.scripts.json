@@ -6,8 +6,12 @@
   },
   "include": [
     "scripts/retrieval-snapshot.ts",
+    "scripts/workspace-move.ts",
+    "src/client.ts",
     "src/embeddings.ts",
+    "src/integration-secret-aad-migration.ts",
     "src/retrieval-snapshot.ts",
-    "src/schema-embedded.ts"
+    "src/schema-embedded.ts",
+    "src/workspace-move.ts"
   ]
 }
