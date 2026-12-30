@@ -524,6 +524,13 @@ export default function AdminPage() {
                 )}
               />
               <AdminLink
+                to="/whatsapp"
+                title={"WhatsApp"}
+                description={t(
+                  "Add Braino's WhatsApp number to a group, and Señor Braino answers there when someone tags him or replies to him.",
+                )}
+              />
+              <AdminLink
                 to="/"
                 title={t("Workspace")}
                 description={t("Return to collections and the constitution.")}

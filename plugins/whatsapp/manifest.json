@@ -1,0 +1,33 @@
+{
+  "protocolVersion": 2,
+  "id": "braino.whatsapp",
+  "name": "Señor Braino for WhatsApp",
+  "version": "0.1.0",
+  "capabilities": {
+    "event.receive": 1,
+    "team_chat.send": 1
+  },
+  "permissions": { "network": ["*.braino.dev"] },
+  "configurationSchema": {
+    "type": "object",
+    "properties": {
+      "gateway_url": {
+        "type": "string",
+        "title": "Braino plugin gateway",
+        "default": "https://plugins.braino.dev"
+      },
+      "installation_id": { "type": "string", "title": "Gateway installation" },
+      "group_name": { "type": "string", "title": "WhatsApp group" }
+    },
+    "required": ["gateway_url", "installation_id"],
+    "additionalProperties": false
+  },
+  "secretSchema": {
+    "type": "object",
+    "properties": {
+      "gateway_secret": { "type": "string", "title": "Scoped gateway credential" }
+    },
+    "required": ["gateway_secret"],
+    "additionalProperties": false
+  }
+}

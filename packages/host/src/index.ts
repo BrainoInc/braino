@@ -26,6 +26,7 @@ export * from "./plugin-github.js";
 export * from "./plugin-chat-provider.js";
 export * from "./plugin-team-chat.js";
 export * from "./team-chat-events.js";
+export * from "./whatsapp.js";
 export * from "./workspace-agent.js";
 export * from "./plugin-embedding-provider.js";
 export * from "./agent-progress.js";

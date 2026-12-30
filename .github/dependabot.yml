@@ -68,6 +68,14 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: cargo
+    directory: /plugins/whatsapp
+    schedule:
+      interval: weekly
+    groups:
+      whatsapp-plugin-rust:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
     directory: /plugins/resend
     schedule:
       interval: weekly

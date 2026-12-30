@@ -9,6 +9,7 @@ import {
   processNextTeamChatEvent,
   publishDueTimesEdition,
   purgeExpiredDeletedCollections,
+  resolveTeamChatInstallation,
   resolveWorkspaceChatProvider,
   resolveWorkspaceEmailPlugin,
   resolveWorkspaceEmbeddingProvider,
@@ -177,11 +178,8 @@ async function drainTeamChat() {
         encryptionKey: required("DOCO_ENCRYPTION_KEY"),
         host: pluginHostConnection(),
       };
-      const [chat, teamChat] = await Promise.all([
-        resolveWorkspaceChatProvider(client, connection),
-        resolveWorkspaceTeamChatPlugin(client, connection),
-      ]);
-      if (!chat || !teamChat) return;
+      const chat = await resolveWorkspaceChatProvider(client, connection);
+      if (!chat) return;
 
       for (let count = 0; count < 10; count++) {
         const result = await processNextTeamChatEvent(client, {
@@ -193,8 +191,16 @@ async function drainTeamChat() {
               baseUrl,
               chat,
             }),
-          send: ({ installationId, message }) => {
-            if (installationId !== teamChat.installation.installationId) {
+          // WhatsApp gives no email, so an unknown sender is told where to
+          // get the personal code that ties their account to them.
+          identityUrl: `${baseUrl}/whatsapp`,
+          // Answer through the chat the question came in on: Slack or WhatsApp.
+          send: async ({ installationId, message }) => {
+            const teamChat = await resolveTeamChatInstallation(client, {
+              ...connection,
+              installationId,
+            });
+            if (!teamChat) {
               throw new Error("The team-chat installation changed while processing an event.");
             }
             return teamChat.send(message);

@@ -11,6 +11,7 @@ COPY plugins/ollama-embedding plugins/ollama-embedding
 COPY plugins/openai-chat plugins/openai-chat
 COPY plugins/openai-embedding plugins/openai-embedding
 COPY plugins/slack plugins/slack
+COPY plugins/whatsapp plugins/whatsapp
 COPY plugins/github plugins/github
 COPY plugins/resend plugins/resend
 COPY plugins/smtp plugins/smtp
@@ -95,6 +96,12 @@ COPY --from=plugin-build --chown=node:node \
 COPY --from=plugin-build --chown=node:node \
   /source/plugins/slack/manifest.json \
   /app/plugins/braino_slack.manifest.json
+COPY --from=plugin-build --chown=node:node \
+  /target/wasm32-wasip2/release/braino_whatsapp.wasm \
+  /app/plugins/braino_whatsapp.wasm
+COPY --from=plugin-build --chown=node:node \
+  /source/plugins/whatsapp/manifest.json \
+  /app/plugins/braino_whatsapp.manifest.json
 COPY --from=plugin-build --chown=node:node \
   /target/wasm32-wasip2/release/braino_github.wasm \
   /app/plugins/braino_github.wasm
