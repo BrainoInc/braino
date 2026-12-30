@@ -5,7 +5,7 @@
  * (routes/extensions.install.tsx), and the instance manages what it installed
  * (routes/extensions.installed.tsx). Pure.
  */
-export const MARKETPLACE_URL = "https://marketplace.braino.dev";
+export const MARKETPLACE_URL = "https://marketplace.braino.xyz";
 
 /**
  * A page of the marketplace: its front page, or the one `query` asks for.

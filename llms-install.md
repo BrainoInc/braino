@@ -7,7 +7,7 @@ Braino is a hosted Streamable HTTP MCP server. Add this entry to Cline's MCP set
   "mcpServers": {
     "braino": {
       "type": "streamableHttp",
-      "url": "https://braino.dev/mcp",
+      "url": "https://braino.xyz/mcp",
       "disabled": false,
       "autoApprove": []
     }

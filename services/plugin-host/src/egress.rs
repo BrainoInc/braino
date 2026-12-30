@@ -67,7 +67,7 @@ impl Connection {
                     &std::env::var("BRAINO_PLUGIN_GATEWAY_URL")
                         .ok()
                         .filter(|v| !v.trim().is_empty())
-                        .unwrap_or_else(|| "https://plugins.braino.dev".into()),
+                        .unwrap_or_else(|| "https://plugins.braino.xyz".into()),
                 )?,
             });
         }

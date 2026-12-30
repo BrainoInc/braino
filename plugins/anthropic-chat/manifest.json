@@ -7,7 +7,7 @@
     "chat.complete": 1
   },
   "permissions": {
-    "network": ["api.anthropic.com", "*.braino.dev"]
+    "network": ["api.anthropic.com", "*.braino.dev", "plugins.braino.xyz"]
   },
   "configurationSchema": {
     "type": "object",

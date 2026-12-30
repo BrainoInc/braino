@@ -8,12 +8,12 @@ const routes = readFileSync(resolve(import.meta.dirname, "../routes.ts"), "utf8"
 const origin = "https://studio.example.org";
 const to = (path: string) => extensionsMovedTo(new URL(path, origin), origin);
 const marketplace = (query = "") =>
-  `https://marketplace.braino.dev/?${query}${query ? "&" : ""}workspace=https%3A%2F%2Fstudio.example.org`;
+  `https://marketplace.braino.xyz/?${query}${query ? "&" : ""}workspace=https%3A%2F%2Fstudio.example.org`;
 
 afterEach(() => vi.unstubAllEnvs());
 
 // Okiemute, 2026-12-08: "There is no way we should have 2 pages for an
-// extension." Extensions are found on marketplace.braino.dev alone
+// extension." Extensions are found on marketplace.braino.xyz alone
 // (decision_01M9B6JG2RQZWKDR34M6P7TZG7).
 describe("the instance's old extension store", () => {
   it.each([
@@ -38,7 +38,7 @@ describe("the instance's old extension store", () => {
   it("carries the instance's address only when it is HTTPS, which the marketplace accepts", () => {
     expect(
       extensionsMovedTo(new URL("http://localhost:3000/extensions"), "http://localhost:3000"),
-    ).toBe("https://marketplace.braino.dev/");
+    ).toBe("https://marketplace.braino.xyz/");
   });
 
   it("brings the marketplace's Install button back to this instance's confirmation", () => {

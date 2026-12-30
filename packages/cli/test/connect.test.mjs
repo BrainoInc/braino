@@ -109,7 +109,7 @@ describe("braino connect", () => {
     expect(parseArgs(["connect", "acme"])).toEqual({
       command: "connect",
       workspace: "acme",
-      host: "https://braino.dev",
+      host: "https://braino.xyz",
       browser: true,
     });
     expect(parseArgs(["connect", "acme", "--no-browser"])).toMatchObject({ browser: false });

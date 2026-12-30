@@ -47,7 +47,7 @@ export function openIntegrationSecret(sealed: string, encryptionKey: string): st
 }
 
 export function brainoPluginGatewayUrl(): string {
-  const configured = process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.dev";
+  const configured = process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.xyz";
   const url = new URL(configured);
   if (
     url.protocol !== "https:" ||

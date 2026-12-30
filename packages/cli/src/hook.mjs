@@ -126,7 +126,7 @@ import { fileURLToPath } from "node:url";
 /** Where Braino serves its instructions for agents (AGENT_INSTRUCTIONS_TEXT_PATH in lib/agent-instructions.ts). */
 export const INSTRUCTIONS_PATH = "/agents/instructions.md";
 
-const DEFAULT_ORIGIN = "https://braino.dev";
+const DEFAULT_ORIGIN = "https://braino.xyz";
 const PROMPT_BUDGET = 4000;
 const FILE_BUDGET = 1500;
 const ABOUT_MAX = 2000;

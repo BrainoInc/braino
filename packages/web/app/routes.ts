@@ -9,7 +9,7 @@ export default [
     route("admin", "routes/admin.tsx"),
     route("admin/defaults", "routes/admin.defaults.tsx"),
     route("admin/defaults/:need", "routes/admin.defaults.$need.tsx"),
-    // Extensions are found on marketplace.braino.dev alone; the instance keeps
+    // Extensions are found on marketplace.braino.xyz alone; the instance keeps
     // what it installed, and the page the marketplace's Install button returns to.
     route("extensions/installed", "routes/extensions.installed.tsx"),
     route("extensions/install", "routes/extensions.install.tsx"),

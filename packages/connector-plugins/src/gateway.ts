@@ -17,7 +17,7 @@ export function connectionInput<T extends { credential: string; fetcher: Connect
   )
     throw Error("Invalid connection");
   const origin = new URL(
-    process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.dev",
+    process.env.BRAINO_PLUGIN_GATEWAY_URL?.trim() || "https://plugins.braino.xyz",
   );
   if (
     origin.protocol !== "https:" ||
